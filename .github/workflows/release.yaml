@@ -52,7 +52,7 @@ jobs:
       id-token: write
       attestations: write
       security-events: write
-    uses: cplieger/ci/.github/workflows/release.yaml@5d9b3efd33afbf80640c45c0a64b7fd9ff71887d # v3
+    uses: cplieger/ci/.github/workflows/release.yaml@d85b62aed547e8195331cac72b39ee90d327b45a # v3
     # Forward only the two Docker Hub publish credentials the reusable pipeline
     # actually declares and consumes, rather than `secrets: inherit` (which
     # exposes every repo secret to the reusable-workflow trust boundary). Both
@@ -71,7 +71,7 @@ jobs:
       actions: read
       contents: read
       issues: write
-    uses: cplieger/ci/.github/workflows/notify-failure.yaml@5d9b3efd33afbf80640c45c0a64b7fd9ff71887d # v3
+    uses: cplieger/ci/.github/workflows/notify-failure.yaml@d85b62aed547e8195331cac72b39ee90d327b45a # v3
     with:
       workflow: ${{ github.workflow }}
       run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
