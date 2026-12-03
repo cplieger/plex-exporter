@@ -127,10 +127,32 @@ tests:
             exp_annotations:
               summary: "Plex exporter erroring on 'sessions_fetch' collection"
               description: >
-                plex-exporter has counted 'sessions_fetch' errors in every 15m
+                plex-exporter has counted 'sessions_fetch' errors in every 45m
                 window for 30m, so Plex metrics of that type are incomplete. The
-                usual causes are a Plex API change after a server upgrade or an
-                auth issue.
+                window covers two runs of the slowest read, which runs every 15m.
+                The usual causes are a Plex API change after a server upgrade or
+                an auth issue.
+
+  - name: collection errors fire for a read that runs once every 15m
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="prefs_fetch"}'
+        values: '0+0x14 1+0x14 2+0x14 3+0x14 4+0x14 5+0x14 6+0x14 7+0x14'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              type: prefs_fetch
+            exp_annotations:
+              summary: "Plex exporter erroring on 'prefs_fetch' collection"
+              description: >
+                plex-exporter has counted 'prefs_fetch' errors in every 45m
+                window for 30m, so Plex metrics of that type are incomplete. The
+                window covers two runs of the slowest read, which runs every 15m.
+                The usual causes are a Plex API change after a server upgrade or
+                an auth issue.
 
   - name: dropped sessions fire the session map rule until 15m pass without a drop
     interval: 1m

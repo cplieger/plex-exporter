@@ -410,6 +410,26 @@ func TestRefreshPrefs_answer_naming_no_schedule_records_an_error(t *testing.T) {
 	}
 }
 
+// An answer that says periodic scanning is on and names no interval this can
+// read is as incomplete as one naming no schedule: publishing 0 for it would
+// drop the series PlexExporterLibraryScanOverdue joins on.
+func TestRefreshPrefs_answer_naming_no_usable_interval_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"Setting":[{"id":"ScheduledLibraryUpdatesEnabled","value":true}]}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	at := srv.background.prefsAt
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+		t.Errorf("prefs answer naming no usable interval: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+	if !at.IsZero() {
+		t.Error("prefsAt moved on an answer with no usable interval, want the last good read to age out")
+	}
+}
+
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 	fp := newFakePlex()
 	fp.sections = twoSections

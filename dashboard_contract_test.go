@@ -1069,7 +1069,7 @@ var fixedWindows = map[string][]string{
 	"panel-152": {"12m"},
 	"panel-153": {"2h", "30m", "32m"},
 	"panel-154": {"32m"},
-	"panel-155": {"15m", "32m"},
+	"panel-155": {"45m", "32m"},
 	"panel-160": {"17m"},
 	"panel-161": {"15m", "2m"},
 	"panel-162": {"15m", "2m"},

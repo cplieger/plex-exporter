@@ -292,9 +292,9 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		s.RecordError("prefs_fetch")
 	case err == nil && !known:
 		// GetInto refuses an answer with no envelope, not one whose envelope
-		// omits the setting, so this read answered without naming the
-		// schedule and no value may be published from it.
-		slog.Debug("server preferences named no scan schedule")
+		// names no usable schedule, so that half is checked here and no value
+		// may be published from it.
+		slog.Debug("server preferences named no usable scan schedule")
 		s.RecordError("prefs_fetch")
 	}
 	s.mu.Lock()
@@ -308,24 +308,31 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 
 // scheduledScanInterval returns how often Plex scans every library on its
 // own, and whether the answer named the schedule at all: 0 and true while
-// "Scan my library periodically" is off or its interval is unusable, 0 and
-// false when no ScheduledLibraryUpdatesEnabled setting was present.
+// "Scan my library periodically" is off or Plex named a non-positive
+// interval, 0 and false when the answer carried no
+// ScheduledLibraryUpdatesEnabled setting, or said scanning is on and named
+// no interval this reads.
 func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
-	seen := false
+	seen, intervalOK := false, false
 	for _, st := range settings {
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
 			seen = true
 			_ = json.Unmarshal(st.Value, &enabled) // FlexBool reads an unknown value as false
 		case "ScheduledLibraryUpdateInterval":
-			if json.Unmarshal(st.Value, &seconds) != nil {
+			if json.Unmarshal(st.Value, &seconds) == nil {
+				intervalOK = true
+			} else {
 				seconds = 0
 			}
 		}
 	}
 	if !seen {
+		return 0, false
+	}
+	if enabled.Bool() && !intervalOK {
 		return 0, false
 	}
 	if !enabled.Bool() || seconds <= 0 {
