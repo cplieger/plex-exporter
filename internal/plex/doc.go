@@ -1,5 +1,4 @@
 // Package plex provides the HTTP client used to talk to a
-// Plex Media Server, including retry semantics and the ErrNotFound
-// sentinel used by the Plex Pass graceful-degradation path; status-code
-// classification uses the shared plexapi library's StatusError directly.
+// Plex Media Server, including retry semantics; status-code and 404
+// classification uses the shared plexapi library's errors directly.
 package plex

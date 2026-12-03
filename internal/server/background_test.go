@@ -189,7 +189,7 @@ func TestDecideUpdate(t *testing.T) {
 	}
 }
 
-func TestRefreshUpdater_not_found_counts_no_error(t *testing.T) {
+func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
 	srv.refreshUpdater(t.Context())
 	srv.mu.Lock()
@@ -197,6 +197,26 @@ func TestRefreshUpdater_not_found_counts_no_error(t *testing.T) {
 	srv.mu.Unlock()
 	if n != 0 || len(series(t, srv, metrics.DescUpdateAvailable)) != 0 {
 		t.Errorf("updater 404: errors=%v series=%d, want 0 and 0", n, len(series(t, srv, metrics.DescUpdateAvailable)))
+	}
+}
+
+// A 404 carrying no marker header is something other than Plex answering, so
+// it is an operator fault the error counter must show
+// (PlexExporterCollectionErrors in alerts/promql.yaml), not a feature this
+// server lacks.
+func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.stripMarker = true
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshUpdater(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("updater_fetch errors = %v, want 1", n)
+	}
+	if got := series(t, srv, metrics.DescUpdateAvailable); len(got) != 0 {
+		t.Errorf("update_available series = %+v, want none", got)
 	}
 }
 
@@ -309,7 +329,7 @@ func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
 	}
 }
 
-func TestRefreshPrefs_not_found_counts_no_error(t *testing.T) {
+func TestRefreshPrefs_route_not_served_counts_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
 	srv.refreshPrefs(t.Context())
 	srv.mu.Lock()
@@ -317,6 +337,37 @@ func TestRefreshPrefs_not_found_counts_no_error(t *testing.T) {
 	srv.mu.Unlock()
 	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
 		t.Errorf("prefs 404: errors=%v series=%d, want 0 and 0", n, len(got))
+	}
+}
+
+// Same operator fault as on the updater route: a markerless 404 on /:/prefs
+// did not come from Plex.
+func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.stripMarker = true
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+		t.Errorf("markerless prefs 404: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+}
+
+// An answer carrying no MediaContainer is what a wrong base URL or a non-Plex
+// origin sends; decoding it yields the same zero settings as a Plex answer
+// holding nothing, so GetInto refuses it and the read counts as failed.
+func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = `{}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+		t.Errorf("envelopeless prefs answer: errors=%v series=%d, want 1 and 0", n, len(got))
 	}
 }
 

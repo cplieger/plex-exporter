@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
-	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plexapi/v3"
 )
 
@@ -222,7 +221,7 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	}
 	defer cancel()
 	st, err := s.Client.UpdateStatus(ctx)
-	if err != nil && !errors.Is(err, plex.ErrNotFound) {
+	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
 		slog.Debug("update status unavailable", "error", err)
 		s.RecordError("updater_fetch")
 	}
@@ -282,8 +281,8 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	var prefs plexapi.MC[struct {
 		Setting []prefSetting `json:"Setting"`
 	}]
-	err := s.Client.Get(ctx, "/:/prefs", &prefs)
-	if err != nil && !errors.Is(err, plex.ErrNotFound) {
+	err := s.Client.GetInto(ctx, "/:/prefs", &prefs)
+	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
 		slog.Debug("server preferences unavailable", "error", err)
 		s.RecordError("prefs_fetch")
 	}

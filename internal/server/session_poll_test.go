@@ -34,6 +34,7 @@ func TestRefreshSessions_basic_playing_session(t *testing.T) {
 			}]}}`)
 		case "/library/metadata/100":
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
+				"ratingKey":"100",
 				"type":"movie",
 				"title":"Test Movie",
 				"librarySectionID":"1",
@@ -484,7 +485,7 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 			// Second poll: s1 has vanished from /status/sessions.
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
 		case "/library/metadata/100":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"type":"movie","title":"Vanish Test","librarySectionID":"1"}]}}`)
+			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"100","type":"movie","title":"Vanish Test","librarySectionID":"1"}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -554,14 +555,14 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 			metaHits["100"]++
 			mu.Unlock()
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"episode","title":"Episode One","librarySectionID":"1"
+				"ratingKey":"100","type":"episode","title":"Episode One","librarySectionID":"1"
 			}]}}`)
 		case "/library/metadata/101":
 			mu.Lock()
 			metaHits["101"]++
 			mu.Unlock()
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"episode","title":"Episode Two","librarySectionID":"1"
+				"ratingKey":"101","type":"episode","title":"Episode Two","librarySectionID":"1"
 			}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -641,7 +642,7 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 			metaHits++
 			mu.Unlock()
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"movie","title":"M","librarySectionID":"1"
+				"ratingKey":"100","type":"movie","title":"M","librarySectionID":"1"
 			}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -679,10 +680,10 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 
 // TestRefreshSessions_metadata_absent_records_error pins the disposition of a
 // library item a live session points at but the server will not return.
-// plexapi's Metadata maps a 404, an empty container and a zero-byte body onto
-// ErrNotFound alike, and fetchSessionMedia treats every error the same way:
-// Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The session
-// stays tracked with its state, without library labels.
+// plexapi's Metadata answers an unknown answer for a 404 and for a container
+// without the asked key alike, and fetchSessionMedia treats every error the
+// same way: Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The
+// session stays tracked with its state, without library labels.
 func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 	tests := map[string]struct {
 		body   string

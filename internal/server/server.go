@@ -616,12 +616,12 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 }
 
 // fetchSessionMedia fetches each work item's library metadata concurrently
-// (at most 4 in flight), keyed by work index. Every error, ErrNotFound
-// included, leaves that index unset and records metadata_fetch; the caller
-// still applies session state without library labels. A session whose
-// tracked state already carries metadata for its current rating key is
-// skipped (MediaMeta is immutable per key), so applySessionUpdate keeps the
-// cached MediaMeta and one /library/metadata round-trip is saved per poll.
+// (at most 4 in flight), keyed by work index. Every error leaves that index
+// unset and records metadata_fetch; the caller still applies session state
+// without library labels. A session whose tracked state already carries
+// metadata for its current rating key is skipped (MediaMeta is immutable per
+// key), so applySessionUpdate keeps the cached MediaMeta and one
+// /library/metadata round-trip is saved per poll.
 func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*plexapi.Item {
 	results := make([]*plexapi.Item, len(work))
 	g, gctx := errgroup.WithContext(ctx)

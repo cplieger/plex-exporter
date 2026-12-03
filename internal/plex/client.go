@@ -2,9 +2,7 @@
 // exporter. The transport — header-borne token, refuse-all redirects,
 // same-origin path guard, CA pinning, transparent retry with Retry-After
 // honoring, bounded reads — is the library's; this package owns the
-// exporter's construction shape (env-derived CA path, retry counter metric)
-// and re-exports the ErrNotFound sentinel the startup classifier and the
-// Plex Pass graceful-degradation path key on.
+// exporter's construction shape (env-derived CA path, retry counter metric).
 package plex
 
 import (
@@ -26,10 +24,6 @@ const (
 	// has no deadline; the library never undercuts a caller deadline.
 	defaultRequestTimeout = 30 * time.Second
 )
-
-// ErrNotFound is the library's 404 sentinel, re-exported so call sites and
-// the Plex Pass graceful-degradation path keep reading plex.ErrNotFound.
-var ErrNotFound = plexapi.ErrNotFound
 
 // Client is the exporter's Plex client: the library client plus the
 // cumulative retry counter surfaced as plex_http_retries_total.

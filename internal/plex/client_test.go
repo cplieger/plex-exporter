@@ -131,15 +131,44 @@ func TestGet_populates_StatusError(t *testing.T) {
 	}
 }
 
-func TestGet_not_found_is_ErrNotFound(t *testing.T) {
-	ts := httptest.NewServer(http.NotFoundHandler())
-	defer ts.Close()
-	c, err := newTestClient(ts.URL, "tok", ts.Client())
-	if err != nil {
-		t.Fatal(err)
+// Both arms of a 404 on a route call, which is the whole of what the
+// exporter's reads ask for: the marker header decides whether the server
+// that answered was Plex.
+func TestGet_not_found_classifies_by_the_marker_header(t *testing.T) {
+	tests := map[string]struct {
+		marker bool
+		check  func(*testing.T, error)
+	}{
+		"plex wrote it": {marker: true, check: func(t *testing.T, got error) {
+			if !errors.Is(got, plexapi.ErrRouteNotServed) {
+				t.Errorf("err = %v, want ErrRouteNotServed (Plex Pass degradation contract)", got)
+			}
+		}},
+		"something else wrote it": {marker: false, check: func(t *testing.T, got error) {
+			var statusErr *plexapi.StatusError
+			if !errors.As(got, &statusErr) || statusErr.Code != http.StatusNotFound {
+				t.Errorf("err = %v, want *plexapi.StatusError 404", got)
+			}
+			if !plexapi.IsConfigError(got) {
+				t.Error("a 404 carrying no marker header should classify as a config error")
+			}
+		}},
 	}
-	if got := c.Get(t.Context(), "/x", nil); !errors.Is(got, ErrNotFound) {
-		t.Errorf("err = %v, want ErrNotFound (Plex Pass degradation contract)", got)
+	for name, test := range tests {
+		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if test.marker {
+					w.Header().Set("X-Plex-Protocol", "1.0")
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer ts.Close()
+			c, err := newTestClient(ts.URL, "tok", ts.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.check(t, c.Get(t.Context(), "/x", nil))
+		})
 	}
 }
 

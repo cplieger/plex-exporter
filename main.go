@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -170,15 +169,13 @@ func run() int {
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not
-// resolve without operator action (bad token/URL, a 404, or a TLS failure
+// resolve without operator action (a 4xx plexapi.IsConfigError reports: a
+// missing or wrong token, a 404 Plex did not write; or a TLS failure
 // httpclient.CauseOf names: a certificate, a fatal alert or a plain-HTTP
 // answer) versus a transient connectivity failure (dial/DNS/timeout, or a
 // 5xx).
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
-		return true
-	}
-	if errors.Is(err, plex.ErrNotFound) {
 		return true
 	}
 	return httpclient.CauseOf(err) == httpclient.CauseTLS
