@@ -172,9 +172,10 @@ func run() int {
 // operatorFixable reports whether an initial Plex Refresh error will not
 // resolve without operator action: a 4xx plexapi.IsConfigError reports (a
 // missing or wrong token, a 404 Plex did not write), a route the server
-// does not serve, or a TLS failure httpclient.CauseOf names (a certificate,
-// a fatal alert, a plain-HTTP answer). A transient connectivity failure
-// (dial/DNS/timeout, a 5xx) is not.
+// does not serve, an answer carrying no MediaContainer envelope, or a TLS
+// failure httpclient.CauseOf names (a certificate, a fatal alert, a
+// plain-HTTP answer). A transient connectivity failure (dial/DNS/timeout,
+// a 5xx) is not.
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
@@ -183,6 +184,12 @@ func operatorFixable(err error) bool {
 	// Plex version serves, so an unserved route there is a proxy routing the
 	// request elsewhere or a Plex too old to run against.
 	if errors.Is(err, plexapi.ErrRouteNotServed) {
+		return true
+	}
+	// Both of those reads address a route rather than a key, so their 404 is
+	// ErrRouteNotServed above and the only unknown answer reaching here is the
+	// envelopeless 200 of a non-Plex origin, which the same origin repeats.
+	if plexapi.IsUnknownAnswer(err) {
 		return true
 	}
 	return httpclient.CauseOf(err) == httpclient.CauseTLS

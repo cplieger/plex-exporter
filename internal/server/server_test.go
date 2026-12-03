@@ -86,6 +86,7 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 
 func TestRefreshResources_404_no_update(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Plex-Protocol", "1.0")
 		w.WriteHeader(http.StatusNotFound)
 	})
 	ts := httptest.NewServer(handler)
@@ -810,13 +811,14 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 		name          string
 		slowPath      string
 		status        int
+		marker        bool
 		cancel        bool
 		wantResources float64
 		wantBandwidth float64
 	}{
 		{name: "resources past the deadline", slowPath: "/statistics/resources", wantResources: 1, wantBandwidth: 1},
 		{name: "bandwidth past the deadline", slowPath: "/statistics/bandwidth", wantBandwidth: 1},
-		{name: "no Plex Pass", status: http.StatusNotFound},
+		{name: "no Plex Pass", status: http.StatusNotFound, marker: true},
 		{name: "a server error", status: http.StatusInternalServerError},
 		{name: "a shutdown is no deadline miss", slowPath: "/statistics/resources", cancel: true},
 	}
@@ -828,6 +830,9 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 					return
 				}
 				if tc.status != 0 {
+					if tc.marker {
+						w.Header().Set("X-Plex-Protocol", "1.0")
+					}
 					w.WriteHeader(tc.status)
 					return
 				}

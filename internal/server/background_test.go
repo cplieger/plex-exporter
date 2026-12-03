@@ -221,6 +221,22 @@ func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
 	}
 }
 
+// Same operator fault as the markerless 404: an answer with no MediaContainer
+// is a non-Plex origin or a wrong base URL, and decoding it yields the same
+// empty update status as a Plex answer holding none, so GetInto refuses it.
+func TestRefreshUpdater_envelopeless_answer_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.updater = `{}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshUpdater(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescUpdateAvailable); n != 1 || len(got) != 0 {
+		t.Errorf("envelopeless updater answer: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+}
+
 func TestRefreshUpdater_publishes_the_decision(t *testing.T) {
 	fp := newFakePlex()
 	fp.updater = `{"MediaContainer":{"checkedAt":1700000000,"status":0,"Release":[{"version":"1.42","state":"available","downloadURL":"https://example.invalid/?X-Plex-Token=secret"}]}}`
@@ -369,6 +385,28 @@ func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
 	srv.mu.Unlock()
 	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
 		t.Errorf("envelopeless prefs answer: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+}
+
+// An envelope with no rows is a complete answer to GetInto, so an answer that
+// names no ScheduledLibraryUpdatesEnabled setting reaches here; it says
+// nothing about the schedule, and reading it as "periodic scanning is off"
+// would withhold the series PlexExporterLibraryScanOverdue needs with no
+// error anywhere.
+func TestRefreshPrefs_answer_naming_no_schedule_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	at := srv.background.prefsAt
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+		t.Errorf("prefs answer naming no schedule: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+	if !at.IsZero() {
+		t.Error("prefsAt moved on an answer that named no schedule, want the last good read to age out")
 	}
 }
 

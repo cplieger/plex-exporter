@@ -282,28 +282,42 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		Setting []prefSetting `json:"Setting"`
 	}]
 	err := s.Client.GetInto(ctx, "/:/prefs", &prefs)
-	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
+	interval, known := time.Duration(0), false
+	if err == nil {
+		interval, known = scheduledScanInterval(prefs.MediaContainer.Setting)
+	}
+	switch {
+	case err != nil && !errors.Is(err, plexapi.ErrRouteNotServed):
 		slog.Debug("server preferences unavailable", "error", err)
+		s.RecordError("prefs_fetch")
+	case err == nil && !known:
+		// GetInto refuses an answer with no envelope, not one whose envelope
+		// omits the setting, so this read answered without naming the
+		// schedule and no value may be published from it.
+		slog.Debug("server preferences named no scan schedule")
 		s.RecordError("prefs_fetch")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.background.lastPrefs = time.Now()
-	if err == nil {
-		s.background.scanInterval = scheduledScanInterval(prefs.MediaContainer.Setting)
+	if known {
+		s.background.scanInterval = interval
 		s.background.prefsAt = time.Now()
 	}
 }
 
 // scheduledScanInterval returns how often Plex scans every library on its
-// own, or 0 while "Scan my library periodically" is off or either setting is
-// missing or unreadable.
-func scheduledScanInterval(settings []prefSetting) time.Duration {
+// own, and whether the answer named the schedule at all: 0 and true while
+// "Scan my library periodically" is off or its interval is unusable, 0 and
+// false when no ScheduledLibraryUpdatesEnabled setting was present.
+func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
+	seen := false
 	for _, st := range settings {
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
+			seen = true
 			_ = json.Unmarshal(st.Value, &enabled) // FlexBool reads an unknown value as false
 		case "ScheduledLibraryUpdateInterval":
 			if json.Unmarshal(st.Value, &seconds) != nil {
@@ -311,10 +325,13 @@ func scheduledScanInterval(settings []prefSetting) time.Duration {
 			}
 		}
 	}
-	if !enabled.Bool() || seconds <= 0 {
-		return 0
+	if !seen {
+		return 0, false
 	}
-	return time.Duration(seconds) * time.Second
+	if !enabled.Bool() || seconds <= 0 {
+		return 0, true
+	}
+	return time.Duration(seconds) * time.Second, true
 }
 
 func numericID(id string) bool {

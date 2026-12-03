@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/plex-exporter/internal/metrics"
 )
 
 type dashPanel struct {
@@ -1638,6 +1640,40 @@ func TestDashboard_exporter_health_shows_the_session_cap_and_refresh_misses(t *t
 	p = panelByTitle(t, panels, misses)
 	if e := exprs(&p); len(e) != 1 || !strings.Contains(e[0], "sum by (fetch) (increase(plex_refresh_deadline_exceeded_total[$__range]))") {
 		t.Errorf("%q = %q, want the misses per fetch over the range", misses, e)
+	}
+}
+
+// Every plex_exporter_errors_total type gets one label_replace arm naming it,
+// and a type with no arm reaches the panel as its raw label, so the arms must
+// cover metrics.ErrorTypes exactly.
+func TestDashboard_error_breakdown_renames_every_error_type(t *testing.T) {
+	const title = "Failed reads by type in ${span} ${spanunit}"
+	// The source type is a label_replace's fifth argument, after the
+	// destination label, the replacement and the source label.
+	arm := regexp.MustCompile(`"type", "[^"]*", "type", "([^"]*)"\)`)
+	_, panels := loadDashboard(t)
+	var renamed []string
+	found := false
+	for name, p := range panels {
+		if p.Spec.Title != title {
+			continue
+		}
+		found = true
+		for _, e := range exprs(&p) {
+			if !strings.Contains(e, "plex_exporter_errors_total") {
+				t.Fatalf("%s %q reads %q, not plex_exporter_errors_total", name, title, e)
+			}
+			for _, m := range arm.FindAllStringSubmatch(e, -1) {
+				renamed = append(renamed, m[1])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no panel titled %q", title)
+	}
+	slices.Sort(renamed)
+	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(renamed, want) {
+		t.Errorf("the errors breakdown renames %v, want exactly %v", renamed, want)
 	}
 }
 
