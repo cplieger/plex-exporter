@@ -467,38 +467,28 @@ func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
 	}
 }
 
-// An envelope with no rows is a complete answer to GetInto, so an answer that
-// names no ScheduledLibraryUpdatesEnabled setting reaches here. It says this
-// server exposes no scan schedule, which is not a read that failed, so the
+// An envelope with rows is a complete answer to GetInto, so an answer whose
+// settings do not include ScheduledLibraryUpdatesEnabled reaches here. It says
+// this server exposes no scan schedule, which is not a read that failed, so the
 // series is withheld and no error label moves.
 func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		prefs string
-	}{
-		{"empty envelope", `{"MediaContainer":{}}`},
-		{"other settings only", `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			logs := capture.Default(t)
-			fp := newFakePlex()
-			fp.prefs = tc.prefs
-			srv := newWalkServer(t, fp, movies)
-			srv.refreshPrefs(t.Context())
-			srv.mu.Lock()
-			n := srv.ErrorCounts["prefs_fetch"]
-			at := srv.background.prefsAt
-			srv.mu.Unlock()
-			if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
-				t.Errorf("prefs answer naming no schedule: errors=%v series=%d, want 0 and 0", n, len(got))
-			}
-			if !at.IsZero() {
-				t.Error("prefsAt moved on an answer that named no schedule, want the last good read to age out")
-			}
-			if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
-				t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
-			}
-		})
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	at := srv.background.prefsAt
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
+		t.Errorf("prefs answer naming no schedule: errors=%v series=%d, want 0 and 0", n, len(got))
+	}
+	if !at.IsZero() {
+		t.Error("prefsAt moved on an answer that named no schedule, want the last good read to age out")
+	}
+	if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
+		t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
 	}
 }
 
@@ -517,6 +507,7 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 		name  string
 		prefs string
 	}{
+		{"no settings at all", `{"MediaContainer":{}}`},
 		{"no interval row", prefs(on)},
 		{"interval null", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":null}`)},
 		{"interval empty string", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":""}`)},

@@ -36,8 +36,10 @@ const prefsStaleAfter = 3 * prefsInterval
 
 // maxScanInterval is the ceiling above which a scan interval is read as an
 // answer this cannot use. A week is far above the longest interval Plex
-// offers, stays clear of the time.Duration overflow, and keeps
-// PlexExporterLibraryScanOverdue's 2*interval+3600 threshold reachable.
+// offers: the recorded answer's enumValues for ScheduledLibraryUpdateInterval
+// ("900:every 15 minutes|86400:daily", background_test.go's prefsBody) top out
+// at a day. It also keeps PlexExporterLibraryScanOverdue's 2*interval+3600
+// threshold reachable.
 const maxScanInterval = 7 * 24 * time.Hour
 
 // section is one /library/sections entry; scannedAt is 0 when unknown.
@@ -336,9 +338,15 @@ const (
 // own, and which of the three answers the settings carried: scheduleRead
 // with 0 while "Scan my library periodically" is off, scheduleAbsent when no
 // ScheduledLibraryUpdatesEnabled setting was named, and scheduleUnusable
-// when a named setting could not be read or scanning is on without an
-// interval between 1 second and maxScanInterval.
+// when the answer named no setting at all, a named setting could not be read,
+// or scanning is on without an interval between 1 second and maxScanInterval.
 func scheduledScanInterval(settings []prefSetting) (time.Duration, scanSchedule) {
+	// GetInto's envelope check passes {"MediaContainer":{}}, and Plex's own
+	// answer carries dozens of rows, so no row at all is an answer this
+	// cannot act on rather than a server exposing no schedule.
+	if len(settings) == 0 {
+		return 0, scheduleUnusable
+	}
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
 	named, readable, intervalOK := false, false, false
