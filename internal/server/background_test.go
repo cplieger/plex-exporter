@@ -410,23 +410,45 @@ func TestRefreshPrefs_answer_naming_no_schedule_records_an_error(t *testing.T) {
 	}
 }
 
-// An answer that says periodic scanning is on and names no interval this can
-// read is as incomplete as one naming no schedule: publishing 0 for it would
-// drop the series PlexExporterLibraryScanOverdue joins on.
-func TestRefreshPrefs_answer_naming_no_usable_interval_records_an_error(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = `{"MediaContainer":{"Setting":[{"id":"ScheduledLibraryUpdatesEnabled","value":true}]}}`
-	srv := newWalkServer(t, fp, movies)
-	srv.refreshPrefs(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["prefs_fetch"]
-	at := srv.background.prefsAt
-	srv.mu.Unlock()
-	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
-		t.Errorf("prefs answer naming no usable interval: errors=%v series=%d, want 1 and 0", n, len(got))
+// An answer that says periodic scanning is on and names no usable interval is
+// as incomplete as one naming no schedule: publishing 0 for it would drop the
+// series PlexExporterLibraryScanOverdue joins on. FlexInt reads null, "" and
+// "0" into 0 without an error and FlexBool never errors at all, so none of
+// these may pass as the quiet "scanning is off" answer.
+func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testing.T) {
+	const on = `{"id":"ScheduledLibraryUpdatesEnabled","value":true}`
+	prefs := func(rows ...string) string {
+		return `{"MediaContainer":{"Setting":[` + strings.Join(rows, ",") + `]}}`
 	}
-	if !at.IsZero() {
-		t.Error("prefsAt moved on an answer with no usable interval, want the last good read to age out")
+	for _, tc := range []struct {
+		name  string
+		prefs string
+	}{
+		{"no interval row", prefs(on)},
+		{"interval null", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":null}`)},
+		{"interval empty string", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":""}`)},
+		{"interval zero", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":0}`)},
+		{"interval quoted zero", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":"0"}`)},
+		{"interval negative", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":-1}`)},
+		{"interval unparseable", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":"soon"}`)},
+		{"enabled flag in no accepted form", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newFakePlex()
+			fp.prefs = tc.prefs
+			srv := newWalkServer(t, fp, movies)
+			srv.refreshPrefs(t.Context())
+			srv.mu.Lock()
+			n := srv.ErrorCounts["prefs_fetch"]
+			at := srv.background.prefsAt
+			srv.mu.Unlock()
+			if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+				t.Errorf("prefs answer with no usable schedule: errors=%v series=%d, want 1 and 0", n, len(got))
+			}
+			if !at.IsZero() {
+				t.Error("prefsAt moved on an answer with no usable schedule, want the last good read to age out")
+			}
+		})
 	}
 }
 
@@ -447,10 +469,9 @@ func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 	}
 }
 
-// Refresh fails only on Providers and Identity, routes every Plex version
-// serves. main's operatorFixable reads an ErrRouteNotServed out of Refresh as
-// an operator fault on that basis, so a markered 404 on any optional read must
-// leave the refresh healthy.
+// Server.Refresh owns which reads fail the call. main's operatorFixable reads
+// an ErrRouteNotServed out of Refresh as an operator fault on that basis, so a
+// markered 404 on any optional read must leave the refresh healthy.
 func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
 	optional := []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"}
 	var mu sync.Mutex

@@ -181,9 +181,7 @@ func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
 	}
-	// Refresh returns an error only from Providers and Identity, routes every
-	// Plex version serves, so an unserved route there is a proxy routing the
-	// request elsewhere or a Plex too old to run against.
+	// Server.Refresh owns which reads fail it: an unserved route means a proxy or an old Plex.
 	if errors.Is(err, plexapi.ErrRouteNotServed) {
 		return true
 	}

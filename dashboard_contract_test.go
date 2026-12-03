@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/plex-exporter/internal/metrics"
 )
@@ -1029,15 +1030,15 @@ func TestDashboard_attention_tiles_wait_out_their_rules_for(t *testing.T) {
 		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
 	}
 	ruleFor := map[string]int{}
-	for _, m := range regexp.MustCompile(`(?s)- alert: (\S+)\n.*?\n\s*for: (\d+)m\n`).FindAllStringSubmatch(string(raw), -1) {
-		minutes, err := strconv.Atoi(m[2])
+	for _, m := range regexp.MustCompile(`(?s)- alert: (\S+)\n.*?\n\s*for: (\S+)\n`).FindAllStringSubmatch(string(raw), -1) {
+		held, err := time.ParseDuration(m[2])
 		if err != nil {
 			t.Fatalf("Setup: %s for: %q: %v", m[1], m[2], err)
 		}
-		ruleFor[m[1]] = minutes
+		ruleFor[m[1]] = int(held.Minutes())
 	}
-	if ruleFor["PlexExporterCollectionErrors"] != 30 {
-		t.Fatalf("Setup: PlexExporterCollectionErrors for = %dm, want 30m", ruleFor["PlexExporterCollectionErrors"])
+	if ruleFor["PlexExporterCollectionErrors"] != 60 {
+		t.Fatalf("Setup: PlexExporterCollectionErrors for = %dm, want 60m", ruleFor["PlexExporterCollectionErrors"])
 	}
 	_, panels := loadDashboard(t)
 	for _, it := range attentionTiles(t) {
@@ -1069,7 +1070,7 @@ var fixedWindows = map[string][]string{
 	"panel-152": {"12m"},
 	"panel-153": {"2h", "30m", "32m"},
 	"panel-154": {"32m"},
-	"panel-155": {"45m", "32m"},
+	"panel-155": {"45m", "62m"},
 	"panel-160": {"17m"},
 	"panel-161": {"15m", "2m"},
 	"panel-162": {"15m", "2m"},

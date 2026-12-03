@@ -107,18 +107,18 @@ tests:
         eval_time: 14m
         exp_samples: []
 
-  - name: collection errors fire per type after 30m of errors
+  - name: collection errors fire per type after 1h of errors
     interval: 1m
     input_series:
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="sessions_fetch"}'
-        values: '0+1x60'
+        values: '0+1x80'
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="refresh"}'
-        values: '0x60'
+        values: '0x80'
     alert_rule_test:
-      - eval_time: 25m
+      - eval_time: 55m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
-      - eval_time: 35m
+      - eval_time: 70m
         alertname: PlexExporterCollectionErrors
         exp_alerts:
           - exp_labels:
@@ -128,18 +128,22 @@ tests:
               summary: "Plex exporter erroring on 'sessions_fetch' collection"
               description: >
                 plex-exporter has counted 'sessions_fetch' errors in every 45m
-                window for 30m, so Plex metrics of that type are incomplete. The
-                window covers two runs of the slowest read, which runs every 15m.
-                The usual causes are a Plex API change after a server upgrade or
-                an auth issue.
+                window for 1h, so Plex metrics of that type are incomplete. The
+                usual causes are a Plex API change after a server upgrade or an
+                auth issue.
 
+  # A read that fails once every 15m holds the 45m window true without a gap,
+  # so it clears the 1h hold at 75m, four runs of the slowest read.
   - name: collection errors fire for a read that runs once every 15m
     interval: 1m
     input_series:
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="prefs_fetch"}'
         values: '0+0x14 1+0x14 2+0x14 3+0x14 4+0x14 5+0x14 6+0x14 7+0x14'
     alert_rule_test:
-      - eval_time: 60m
+      - eval_time: 70m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 80m
         alertname: PlexExporterCollectionErrors
         exp_alerts:
           - exp_labels:
@@ -149,10 +153,24 @@ tests:
               summary: "Plex exporter erroring on 'prefs_fetch' collection"
               description: >
                 plex-exporter has counted 'prefs_fetch' errors in every 45m
-                window for 30m, so Plex metrics of that type are incomplete. The
-                window covers two runs of the slowest read, which runs every 15m.
-                The usual causes are a Plex API change after a server upgrade or
-                an auth issue.
+                window for 1h, so Plex metrics of that type are incomplete. The
+                usual causes are a Plex API change after a server upgrade or an
+                auth issue.
+
+  # One error holds rate([45m]) > 0 for 45m, which is under the 1h hold, so a
+  # one-off failure never reaches an operator.
+  - name: a single collection error never fires the rule
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="sessions_fetch"}'
+        values: '0+0x9 1+0x60'
+    alert_rule_test:
+      - eval_time: 41m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
 
   - name: dropped sessions fire the session map rule until 15m pass without a drop
     interval: 1m

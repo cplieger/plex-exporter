@@ -308,10 +308,9 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 
 // scheduledScanInterval returns how often Plex scans every library on its
 // own, and whether the answer named the schedule at all: 0 and true while
-// "Scan my library periodically" is off or Plex named a non-positive
-// interval, 0 and false when the answer carried no
-// ScheduledLibraryUpdatesEnabled setting, or said scanning is on and named
-// no interval this reads.
+// "Scan my library periodically" is off, 0 and false when the answer carried
+// no ScheduledLibraryUpdatesEnabled setting in a form this reads, or said
+// scanning is on without naming a positive interval.
 func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
@@ -319,24 +318,20 @@ func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 	for _, st := range settings {
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
-			seen = true
-			_ = json.Unmarshal(st.Value, &enabled) // FlexBool reads an unknown value as false
+			// FlexBool decodes an unaccepted value to false, so Valid is the parse.
+			seen = json.Unmarshal(st.Value, &enabled) == nil && enabled.Valid()
 		case "ScheduledLibraryUpdateInterval":
-			if json.Unmarshal(st.Value, &seconds) == nil {
-				intervalOK = true
-			} else {
-				seconds = 0
-			}
+			intervalOK = json.Unmarshal(st.Value, &seconds) == nil && seconds > 0
 		}
 	}
 	if !seen {
 		return 0, false
 	}
-	if enabled.Bool() && !intervalOK {
-		return 0, false
-	}
-	if !enabled.Bool() || seconds <= 0 {
+	if !enabled.Bool() {
 		return 0, true
+	}
+	if !intervalOK {
+		return 0, false
 	}
 	return time.Duration(seconds) * time.Second, true
 }
