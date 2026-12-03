@@ -6,6 +6,10 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -354,6 +358,54 @@ func TestRefreshPrefs_failed_reads_stop_publishing_the_last_schedule(t *testing.
 	}
 }
 
+// FlexBool accepts a JSON null and reads it as a valid false, so a null
+// ScheduledLibraryUpdatesEnabled is periodic scanning off rather than an
+// answer this cannot act on.
+func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = prefsBody("null", "3600")
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if got := series(t, srv, metrics.DescScanInterval); len(got) != 0 {
+		t.Errorf("scan interval series = %+v, want none", got)
+	}
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("prefs_fetch errors = %v, want 0", n)
+	}
+}
+
+// PlexExporterLibraryScanOverdue joins on the scan-interval series, so that
+// series must still publish when PlexExporterCollectionErrors reaches an
+// operator for the failing preferences read that withheld it. The constant
+// and the rule file have no other link.
+func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "alerts", "promql.yaml"))
+	if err != nil {
+		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
+	}
+	rule := regexp.MustCompile(`- alert: PlexExporterCollectionErrors\n\s*expr: [^\n]*\[(\d+)m\]\)\) >= (\d+)\n\s*for: (\d+)m`).FindStringSubmatch(string(raw))
+	if rule == nil {
+		t.Fatal("Setup: no PlexExporterCollectionErrors increase window, threshold and for: in alerts/promql.yaml")
+	}
+	nums := make([]int, 3)
+	for i, s := range rule[1:] {
+		if nums[i], err = strconv.Atoi(s); err != nil {
+			t.Fatalf("Setup: %q: %v", s, err)
+		}
+	}
+	window, threshold, hold := time.Duration(nums[0])*time.Minute, nums[1], time.Duration(nums[2])*time.Minute
+	if span := time.Duration(threshold-1) * prefsInterval; span > window {
+		t.Fatalf("%d failed reads %v apart span %v, more than the rule's %v window", threshold, prefsInterval, span, window)
+	}
+	fire := time.Duration(threshold)*prefsInterval + hold
+	if fire >= prefsStaleAfter {
+		t.Errorf("the alert fires %v into a permanent fault and the schedule stops publishing after %v; want the schedule to outlive the alert", fire, prefsStaleAfter)
+	}
+}
+
 func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
 	fp := newFakePlex()
 	fp.prefs = prefsBody("true", "21600")
@@ -455,8 +507,7 @@ func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
 // PlexExporterLibraryScanOverdue joins on, and publishing an interval the
 // rule's threshold cannot be crossed at disables that rule silently.
 // FlexInt reads null, "" and "0" into 0 and the whole int64 range without an
-// error, and FlexBool reads null into a valid false, so none of these may pass
-// as the quiet "scanning is off" answer.
+// error, so none of these may pass as the quiet "scanning is off" answer.
 func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testing.T) {
 	const on = `{"id":"ScheduledLibraryUpdatesEnabled","value":true}`
 	prefs := func(rows ...string) string {
@@ -476,7 +527,6 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 		{"interval above the ceiling", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":604801}`)},
 		{"interval overflowing a duration", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":9300000000}`)},
 		{"enabled flag in no accepted form", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
-		{"enabled flag null", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":null}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := newFakePlex()

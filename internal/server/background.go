@@ -35,7 +35,9 @@ const activitiesStaleAfter = 3 * activitiesInterval
 const prefsStaleAfter = 3 * prefsInterval
 
 // maxScanInterval is the ceiling above which a scan interval is read as an
-// answer this cannot use rather than a schedule.
+// answer this cannot use. A week is far above the longest interval Plex
+// offers, stays clear of the time.Duration overflow, and keeps
+// PlexExporterLibraryScanOverdue's 2*interval+3600 threshold reachable.
 const maxScanInterval = 7 * 24 * time.Hour
 
 // section is one /library/sections entry; scannedAt is 0 when unknown.
@@ -344,14 +346,8 @@ func scheduledScanInterval(settings []prefSetting) (time.Duration, scanSchedule)
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
 			named = true
-			// Unmarshalling through a pointer keeps a JSON null away from
-			// FlexBool, which reads it as a valid false; and FlexBool decodes
-			// an unaccepted value to false, so Valid is the parse.
-			var flag *plexapi.FlexBool
-			readable = json.Unmarshal(st.Value, &flag) == nil && flag != nil && flag.Valid()
-			if readable {
-				enabled = *flag
-			}
+			// FlexBool decodes an unaccepted value to false, so Valid is the parse.
+			readable = json.Unmarshal(st.Value, &enabled) == nil && enabled.Valid()
 		case "ScheduledLibraryUpdateInterval":
 			intervalOK = json.Unmarshal(st.Value, &seconds) == nil &&
 				seconds > 0 && seconds <= plexapi.FlexInt(maxScanInterval/time.Second)
