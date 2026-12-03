@@ -141,6 +141,9 @@ tests:
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="sessions_fetch"}'
         values: '0+0x9 1+0x60'
     alert_rule_test:
+      - eval_time: 20m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
       - eval_time: 41m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
