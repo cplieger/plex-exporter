@@ -30,9 +30,19 @@ var backgroundDeadline = 10 * time.Second
 // published as current; it outlasts one failed read.
 const activitiesStaleAfter = 3 * activitiesInterval
 
-// prefsStaleAfter is how long the last good scan schedule is published; it
-// outlasts two failed reads, so one does not reset PlexExporterLibraryScanOverdue.
-const prefsStaleAfter = 3 * prefsInterval
+// prefsStaleAfter is how long the last good scan schedule is published. It
+// outlives PlexExporterCollectionErrors' time to alert on a standing /:/prefs
+// fault, so PlexExporterLibraryScanOverdue keeps the series it joins on until
+// the fetch error has reached an operator.
+const prefsStaleAfter = 4 * prefsInterval
+
+// maxScanInterval is the longest interval Plex offers for "Scan my library
+// periodically" (https://support.plex.tv/articles/200289526-library/), and the
+// ceiling above which a scan interval is read as an answer this cannot use
+// rather than a schedule: time.Duration(seconds) * time.Second overflows past
+// about 9.2e9 seconds, and a merely huge value puts
+// PlexExporterLibraryScanOverdue's threshold out of reach.
+const maxScanInterval = 7 * 24 * time.Hour
 
 // section is one /library/sections entry; scannedAt is 0 when unknown.
 type section struct {
@@ -310,7 +320,8 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 // own, and whether the answer named the schedule at all: 0 and true while
 // "Scan my library periodically" is off, 0 and false when the answer carried
 // no ScheduledLibraryUpdatesEnabled setting in a form this reads, or said
-// scanning is on without naming a positive interval.
+// scanning is on without naming an interval between 1 second and
+// maxScanInterval.
 func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
@@ -318,10 +329,17 @@ func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 	for _, st := range settings {
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
-			// FlexBool decodes an unaccepted value to false, so Valid is the parse.
-			seen = json.Unmarshal(st.Value, &enabled) == nil && enabled.Valid()
+			// Unmarshalling through a pointer keeps a JSON null away from
+			// FlexBool, which reads it as a valid false; and FlexBool decodes
+			// an unaccepted value to false, so Valid is the parse.
+			var flag *plexapi.FlexBool
+			seen = json.Unmarshal(st.Value, &flag) == nil && flag != nil && flag.Valid()
+			if seen {
+				enabled = *flag
+			}
 		case "ScheduledLibraryUpdateInterval":
-			intervalOK = json.Unmarshal(st.Value, &seconds) == nil && seconds > 0
+			intervalOK = json.Unmarshal(st.Value, &seconds) == nil &&
+				seconds > 0 && seconds <= plexapi.FlexInt(maxScanInterval/time.Second)
 		}
 	}
 	if !seen {
