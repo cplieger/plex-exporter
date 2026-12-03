@@ -1036,8 +1036,8 @@ func TestDashboard_attention_tiles_wait_out_their_rules_for(t *testing.T) {
 		}
 		ruleFor[m[1]] = minutes
 	}
-	if ruleFor["PlexExporterCollectionErrors"] != 30 {
-		t.Fatalf("Setup: PlexExporterCollectionErrors for = %dm, want 30m", ruleFor["PlexExporterCollectionErrors"])
+	if minutes, ok := ruleFor["PlexExporterCollectionErrors"]; !ok || minutes != 0 {
+		t.Fatalf("Setup: PlexExporterCollectionErrors for = %dm, present %v, want 0m", minutes, ok)
 	}
 	_, panels := loadDashboard(t)
 	for _, it := range attentionTiles(t) {
@@ -1069,7 +1069,7 @@ var fixedWindows = map[string][]string{
 	"panel-152": {"12m"},
 	"panel-153": {"2h", "30m", "32m"},
 	"panel-154": {"32m"},
-	"panel-155": {"15m", "32m"},
+	"panel-155": {"45m", "2m"},
 	"panel-160": {"17m"},
 	"panel-161": {"15m", "2m"},
 	"panel-162": {"15m", "2m"},

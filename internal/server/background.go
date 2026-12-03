@@ -35,9 +35,7 @@ const activitiesStaleAfter = 3 * activitiesInterval
 const prefsStaleAfter = 3 * prefsInterval
 
 // maxScanInterval is the ceiling above which a scan interval is read as an
-// answer this cannot use rather than a schedule: time.Duration(seconds) *
-// time.Second overflows past about 9.2e9 seconds, and a merely huge value
-// puts PlexExporterLibraryScanOverdue's threshold out of reach.
+// answer this cannot use rather than a schedule.
 const maxScanInterval = 7 * 24 * time.Hour
 
 // section is one /library/sections entry; scannedAt is 0 when unknown.
@@ -297,7 +295,8 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	switch {
 	case err != nil:
 		// An unserved route is ErrRouteNotServed's only cause, so it degrades
-		// silently; anything else is a read that did not happen.
+		// silently; anything else failed to read or brought back an answer
+		// with no envelope.
 		if !errors.Is(err, plexapi.ErrRouteNotServed) {
 			slog.Warn("server preferences unavailable", "error", err)
 			s.RecordError("prefs_fetch")
