@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -170,13 +171,13 @@ func run() int {
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not
-// resolve without operator action: a 4xx plexapi.IsConfigError reports (a
-// missing or wrong token, a 404 Plex did not write), a route the server
-// does not serve, an answer no Plex server sent that plexapi reports
-// permanent (the 200 carrying no MediaContainer envelope), or a TLS
-// failure httpclient.CauseOf names (a certificate, a fatal alert, a
-// plain-HTTP answer). A transient connectivity failure (dial/DNS/timeout,
-// a 5xx) is not.
+// resolve without operator action: plexapi.IsConfigError (a missing or wrong
+// token, a 404 Plex did not write), a route the server does not serve, an
+// answer no Plex server sent that plexapi reports permanent (a 200 carrying
+// no MediaContainer envelope), an answer that is not the JSON Plex sends or
+// one over the read cap, or a TLS failure httpclient.CauseOf names (a
+// certificate, a fatal alert, a plain-HTTP answer). A transient connectivity
+// failure (dial/DNS/timeout, a 5xx) is not.
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
@@ -187,6 +188,12 @@ func operatorFixable(err error) bool {
 	}
 	if ua, ok := errors.AsType[*plexapi.UnknownAnswerError](err); ok {
 		return !ua.IsTransient()
+	}
+	_, badSyntax := errors.AsType[*json.SyntaxError](err)
+	_, badType := errors.AsType[*json.UnmarshalTypeError](err)
+	_, tooLarge := errors.AsType[*plexapi.ResponseTooLargeError](err)
+	if badSyntax || badType || tooLarge {
+		return true
 	}
 	return httpclient.CauseOf(err) == httpclient.CauseTLS
 }

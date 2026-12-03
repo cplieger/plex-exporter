@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +53,9 @@ func TestOperatorFixable(t *testing.T) {
 		{"a route this server does not serve needs an operator", fmt.Errorf("fetching providers: %w", plexapi.ErrRouteNotServed), true},
 		{"an answer no Plex server sent", fmt.Errorf("fetching providers: %w", &plexapi.UnknownAnswerError{Method: "GET", Path: "/media/providers", Code: 200}), true},
 		{"a transient by-key 404 is not operator-fixable", &plexapi.UnknownAnswerError{Method: "GET", Path: "/library/metadata/12345", Code: 404}, false},
+		{"an HTML page in place of Plex's JSON", fmt.Errorf("fetching providers: %w", decodeErr(t, "<html><body>502 Bad Gateway</body></html>")), true},
+		{"a JSON answer whose envelope is the wrong type", fmt.Errorf("fetching providers: %w", decodeErr(t, `{"MediaContainer":[]}`)), true},
+		{"an answer over the read cap", fmt.Errorf("fetching providers: %w", &plexapi.ResponseTooLargeError{Method: "GET", Path: "/media/providers", Limit: 1 << 20}), true},
 		{"unknown CA", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: x509.UnknownAuthorityError{}}), true},
 		{"cert verification error", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: &tls.CertificateVerificationError{Err: errors.New("x509: certificate has expired or is not yet valid")}}), true},
 		{"a peer that does not speak TLS", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}}), true},
@@ -68,6 +72,18 @@ func TestOperatorFixable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// decodeErr returns what encoding/json answers for a body that is not the
+// JSON Plex sends, as plexapi's own decode of such an answer wraps it.
+func decodeErr(t *testing.T, body string) error {
+	t.Helper()
+	var mc plexapi.MC[struct{}]
+	err := json.Unmarshal([]byte(body), &mc)
+	if err == nil {
+		t.Fatalf("Setup: %q decoded without error", body)
+	}
+	return err
 }
 
 // fakeStartPlex answers every request with status until good is set, then
