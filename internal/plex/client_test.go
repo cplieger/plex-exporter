@@ -131,9 +131,7 @@ func TestGet_populates_StatusError(t *testing.T) {
 	}
 }
 
-// Both arms of a 404 on a route call, which is the whole of what the
-// exporter's reads ask for: the marker header decides whether the server
-// that answered was Plex.
+// The marker header decides whether the server that answered a 404 was Plex.
 func TestGet_not_found_classifies_by_the_marker_header(t *testing.T) {
 	tests := map[string]struct {
 		marker bool
@@ -155,7 +153,7 @@ func TestGet_not_found_classifies_by_the_marker_header(t *testing.T) {
 		}},
 	}
 	for name, test := range tests {
-		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if test.marker {
 					w.Header().Set("X-Plex-Protocol", "1.0")

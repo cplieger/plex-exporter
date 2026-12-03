@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -385,5 +386,42 @@ func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 	srv.mu.Unlock()
 	if first.IsZero() || !again.Equal(first) {
 		t.Errorf("sections read at %v then %v, want one read inside %v", first, again, sectionsInterval)
+	}
+}
+
+// Refresh fails only on Providers and Identity, routes every Plex version
+// serves. main's operatorFixable reads an ErrRouteNotServed out of Refresh as
+// an operator fault on that basis, so a markered 404 on any optional read must
+// leave the refresh healthy.
+func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
+	optional := []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"}
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+		default:
+			mu.Lock()
+			asked[r.URL.Path] = true
+			mu.Unlock()
+			w.Header().Set("X-Plex-Protocol", "1.0")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh() error = %v, want nil", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, path := range optional {
+		if !asked[path] {
+			t.Errorf("Refresh never read %s, so its 404 is unpinned here", path)
+		}
 	}
 }

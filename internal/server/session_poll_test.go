@@ -707,6 +707,9 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 						"Media":[{"Part":[{"decision":"copy"}]}]
 					}]}}`)
 				case "/library/metadata/700":
+					// Without the marker a 404 is a *plexapi.StatusError, a
+					// different disposition from the one this test pins.
+					w.Header().Set("X-Plex-Protocol", "1.0")
 					w.WriteHeader(test.status)
 					fmt.Fprint(w, test.body)
 				default:

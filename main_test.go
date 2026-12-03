@@ -49,7 +49,7 @@ func TestOperatorFixable(t *testing.T) {
 		{"429 rate limited is transient", &plexapi.StatusError{Code: 429, Status: "429 Too Many Requests", Path: "/"}, false},
 		{"408 request timeout is transient", &plexapi.StatusError{Code: 408, Status: "408 Request Timeout", Path: "/"}, false},
 		{"a 404 no Plex server wrote", fmt.Errorf("fetching providers: %w", &plexapi.StatusError{Code: 404, Status: "404 Not Found", Path: "/media/providers"}), true},
-		{"a route this server does not serve", fmt.Errorf("fetching providers: %w", plexapi.ErrRouteNotServed), false},
+		{"a route this server does not serve needs an operator", fmt.Errorf("fetching providers: %w", plexapi.ErrRouteNotServed), true},
 		{"unknown CA", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: x509.UnknownAuthorityError{}}), true},
 		{"cert verification error", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: &tls.CertificateVerificationError{Err: errors.New("x509: certificate has expired or is not yet valid")}}), true},
 		{"a peer that does not speak TLS", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}}), true},
