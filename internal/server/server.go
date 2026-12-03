@@ -391,12 +391,6 @@ func (s *Server) refreshLibraryItems(ctx context.Context) {
 // emptied to zero must publish 0. If no query answered, the previous count
 // is left untouched so a fetch outage never reads as a collapse.
 func (s *Server) fillItemCount(ctx context.Context, lb *library.Library) {
-	if _, err := strconv.Atoi(lb.ID); err != nil {
-		slog.Warn("library item count: non-numeric section id, skipping",
-			"id", lb.ID, "library", lb.Name)
-		s.RecordError("library_items")
-		return
-	}
 	var (
 		count    int64
 		answered bool

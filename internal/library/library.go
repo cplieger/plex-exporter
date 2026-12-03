@@ -1,8 +1,6 @@
 package library
 
 import (
-	"strconv"
-
 	"github.com/cplieger/plexapi/v3"
 )
 
@@ -80,16 +78,15 @@ func ContentTypeLabel(libType string) string {
 }
 
 // isCountableSection reports whether a media-provider directory is a library
-// section the exporter emits metrics for: a recognised type with a numeric
-// section id. The numeric check matters because the id is later interpolated
-// into /library/sections/<id>/all, so a non-numeric id must be rejected before
-// URL construction.
+// section the exporter emits metrics for: a recognised type with an id plexapi
+// reads as a rating key. The id is handed to CountSectionItems and
+// WalkSectionItems as a plexapi.RatingKey, so its Validate is the one check; a
+// second copy of the rule here would diverge from the library it gates.
 func isCountableSection(libType, id string) bool {
 	if !IsType(libType) {
 		return false
 	}
-	_, err := strconv.Atoi(id)
-	return err == nil
+	return plexapi.RatingKey(id).Validate() == nil
 }
 
 // Build extracts library entries from the media providers response,

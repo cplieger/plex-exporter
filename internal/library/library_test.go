@@ -203,7 +203,7 @@ func TestItemCountTypes(t *testing.T) {
 	}
 }
 
-func TestBuild_skips_non_numeric_section_id(t *testing.T) {
+func TestBuild_skips_a_section_id_plexapi_refuses(t *testing.T) {
 	providers := plexapi.MediaProviders{
 		MediaProviders: []plexapi.MediaProvider{
 			{
@@ -215,6 +215,8 @@ func TestBuild_skips_non_numeric_section_id(t *testing.T) {
 							{Title: "Movies", ID: "1", Type: "movie"},
 							{Title: "Injected", ID: "1/all?x=../../etc", Type: "movie"},
 							{Title: "Empty", ID: "", Type: "movie"},
+							{Title: "Zero", ID: "0", Type: "movie"},
+							{Title: "Padded", ID: "007", Type: "movie"},
 						},
 					},
 				},
@@ -223,10 +225,10 @@ func TestBuild_skips_non_numeric_section_id(t *testing.T) {
 	}
 	got := Build(&providers, nil)
 	if len(got) != 1 {
-		t.Fatalf("Build emitted %d libraries, want 1 (non-numeric section IDs must be skipped before URL interpolation)", len(got))
+		t.Fatalf("Build emitted %d libraries, want 1: an id plexapi.RatingKey.Validate refuses must not be published", len(got))
 	}
 	if got[0].ID != "1" {
-		t.Errorf("kept library ID = %q, want the numeric id 1", got[0].ID)
+		t.Errorf("kept library ID = %q, want the canonical id 1", got[0].ID)
 	}
 }
 

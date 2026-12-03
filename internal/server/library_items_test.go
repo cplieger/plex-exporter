@@ -289,37 +289,6 @@ func TestRefreshLibraryItems_artist_both_fail_uses_default_path(t *testing.T) {
 	}
 }
 
-func TestFillItemCount_non_numeric_id_records_error(t *testing.T) {
-	var hit bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hit = true
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
-	lb := library.Library{ID: "not-numeric", Name: "Bad Section", Type: library.TypeMovie}
-
-	srv.fillItemCount(t.Context(), &lb)
-
-	if hit {
-		t.Error("fillItemCount issued an HTTP fetch for a non-numeric section ID; the strconv.Atoi guard must short-circuit first")
-	}
-	if lb.ItemsCount != 0 {
-		t.Errorf("ItemsCount = %d, want 0 (non-numeric ID rejected)", lb.ItemsCount)
-	}
-	if lb.ItemsKnown {
-		t.Error("ItemsKnown = true, want false: a rejected section id was never read")
-	}
-	srv.mu.Lock()
-	got := srv.ErrorCounts["library_items"]
-	srv.mu.Unlock()
-	if got != 1 {
-		t.Errorf("ErrorCounts[library_items] = %v, want 1", got)
-	}
-}
-
 // libItemsGauge returns the plex_library_items value for the named library and
 // whether the gauge was published for it at all.
 func libItemsGauge(t *testing.T, srv *Server, libName string) (float64, bool) {
