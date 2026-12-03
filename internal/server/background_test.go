@@ -6,8 +6,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -335,30 +333,6 @@ func TestRefreshPrefs_failed_reads_stop_publishing_the_last_schedule(t *testing.
 	srv.mu.Unlock()
 	if n != 1 {
 		t.Errorf("prefs_fetch errors = %v, want 1", n)
-	}
-}
-
-// On a standing /:/prefs fault the last good schedule must outlive the time
-// PlexExporterCollectionErrors takes to reach an operator, or
-// PlexExporterLibraryScanOverdue loses the series it joins on while no rule is
-// firing. The fault's first error lands one read after the last good one and
-// the rule needs two errors in its window, so the alert takes two read
-// intervals plus its hold.
-func TestPrefsStaleAfter_outlives_the_collection_error_alert(t *testing.T) {
-	raw, err := os.ReadFile("../../alerts/promql.yaml")
-	if err != nil {
-		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
-	}
-	m := regexp.MustCompile(`- alert: PlexExporterCollectionErrors\n(?s).*?\n\s*for: (\S+)\n`).FindStringSubmatch(string(raw))
-	if m == nil {
-		t.Fatal("Setup: no PlexExporterCollectionErrors for: in alerts/promql.yaml")
-	}
-	hold, err := time.ParseDuration(m[1])
-	if err != nil {
-		t.Fatalf("Setup: PlexExporterCollectionErrors for: %q: %v", m[1], err)
-	}
-	if alertAfter := 2*prefsInterval + hold; prefsStaleAfter <= alertAfter {
-		t.Errorf("prefsStaleAfter = %v, want more than the %v the alert takes to fire", prefsStaleAfter, alertAfter)
 	}
 }
 

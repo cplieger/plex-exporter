@@ -30,11 +30,9 @@ var backgroundDeadline = 10 * time.Second
 // published as current; it outlasts one failed read.
 const activitiesStaleAfter = 3 * activitiesInterval
 
-// prefsStaleAfter is how long the last good scan schedule is published. It
-// outlives PlexExporterCollectionErrors' time to alert on a standing /:/prefs
-// fault, so PlexExporterLibraryScanOverdue keeps the series it joins on until
-// the fetch error has reached an operator.
-const prefsStaleAfter = 4 * prefsInterval
+// prefsStaleAfter is how long the last good scan schedule is published; it
+// outlasts two failed reads, so one does not reset PlexExporterLibraryScanOverdue.
+const prefsStaleAfter = 3 * prefsInterval
 
 // maxScanInterval is the longest interval Plex offers for "Scan my library
 // periodically" (https://support.plex.tv/articles/200289526-library/), and the

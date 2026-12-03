@@ -57,22 +57,17 @@ groups:
             The /status/sessions poll has failed for 10m while the rest of the
             Plex API answers, so every session metric is absent or stale. If it
             fails only during playback, look for a decode error in the log.
-      # Two errors in 45m, so a single failed read never pages while a read
-      # failing every 15m reaches the threshold on its second failure. A type
-      # produced less often than twice per 45m cannot fire this rule:
-      # library_walk runs hourly and history_fetch backs off to six hours, and
-      # PlexExporterLibraryWalkStale covers the walk from the other side.
       - alert: PlexExporterCollectionErrors
-        expr: sum by (type) (increase(plex_exporter_errors_total[45m])) >= 2
-        for: 15m
+        expr: sum by (type) (rate(plex_exporter_errors_total[15m])) > 0
+        for: 30m
         labels:
           severity: warning
         annotations:
           summary: "Plex exporter erroring on '{{ $labels.type }}' collection"
           description: >
-            plex-exporter counted at least 2 '{{ $labels.type }}' errors in 45m
-            and has held that for 15m, so Plex metrics of that type are
-            incomplete. Usually a Plex API change after a server upgrade or an
+            plex-exporter has counted '{{ $labels.type }}' errors in every 15m
+            window for 30m, so Plex metrics of that type are incomplete. The
+            usual causes are a Plex API change after a server upgrade or an
             auth issue.
       - alert: PlexExporterSessionMapFull
         expr: increase(plex_sessions_dropped_total[15m]) > 0
