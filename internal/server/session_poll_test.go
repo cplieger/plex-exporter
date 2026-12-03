@@ -264,35 +264,50 @@ func TestRefreshSessions_empty_response(t *testing.T) {
 }
 
 func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/status/sessions" {
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s5",
-				"ratingKey":"not-a-number",
-				"Player":{"state":"playing"},
-				"User":{"title":"u3"}
-			}]}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
+	// A key the gate passes and the library then refuses would be counted as
+	// metadata_fetch, so each form the library refuses is checked here.
+	for _, tc := range []struct {
+		name, ratingKey string
+	}{
+		{"non-numeric", "not-a-number"},
+		{"leading zero", "007"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/status/sessions" {
+					fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{
+						"sessionKey":"s5",
+						"ratingKey":%q,
+						"Player":{"state":"playing"},
+						"User":{"title":"u3"}
+					}]}}`, tc.ratingKey)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			})
+			ts := httptest.NewServer(handler)
+			defer ts.Close()
 
-	client := newTestClient(t, ts)
-	srv := New(client)
+			client := newTestClient(t, ts)
+			srv := New(client)
 
-	srv.refreshSessions(t.Context())
+			srv.refreshSessions(t.Context())
 
-	snap := srv.Sessions.SnapshotSessions()
-	if len(snap) != 0 {
-		t.Errorf("expected 0 sessions (invalid rating key skipped), got %d", len(snap))
-	}
-	srv.mu.Lock()
-	errCount := srv.ErrorCounts["invalid_rating_key"]
-	srv.mu.Unlock()
-	if errCount != 1 {
-		t.Errorf("errorCounts[invalid_rating_key] = %v, want 1", errCount)
+			snap := srv.Sessions.SnapshotSessions()
+			if len(snap) != 0 {
+				t.Errorf("expected 0 sessions (invalid rating key skipped), got %d", len(snap))
+			}
+			srv.mu.Lock()
+			errCount := srv.ErrorCounts["invalid_rating_key"]
+			fetchCount := srv.ErrorCounts["metadata_fetch"]
+			srv.mu.Unlock()
+			if errCount != 1 {
+				t.Errorf("errorCounts[invalid_rating_key] = %v, want 1", errCount)
+			}
+			if fetchCount != 0 {
+				t.Errorf("errorCounts[metadata_fetch] = %v, want 0: the key never reached a read", fetchCount)
+			}
+		})
 	}
 }
 

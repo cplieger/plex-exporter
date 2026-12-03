@@ -594,8 +594,8 @@ func (s *Server) refreshSessions(ctx context.Context) {
 }
 
 // buildSessionWork skips sessions with an empty key and drops (recording)
-// a non-numeric rating key, so the later /library/metadata/<key> fetch is
-// never built from unvalidated input.
+// a rating key the library refuses, so the later /library/metadata/<key>
+// fetch is never built from unvalidated input.
 func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 	work := make([]sessionWork, 0, len(activeSessions))
 	for i := range activeSessions {
@@ -603,7 +603,7 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 		if m.SessionKey == "" {
 			continue
 		}
-		if _, err := strconv.Atoi(m.RatingKey); err != nil {
+		if err := plexapi.RatingKey(m.RatingKey).Validate(); err != nil {
 			slog.Warn("session poll: invalid rating key", "key", m.RatingKey)
 			s.RecordError("invalid_rating_key")
 			continue
