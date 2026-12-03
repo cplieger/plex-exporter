@@ -151,6 +151,27 @@ tests:
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
+  # The two 15m reads, the updater check and the preferences read, step their
+  # counter once per 15m. The rate window goes empty for a scrape before each
+  # new error, so the condition restarts its 30m hold every time and a
+  # permanent fault on either read never reaches an operator. Widening the
+  # window turns this case green to firing.
+  - name: an error once every 15m never fires the rule
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="prefs_fetch"}'
+        values: '0x14 1x14 2x14 3x14 4x14 5x14 6x14'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+
   - name: dropped sessions fire the session map rule until 15m pass without a drop
     interval: 1m
     input_series:
