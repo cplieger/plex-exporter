@@ -203,8 +203,7 @@ func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
 }
 
 // A 404 carrying no marker header is something other than Plex answering, so
-// it is an operator fault the error counter must show
-// (PlexExporterCollectionErrors in alerts/promql.yaml), not a feature this
+// it is an operator fault the error counter must show, not a feature this
 // server lacks.
 func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
 	fp := newFakePlex()
