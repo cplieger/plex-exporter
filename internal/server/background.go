@@ -34,10 +34,10 @@ const activitiesStaleAfter = 3 * activitiesInterval
 // outlasts two failed reads, so one does not reset PlexExporterLibraryScanOverdue.
 const prefsStaleAfter = 3 * prefsInterval
 
-// maxScanInterval is the longest interval Plex offers for "Scan my library
-// periodically" (https://support.plex.tv/articles/200289526-library/), and the
-// ceiling above which a scan interval is read as an answer this cannot use
-// rather than a schedule: time.Duration(seconds) * time.Second overflows past
+// maxScanInterval is the ceiling above which a scan interval is read as an
+// answer this cannot use rather than a schedule. It sits far above any
+// periodic scan a Plex server can be configured with, so only an unusable
+// answer reaches it: time.Duration(seconds) * time.Second overflows past
 // about 9.2e9 seconds, and a merely huge value puts
 // PlexExporterLibraryScanOverdue's threshold out of reach.
 const maxScanInterval = 7 * 24 * time.Hour

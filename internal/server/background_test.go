@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plexapi/v3"
 )
@@ -376,6 +377,9 @@ func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
 // origin sends; decoding it yields the same zero settings as a Plex answer
 // holding nothing, so GetInto refuses it and the read counts as failed.
 func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
+	// The count alone reaches 1 through either arm, so the read's failure is
+	// asserted by the arm that only GetInto's envelope refusal can take.
+	logs := capture.Default(t)
 	fp := newFakePlex()
 	fp.prefs = `{}`
 	srv := newWalkServer(t, fp, movies)
@@ -385,6 +389,12 @@ func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
 	srv.mu.Unlock()
 	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
 		t.Errorf("envelopeless prefs answer: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+	if got := logs.CountExact("server preferences unavailable"); got != 1 {
+		t.Errorf("read-failed records = %d, want 1 on an answer carrying no envelope", got)
+	}
+	if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
+		t.Errorf("schedule-unusable records = %d, want 0: the answer never reached the schedule check", got)
 	}
 }
 
@@ -433,7 +443,7 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 		{"interval quoted zero", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":"0"}`)},
 		{"interval negative", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":-1}`)},
 		{"interval unparseable", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":"soon"}`)},
-		{"interval above the longest Plex offers", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":604801}`)},
+		{"interval above the ceiling", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":604801}`)},
 		{"interval overflowing a duration", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":9300000000}`)},
 		{"enabled flag in no accepted form", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
 		{"enabled flag null", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":null}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
