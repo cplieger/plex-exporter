@@ -120,6 +120,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              job: plex-exporter
+              instance: exporter:9594
               type: sessions_fetch
             exp_annotations:
               summary: "Plex exporter erroring on 'sessions_fetch' collection"
@@ -147,6 +149,20 @@ tests:
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
+  # The rule counts per exporter, so one error at each of two exporters is not
+  # two errors at either, however close together they land.
+  - name: one error at each of two exporters never fires the rule
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter-a:9594", type="prefs_fetch"}'
+        values: '0x40 1x60'
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter-b:9594", type="prefs_fetch"}'
+        values: '0x50 1x60'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+
   # The two 15m reads, the updater check and the preferences read, step their
   # counter once per 15m, so a permanent fault on either puts three errors in
   # the window. This is the case the rule exists for.
@@ -161,6 +177,8 @@ tests:
         exp_alerts: &prefs_fetch_firing
           - exp_labels:
               severity: warning
+              job: plex-exporter
+              instance: exporter:9594
               type: prefs_fetch
             exp_annotations:
               summary: "Plex exporter erroring on 'prefs_fetch' collection"
