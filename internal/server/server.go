@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/plex-exporter/internal/history"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
@@ -598,7 +599,8 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 			continue
 		}
 		if err := plexapi.RatingKey(m.RatingKey).Validate(); err != nil {
-			slog.Warn("session poll: invalid rating key", "key", m.RatingKey)
+			key, _ := textsafe.SanitizeSingleLineCapped(m.RatingKey, maxLabelLen, "...")
+			slog.Warn("session poll: invalid rating key", "key", key)
 			s.RecordError("invalid_rating_key")
 			continue
 		}

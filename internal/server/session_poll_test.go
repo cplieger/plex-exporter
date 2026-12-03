@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
@@ -308,6 +310,42 @@ func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
 				t.Errorf("errorCounts[metadata_fetch] = %v, want 0: the key never reached a read", fetchCount)
 			}
 		})
+	}
+}
+
+// Plex owns the rating key's bytes, so the key the library refuses reaches the
+// log as untrusted text: a raw newline in it would forge a second record and an
+// escape would carry terminal control.
+func TestRefreshSessions_rejected_rating_key_is_sanitised_in_the_log(t *testing.T) {
+	logs := capture.Default(t)
+	body := `{"MediaContainer":{"Metadata":[{
+		"sessionKey":"s5",
+		"ratingKey":"1\n2\u001b[31m` + strings.Repeat("9", 2*maxLabelLen) + `",
+		"Player":{"state":"playing"},
+		"User":{"title":"u3"}
+	}]}}`
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status/sessions" {
+			fmt.Fprint(w, body)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	srv := New(newTestClient(t, ts))
+	srv.refreshSessions(t.Context())
+
+	key, ok := logs.AttrValueExact("session poll: invalid rating key", "key")
+	if !ok {
+		t.Fatalf("no invalid rating key record, logged: %v", logs.Messages())
+	}
+	if strings.ContainsAny(key, "\n\r\x1b") {
+		t.Errorf("logged key = %q, want no control runes", key)
+	}
+	if len(key) > maxLabelLen {
+		t.Errorf("logged key is %d bytes, want at most %d", len(key), maxLabelLen)
 	}
 }
 
