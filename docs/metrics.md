@@ -29,7 +29,7 @@ These eight carry no server labels and appear from the first scrape.
 | `plex_server_activity_progress_ratio` | Gauge | `server`, `server_id`, `activity_type`, `library_type`, `library_id` | Progress of a Plex background task from 0 to 1, or `-1` with no estimate. `activity_type` is `scan`, `analysis`, `metadata`, `maintenance`, `streaming` or `other`. `library_id` is empty for a server-wide task. The series disappear once the task list has not been read for 90 seconds |
 | `plex_server_update_available` | Gauge | `server`, `server_id`, `state` | `1` when Plex lists a release other than the running version, `0` when it is up to date. `state` is the deciding release state. Absent until Plex has checked without an error |
 | `plex_server_update_checked_timestamp_seconds` | Gauge | `server`, `server_id` | When Plex last checked for an update, as a Unix time |
-| `plex_server_scheduled_scan_interval_seconds` | Gauge | `server`, `server_id` | How often Plex scans every library on its own, Plex's Library scan interval setting. Present only while Scan my library periodically is on and Plex's settings were read in the last 45 minutes |
+| `plex_server_scheduled_scan_interval_seconds` | Gauge | `server`, `server_id` | How often Plex scans every library on its own, Plex's Library scan interval setting. Present only while Scan my library periodically is on and Plex's settings were read in the last 45 minutes. Absent, with no error recorded, when the server's settings name no scan schedule at all. Absent, with a `prefs_fetch` error, when the settings cannot be read or name the schedule in a form this cannot act on, the last good value publishing for 45 minutes first |
 
 ## Library metrics
 

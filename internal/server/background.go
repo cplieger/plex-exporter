@@ -35,11 +35,9 @@ const activitiesStaleAfter = 3 * activitiesInterval
 const prefsStaleAfter = 3 * prefsInterval
 
 // maxScanInterval is the ceiling above which a scan interval is read as an
-// answer this cannot use rather than a schedule. It sits far above any
-// periodic scan a Plex server can be configured with, so only an unusable
-// answer reaches it: time.Duration(seconds) * time.Second overflows past
-// about 9.2e9 seconds, and a merely huge value puts
-// PlexExporterLibraryScanOverdue's threshold out of reach.
+// answer this cannot use rather than a schedule: time.Duration(seconds) *
+// time.Second overflows past about 9.2e9 seconds, and a merely huge value
+// puts PlexExporterLibraryScanOverdue's threshold out of reach.
 const maxScanInterval = 7 * 24 * time.Hour
 
 // section is one /library/sections entry; scannedAt is 0 when unknown.
@@ -125,7 +123,8 @@ func (s *Server) refreshSections(ctx context.Context) {
 	}
 	out := make([]section, 0, min(len(secs), library.MaxLibraries))
 	for _, sec := range secs {
-		if len(out) == library.MaxLibraries || !library.IsType(sec.Type) || !numericID(sec.Key) {
+		if len(out) == library.MaxLibraries || !library.IsType(sec.Type) ||
+			plexapi.RatingKey(sec.Key).Validate() != nil {
 			continue
 		}
 		var scanned int64
@@ -230,7 +229,7 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	defer cancel()
 	st, err := s.Client.UpdateStatus(ctx)
 	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
-		slog.Debug("update status unavailable", "error", err)
+		slog.Warn("update status unavailable", "error", err)
 		s.RecordError("updater_fetch")
 	}
 	s.mu.Lock()
@@ -290,49 +289,68 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		Setting []prefSetting `json:"Setting"`
 	}]
 	err := s.Client.GetInto(ctx, "/:/prefs", &prefs)
-	interval, known := time.Duration(0), false
+	interval, sched := time.Duration(0), scheduleAbsent
 	if err == nil {
-		interval, known = scheduledScanInterval(prefs.MediaContainer.Setting)
+		interval, sched = scheduledScanInterval(prefs.MediaContainer.Setting)
 	}
+	publish := false
 	switch {
-	case err != nil && !errors.Is(err, plexapi.ErrRouteNotServed):
-		slog.Debug("server preferences unavailable", "error", err)
+	case err != nil:
+		// An unserved route is ErrRouteNotServed's only cause, so it degrades
+		// silently; anything else is a read that did not happen.
+		if !errors.Is(err, plexapi.ErrRouteNotServed) {
+			slog.Warn("server preferences unavailable", "error", err)
+			s.RecordError("prefs_fetch")
+		}
+	case sched == scheduleAbsent:
+		slog.Debug("server preferences name no scan schedule")
+	case sched == scheduleUnusable:
+		slog.Warn("server preferences named no usable scan schedule")
 		s.RecordError("prefs_fetch")
-	case err == nil && !known:
-		// GetInto refuses an answer with no envelope, not one whose envelope
-		// names no usable schedule, so that half is checked here and no value
-		// may be published from it.
-		slog.Debug("server preferences named no usable scan schedule")
-		s.RecordError("prefs_fetch")
+	case sched == scheduleRead:
+		publish = true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.background.lastPrefs = time.Now()
-	if known {
+	if publish {
 		s.background.scanInterval = interval
 		s.background.prefsAt = time.Now()
 	}
 }
 
+// scanSchedule is what a preferences answer said about periodic scanning.
+// scheduleAbsent is a server that exposes no scan schedule, which is not a
+// failed read; scheduleUnusable is an answer naming the setting in a form
+// this cannot act on.
+type scanSchedule int
+
+const (
+	scheduleAbsent scanSchedule = iota
+	scheduleRead
+	scheduleUnusable
+)
+
 // scheduledScanInterval returns how often Plex scans every library on its
-// own, and whether the answer named the schedule at all: 0 and true while
-// "Scan my library periodically" is off, 0 and false when the answer carried
-// no ScheduledLibraryUpdatesEnabled setting in a form this reads, or said
-// scanning is on without naming an interval between 1 second and
-// maxScanInterval.
-func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
+// own, and which of the three answers the settings carried: scheduleRead
+// with 0 while "Scan my library periodically" is off, scheduleAbsent when no
+// ScheduledLibraryUpdatesEnabled setting was named, and scheduleUnusable
+// when a named setting could not be read or scanning is on without an
+// interval between 1 second and maxScanInterval.
+func scheduledScanInterval(settings []prefSetting) (time.Duration, scanSchedule) {
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
-	seen, intervalOK := false, false
+	named, readable, intervalOK := false, false, false
 	for _, st := range settings {
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
+			named = true
 			// Unmarshalling through a pointer keeps a JSON null away from
 			// FlexBool, which reads it as a valid false; and FlexBool decodes
 			// an unaccepted value to false, so Valid is the parse.
 			var flag *plexapi.FlexBool
-			seen = json.Unmarshal(st.Value, &flag) == nil && flag != nil && flag.Valid()
-			if seen {
+			readable = json.Unmarshal(st.Value, &flag) == nil && flag != nil && flag.Valid()
+			if readable {
 				enabled = *flag
 			}
 		case "ScheduledLibraryUpdateInterval":
@@ -340,26 +358,13 @@ func scheduledScanInterval(settings []prefSetting) (time.Duration, bool) {
 				seconds > 0 && seconds <= plexapi.FlexInt(maxScanInterval/time.Second)
 		}
 	}
-	if !seen {
-		return 0, false
+	switch {
+	case !named:
+		return 0, scheduleAbsent
+	case !readable, enabled.Bool() && !intervalOK:
+		return 0, scheduleUnusable
+	case !enabled.Bool():
+		return 0, scheduleRead
 	}
-	if !enabled.Bool() {
-		return 0, true
-	}
-	if !intervalOK {
-		return 0, false
-	}
-	return time.Duration(seconds) * time.Second, true
-}
-
-func numericID(id string) bool {
-	if id == "" {
-		return false
-	}
-	for _, c := range id {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
+	return time.Duration(seconds) * time.Second, scheduleRead
 }

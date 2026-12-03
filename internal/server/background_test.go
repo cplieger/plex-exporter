@@ -31,6 +31,24 @@ func TestRefreshSections_scan_time_absent_leaves_no_series(t *testing.T) {
 	}
 }
 
+// One process holds one answer to "is this a valid rating key": a section key
+// library.Build refuses publishes no section series either, or a library_id
+// appears on the scan and activity series and never on plex_library_items.
+func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
+	fp := newFakePlex()
+	fp.sections = `{"MediaContainer":{"Directory":[
+		{"key":"0","title":"Zero","type":"movie","scannedAt":1700000001},
+		{"key":"007","title":"Padded","type":"movie","scannedAt":1700000002},
+		{"key":"abc","title":"Words","type":"show","scannedAt":1700000003},
+		{"key":"1","title":"Movies","type":"movie","scannedAt":1700000000}]}}`
+	srv := newWalkServer(t, fp, movies, shows)
+	srv.refreshSections(t.Context())
+	got := series(t, srv, metrics.DescLastScan)
+	if len(got) != 1 || got[0].labels["library_id"] != "1" {
+		t.Errorf("last_scan series = %+v, want only library 1: 0, 007 and abc are keys plexapi refuses", got)
+	}
+}
+
 // Two activity types in one library and one server-wide task give three
 // series; a library is counted once however many tasks it runs.
 func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {
@@ -398,31 +416,44 @@ func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
 }
 
 // An envelope with no rows is a complete answer to GetInto, so an answer that
-// names no ScheduledLibraryUpdatesEnabled setting reaches here; it says
-// nothing about the schedule, and reading it as "periodic scanning is off"
-// would withhold the series PlexExporterLibraryScanOverdue needs with no
-// error anywhere.
-func TestRefreshPrefs_answer_naming_no_schedule_records_an_error(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = `{"MediaContainer":{}}`
-	srv := newWalkServer(t, fp, movies)
-	srv.refreshPrefs(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["prefs_fetch"]
-	at := srv.background.prefsAt
-	srv.mu.Unlock()
-	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
-		t.Errorf("prefs answer naming no schedule: errors=%v series=%d, want 1 and 0", n, len(got))
-	}
-	if !at.IsZero() {
-		t.Error("prefsAt moved on an answer that named no schedule, want the last good read to age out")
+// names no ScheduledLibraryUpdatesEnabled setting reaches here. It says this
+// server exposes no scan schedule, which is not a read that failed, so the
+// series is withheld and no error label moves.
+func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		prefs string
+	}{
+		{"empty envelope", `{"MediaContainer":{}}`},
+		{"other settings only", `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := capture.Default(t)
+			fp := newFakePlex()
+			fp.prefs = tc.prefs
+			srv := newWalkServer(t, fp, movies)
+			srv.refreshPrefs(t.Context())
+			srv.mu.Lock()
+			n := srv.ErrorCounts["prefs_fetch"]
+			at := srv.background.prefsAt
+			srv.mu.Unlock()
+			if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
+				t.Errorf("prefs answer naming no schedule: errors=%v series=%d, want 0 and 0", n, len(got))
+			}
+			if !at.IsZero() {
+				t.Error("prefsAt moved on an answer that named no schedule, want the last good read to age out")
+			}
+			if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
+				t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
+			}
+		})
 	}
 }
 
-// An answer that says periodic scanning is on and names no usable interval is
-// as incomplete as one naming no schedule: publishing 0 for it would drop the
-// series PlexExporterLibraryScanOverdue joins on, and publishing an interval
-// the rule's threshold cannot be crossed at disables that rule silently.
+// An answer that names the schedule setting and no usable interval is one this
+// cannot act on: publishing 0 for it would drop the series
+// PlexExporterLibraryScanOverdue joins on, and publishing an interval the
+// rule's threshold cannot be crossed at disables that rule silently.
 // FlexInt reads null, "" and "0" into 0 and the whole int64 range without an
 // error, and FlexBool reads null into a valid false, so none of these may pass
 // as the quiet "scanning is off" answer.
