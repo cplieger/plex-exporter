@@ -265,7 +265,10 @@ func TestRefreshSessions_empty_response(t *testing.T) {
 	}
 }
 
-func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
+// A rating key the library refuses gates the metadata read only. Someone is
+// watching that stream, so it stays in the play metrics and reaches the
+// stopped path when Plex drops it; only its library labels are lost.
+func TestRefreshSessions_invalid_rating_key_keeps_the_session(t *testing.T) {
 	// A key the gate passes and the library then refuses would be counted as
 	// metadata_fetch, so each form the library refuses is checked here.
 	for _, tc := range []struct {
@@ -273,6 +276,7 @@ func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
 	}{
 		{"non-numeric", "not-a-number"},
 		{"leading zero", "007"},
+		{"zero", "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +284,9 @@ func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
 					fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{
 						"sessionKey":"s5",
 						"ratingKey":%q,
-						"Player":{"state":"playing"},
+						"type":"movie",
+						"title":"Refused Key",
+						"Player":{"device":"Chrome","product":"Plex Web","state":"playing","local":true},
 						"User":{"title":"u3"}
 					}]}}`, tc.ratingKey)
 					return
@@ -292,12 +298,16 @@ func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
 
 			client := newTestClient(t, ts)
 			srv := New(client)
+			srv.Name, srv.ID = "srv", "mid"
 
 			srv.refreshSessions(t.Context())
 
 			snap := srv.Sessions.SnapshotSessions()
-			if len(snap) != 0 {
-				t.Errorf("expected 0 sessions (invalid rating key skipped), got %d", len(snap))
+			if len(snap) != 1 {
+				t.Fatalf("tracked sessions = %d, want 1: a refused key is not an absent stream", len(snap))
+			}
+			if got := series(t, srv, metrics.DescPlayCount); len(got) != 1 {
+				t.Errorf("plex_plays_active series = %d, want 1", len(got))
 			}
 			srv.mu.Lock()
 			errCount := srv.ErrorCounts["invalid_rating_key"]

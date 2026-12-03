@@ -541,11 +541,13 @@ func (s *Server) RunSessionPollLoop(ctx context.Context) {
 	}
 }
 
-// sessionWork pairs a validated active session with its parsed playback
-// state.
+// sessionWork pairs an active session with its parsed playback state.
+// keyUsable is false when the library refuses its rating key, which gates
+// the metadata read only: the session is still tracked.
 type sessionWork struct {
-	sess  *plexapi.Item
-	state sessions.State
+	sess      *plexapi.Item
+	state     sessions.State
+	keyUsable bool
 }
 
 func (s *Server) refreshSessions(ctx context.Context) {
@@ -588,9 +590,11 @@ func (s *Server) refreshSessions(ctx context.Context) {
 	}
 }
 
-// buildSessionWork skips sessions with an empty key and drops (recording)
-// a rating key the library refuses, so the later /library/metadata/<key>
-// fetch is never built from unvalidated input.
+// buildSessionWork skips sessions with an empty key, which cannot be
+// tracked, and marks (recording) a rating key the library refuses so the
+// later /library/metadata/<key> fetch is never built from unvalidated input.
+// Such a session is still played by someone, so it stays in the play
+// metrics and only its library labels are lost.
 func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 	work := make([]sessionWork, 0, len(activeSessions))
 	for i := range activeSessions {
@@ -598,17 +602,18 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 		if m.SessionKey == "" {
 			continue
 		}
+		keyUsable := true
 		if err := plexapi.RatingKey(m.RatingKey).Validate(); err != nil {
 			key, _ := textsafe.SanitizeSingleLineCapped(m.RatingKey, maxLabelLen, "...")
 			slog.Warn("session poll: invalid rating key", "key", key)
 			s.RecordError("invalid_rating_key")
-			continue
+			keyUsable = false
 		}
 		playerState := ""
 		if m.Player != nil {
 			playerState = m.Player.State
 		}
-		work = append(work, sessionWork{sess: m, state: sessions.ParseState(playerState)})
+		work = append(work, sessionWork{sess: m, state: sessions.ParseState(playerState), keyUsable: keyUsable})
 	}
 	return work
 }
@@ -616,16 +621,17 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 // fetchSessionMedia fetches each work item's library metadata concurrently
 // (at most 4 in flight), keyed by work index. Every error leaves that index
 // unset and records metadata_fetch; the caller still applies session state
-// without library labels. A session whose tracked state already carries
-// metadata for its current rating key is skipped (MediaMeta is immutable per
-// key), so applySessionUpdate keeps the cached MediaMeta and one
-// /library/metadata round-trip is saved per poll.
+// without library labels. A key the library refuses is left unset without a
+// read, since buildSessionWork already recorded it. A session whose tracked
+// state already carries metadata for its current rating key is skipped
+// (MediaMeta is immutable per key), so applySessionUpdate keeps the cached
+// MediaMeta and one /library/metadata round-trip is saved per poll.
 func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*plexapi.Item {
 	results := make([]*plexapi.Item, len(work))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(min(4, len(work)))
 	for i, w := range work {
-		if s.Sessions.MediaResolved(w.sess.SessionKey, w.sess.RatingKey) {
+		if !w.keyUsable || s.Sessions.MediaResolved(w.sess.SessionKey, w.sess.RatingKey) {
 			continue
 		}
 		g.Go(func() error {
