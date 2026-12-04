@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1071,7 +1073,7 @@ var fixedWindows = map[string][]string{
 	"panel-154": {"32m"},
 	"panel-155": {"45m", "2m", "15m", "32m"},
 	"panel-160": {"17m"},
-	"panel-163": {"17m"},
+	"panel-163": {"17m", "45m"},
 	"panel-161": {"15m", "2m"},
 	"panel-162": {"15m", "2m"},
 }
@@ -1675,6 +1677,104 @@ func TestDashboard_error_breakdown_renames_every_error_type(t *testing.T) {
 	slices.Sort(renamed)
 	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(renamed, want) {
 		t.Errorf("the errors breakdown renames %v, want exactly %v", renamed, want)
+	}
+}
+
+// dashboardVars stands in for the Grafana variables a panel query reads, so the
+// query can be parsed: a label variable becomes a match on any value and a time
+// variable a 5m range at the epoch.
+var dashboardVars = strings.NewReplacer(
+	"$__interval", "5m", "$__range", "5m", "$__from", "0", "$__to", "300000",
+	"$server", ".+", "$library_id", ".+",
+)
+
+// unbalanced names the first delimiter fault in a PromQL expression, or "".
+// A delimiter inside a string literal is text, so literals are skipped.
+func unbalanced(expr string) string {
+	opener := map[byte]byte{')': '(', ']': '[', '}': '{'}
+	var open []byte
+	for i := 0; i < len(expr); i++ {
+		switch c := expr[i]; c {
+		case '"', '\'', '`':
+			j := i + 1
+			for ; j < len(expr) && expr[j] != c; j++ {
+				if c != '`' && expr[j] == '\\' {
+					j++
+				}
+			}
+			if j >= len(expr) {
+				return fmt.Sprintf("the %c string at byte %d is never closed", c, i)
+			}
+			i = j
+		case '(', '[', '{':
+			open = append(open, c)
+		case ')', ']', '}':
+			if len(open) == 0 || open[len(open)-1] != opener[c] {
+				return fmt.Sprintf("the %c at byte %d closes nothing", c, i)
+			}
+			open = open[:len(open)-1]
+		}
+	}
+	if len(open) > 0 {
+		return fmt.Sprintf("a %c is never closed", open[len(open)-1])
+	}
+	return ""
+}
+
+// A panel query ships as text, so one that does not parse answers a parse error
+// in every deployment's Grafana instead of a figure. The delimiter walk reads
+// every query everywhere, and promtool parses them in full wherever it resolves:
+// CI installs it for the rule files in a step of its own, which leaves it off
+// PATH here.
+func TestDashboard_every_panel_query_parses(t *testing.T) {
+	type probe struct {
+		Record string `json:"record"`
+		Expr   string `json:"expr"`
+	}
+	var file struct {
+		Groups []struct {
+			Name  string  `json:"name"`
+			Rules []probe `json:"rules"`
+		} `json:"groups"`
+	}
+	_, panels := loadDashboard(t)
+	for _, name := range slices.Sorted(maps.Keys(panels)) {
+		p := panels[name]
+		for i, e := range exprs(&p) {
+			q := dashboardVars.Replace(e)
+			if strings.TrimSpace(q) == "" {
+				t.Errorf("%s %q query %d is empty", name, p.Spec.Title, i)
+				continue
+			}
+			if why := unbalanced(q); why != "" {
+				t.Errorf("%s %q query %d does not parse: %s\n%s", name, p.Spec.Title, i, why, q)
+				continue
+			}
+			g := fmt.Sprintf("%s-%d", name, i)
+			file.Groups = append(file.Groups, struct {
+				Name  string  `json:"name"`
+				Rules []probe `json:"rules"`
+			}{Name: g, Rules: []probe{{Record: "probe", Expr: q}}})
+		}
+	}
+	if len(file.Groups) == 0 {
+		t.Fatal("Setup: the dashboard holds no panel query")
+	}
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		t.Logf("promtool is not on PATH, so %d queries were read for their delimiters alone", len(file.Groups))
+		return
+	}
+	raw, err := json.Marshal(file)
+	if err != nil {
+		t.Fatalf("Setup: encode the panel queries as rules: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "panel-queries.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("Setup: write %s: %v", path, err)
+	}
+	if out, err := exec.CommandContext(t.Context(), promtool, "check", "rules", path).CombinedOutput(); err != nil {
+		t.Errorf("promtool rejects a panel query, by its group name: %v\n%s", err, out)
 	}
 }
 

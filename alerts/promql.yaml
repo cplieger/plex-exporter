@@ -208,14 +208,26 @@ groups:
       # exposes no such setting, a reverse proxy serving a trimmed settings
       # list, and a Plex that does not serve the settings route at all. So this
       # reports the lost schedule instead of counting a failed read.
+      #
+      # One answer cannot tell those three apart, so the rule reads the
+      # schedule's loss rather than its absence: the gauge reads 0 while any
+      # answer names the schedule, so a 0 inside the 45m window the exporter
+      # publishes the pair for says this server answered differently minutes
+      # ago. A Plex that never named a schedule is a configuration and reaches
+      # no operator here. The alert fires 15m after the loss and resolves 45m
+      # after it, because 45m is as long as the exporter treats the earlier
+      # answer as current.
       - alert: PlexExporterScanScheduleUnknown
-        expr: plex_server_scan_schedule_unknown == 1
+        expr: >
+          plex_server_scan_schedule_unknown == 1
+          and min_over_time(plex_server_scan_schedule_unknown[45m]) == 0
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Plex's library scan schedule is not known"
+          summary: "Plex's library scan schedule is no longer known"
           description: >
-            Plex has named no library scan schedule for 15m, or does not serve
-            the settings route, so plex-exporter publishes no scan interval and
-            PlexExporterLibraryScanOverdue has no threshold to evaluate.
+            Plex named a library scan schedule in the last 45m and names none
+            now, so plex-exporter publishes no scan interval and
+            PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
+            PLEX_URL and any reverse proxy in front of Plex.

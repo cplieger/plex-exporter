@@ -701,7 +701,48 @@ func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
 		t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
 	}
 	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 1 {
-		t.Errorf("records at warn = %d, want 1 for a worked-around degraded state", got)
+		t.Errorf("records at warn = %d, want 1: the earlier answer named a schedule this one lost", got)
+	}
+}
+
+// A schedule this exporter has never read is Plex's own configuration, and a
+// warning every 15m about it names nothing an operator can change.
+// PlexExporterScanScheduleUnknown fires on the same transition.
+func TestRefreshPrefs_a_schedule_never_named_is_not_warned_about(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
+		t.Fatalf("Setup: scan schedule unknown = %v (present %v), want 1", v, ok)
+	}
+	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 0 {
+		t.Errorf("records at warn = %d, want 0: no earlier answer named a schedule to lose", got)
+	}
+	if got := logs.CountLevel(slog.LevelDebug, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at debug = %d, want the state recorded once", got)
+	}
+}
+
+// The settings read runs every 15m, so an unknown schedule that keeps being
+// unknown would log forever; only its loss is the fault.
+func TestRefreshPrefs_a_lost_schedule_is_warned_about_once(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = prefsBody("true", "3600")
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
+		t.Fatalf("Setup: scan schedule unknown = %v (present %v), want 0", v, ok)
+	}
+	fp.do(func(f *fakePlex) {
+		f.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	})
+	srv.refreshPrefs(t.Context())
+	srv.refreshPrefs(t.Context())
+	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at warn = %d over two unknown reads, want 1 for the read that lost the schedule", got)
 	}
 }
 

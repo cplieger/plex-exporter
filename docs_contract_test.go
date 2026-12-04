@@ -3,8 +3,12 @@ package main
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/cplieger/plex-exporter/internal/metrics"
 )
 
 // The documented Kubernetes probes must ask the route the exporter serves,
@@ -25,19 +29,25 @@ func TestKubernetesDoc_probes_ask_the_health_route(t *testing.T) {
 	}
 }
 
-// readmeField returns pat's one capture from the README, so a count stated in
-// its prose is read from the file a reader reads rather than from a copy.
-func readmeField(t *testing.T, pat *regexp.Regexp) string {
+// docField returns pat's one capture from path, so a count or a list stated in
+// a document's prose is read from the file a reader reads rather than from a
+// copy.
+func docField(t *testing.T, path string, pat *regexp.Regexp) string {
 	t.Helper()
-	raw, err := os.ReadFile("README.md")
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("Setup: read README.md: %v", err)
+		t.Fatalf("Setup: read %s: %v", path, err)
 	}
 	m := pat.FindStringSubmatch(string(raw))
 	if m == nil {
-		t.Fatalf("Setup: README.md matches no %s; the sentence it counts was reworded", pat)
+		t.Fatalf("Setup: %s matches no %s; the sentence it states was reworded", path, pat)
 	}
 	return m[1]
+}
+
+func readmeField(t *testing.T, pat *regexp.Regexp) string {
+	t.Helper()
+	return docField(t, "README.md", pat)
 }
 
 var readmeMetricCount = regexp.MustCompile(`serves (\d+) metrics on`)
@@ -72,5 +82,38 @@ func TestREADME_alert_rule_count_matches_the_rule_file(t *testing.T) {
 	}
 	if got, want := readmeField(t, readmeAlertCount), countWords[len(rules)]; got != want {
 		t.Errorf("README.md says %q alert rules, alerts/promql.yaml holds %d (%s)", got, len(rules), want)
+	}
+}
+
+// docs/monitoring.md states the rule count twice in prose, and both statements
+// went stale when this change set added a rule.
+func TestMonitoringDoc_rule_counts_match_the_rule_file(t *testing.T) {
+	rules := ruleExprs(t, "alerts/promql.yaml")
+	if len(rules) >= len(countWords) {
+		t.Fatalf("Setup: %d rules is past countWords; extend it", len(rules))
+	}
+	want := strings.ToLower(countWords[len(rules)])
+	for _, pat := range []*regexp.Regexp{
+		regexp.MustCompile(`\| the (\w+) alerts, the`),
+		regexp.MustCompile(`The (\w+) PromQL rules in`),
+	} {
+		if got := docField(t, "docs/monitoring.md", pat); got != want {
+			t.Errorf("docs/monitoring.md says %q, alerts/promql.yaml holds %d (%s)", got, len(rules), want)
+		}
+	}
+}
+
+var metricsErrorTypes = regexp.MustCompile(`Exporter errors by type: ([^|]*)\|`)
+
+// CONTRIBUTING.md names this row as the second edit a new error type needs, so
+// the row is a statement about metrics.ErrorTypes, and nothing else reads it.
+func TestMetricsDoc_error_type_row_lists_every_type(t *testing.T) {
+	var listed []string
+	for _, m := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(docField(t, "docs/metrics.md", metricsErrorTypes), -1) {
+		listed = append(listed, m[1])
+	}
+	slices.Sort(listed)
+	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(listed, want) {
+		t.Errorf("docs/metrics.md lists the error types %v, want metrics.ErrorTypes %v", listed, want)
 	}
 }

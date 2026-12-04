@@ -158,6 +158,9 @@ func ruleSelectsType(t *testing.T, expr, typ string) bool {
 // listing its types and the other negating that list. A type selected by
 // neither reaches no operator, and one selected by both pages twice on one
 // fault, so the division has to stay total and disjoint as types are added.
+// The other direction matters as much: a selector naming a type the exporter
+// no longer emits leaves its rule watching a label nothing publishes, which a
+// rename produces and nothing else here would catch.
 func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 	const counting, sustained = "PlexExporterCollectionErrors", "PlexExporterCollectionErrorsSustained"
 	exprs := ruleExprs(t, "alerts/promql.yaml")
@@ -178,6 +181,17 @@ func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 		}
 		if len(by) != 1 {
 			t.Errorf("type %q is selected by %v, want exactly one of the two collection rules", typ, by)
+		}
+	}
+	for _, name := range []string{counting, sustained} {
+		m := typeSelector.FindStringSubmatch(exprs[name])
+		if m == nil {
+			t.Fatalf("Setup: no type matcher in %q", exprs[name])
+		}
+		for listed := range strings.SplitSeq(m[2], "|") {
+			if !slices.Contains(metrics.ErrorTypes, listed) {
+				t.Errorf("%s names type %q, which metrics.ErrorTypes does not hold", name, listed)
+			}
 		}
 	}
 }

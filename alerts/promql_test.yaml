@@ -525,11 +525,30 @@ tests:
                 the library's media folder is missing or unreadable, so check the
                 mount and the Plex Media Server log.
 
-  - name: a settings answer naming no scan schedule fires after 15m
+  # A Plex that has never named a scan schedule is a configuration, not a
+  # fault, so it reaches no operator however long it stays that way. This
+  # fixture runs well past the point a rule reading the state alone would fire.
+  - name: a scan schedule Plex has never named fires nothing
     interval: 1m
     input_series:
       - series: 'plex_server_scan_schedule_unknown{job="plex-exporter", instance="exporter:9594", server="Plex", server_id="id1"}'
-        values: '0x5 1x20'
+        values: '1x70'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: []
+
+  # Losing a schedule Plex used to name is the fault, and the 45m window the
+  # exporter publishes the pair for is how long the earlier answer is
+  # remembered, so the alert resolves 45m after the loss.
+  - name: a scan schedule Plex named and no longer names fires after 15m
+    interval: 1m
+    input_series:
+      - series: 'plex_server_scan_schedule_unknown{job="plex-exporter", instance="exporter:9594", server="Plex", server_id="id1"}'
+        values: '0x5 1x70'
     alert_rule_test:
       - eval_time: 20m
         alertname: PlexExporterScanScheduleUnknown
@@ -544,11 +563,15 @@ tests:
               server: Plex
               server_id: id1
             exp_annotations:
-              summary: "Plex's library scan schedule is not known"
+              summary: "Plex's library scan schedule is no longer known"
               description: >
-                Plex has named no library scan schedule for 15m, or does not serve
-                the settings route, so plex-exporter publishes no scan interval and
-                PlexExporterLibraryScanOverdue has no threshold to evaluate.
+                Plex named a library scan schedule in the last 45m and names none
+                now, so plex-exporter publishes no scan interval and
+                PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
+                PLEX_URL and any reverse proxy in front of Plex.
+      - eval_time: 55m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: []
 
   # The dashboard's Watch time by delivery Direct play query, with $server, its 5m slice and
   # $__from filled in, so the bar at 10m covers 10m to 15m, in hours. promtool loads input

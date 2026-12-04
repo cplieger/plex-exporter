@@ -325,13 +325,17 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	}
 	var interval time.Duration
 	publish, unknown := false, false
+	// Logged below rather than here: whether an unknown schedule is worth a
+	// warning depends on the state this read replaces.
+	unknownCause := ""
+	var unknownArgs []any
 	switch {
 	case errors.Is(err, plexapi.ErrRouteNotServed):
 		// An unserved route is this error's only cause, so no read failed and
 		// no error label moves; what is unknown is the schedule, which is the
 		// state the condition gauge publishes.
-		slog.Warn("server preferences route not served", "error", err)
 		publish, unknown = true, true
+		unknownCause, unknownArgs = "server preferences route not served", []any{"error", err}
 	case err != nil:
 		slog.Warn("server preferences unavailable", "error", err)
 		s.recordError("prefs_fetch")
@@ -342,8 +346,8 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 			// emits only above zero, so a current read with nothing in it drops the
 			// series on the next scrape instead of carrying the last interval for
 			// prefsStaleAfter. The condition gauge is what an operator alerts on.
-			slog.Warn("server preferences name no scan schedule")
 			publish, unknown = true, true
+			unknownCause = "server preferences name no scan schedule"
 		case scheduleUnusable:
 			slog.Warn("server preferences named no usable scan schedule")
 			s.recordError("prefs_fetch")
@@ -352,12 +356,24 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	// A schedule this exporter never held is a configuration, not a fault, and
+	// no operator can act on a warning about one. Only its loss is warned
+	// about, inside the window the gauge pair is published for, so the log and
+	// PlexExporterScanScheduleUnknown report the same transition.
+	lost := unknown && !s.background.scheduleUnknown && time.Since(s.background.prefsAt) <= prefsStaleAfter
 	s.background.lastPrefs = time.Now()
 	if publish {
 		s.background.scanInterval = interval
 		s.background.scheduleUnknown = unknown
 		s.background.prefsAt = time.Now()
+	}
+	s.mu.Unlock()
+	if unknownCause != "" {
+		if lost {
+			slog.Warn(unknownCause, unknownArgs...)
+		} else {
+			slog.Debug(unknownCause, unknownArgs...)
+		}
 	}
 }
 

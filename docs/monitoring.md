@@ -6,7 +6,7 @@ plex-exporter serves a metrics page and ships metric alert rules and a Grafana d
 
 | You run | You get | You set up |
 | --- | --- | --- |
-| Prometheus, Mimir or VictoriaMetrics, with Alertmanager (the monitoring guide's starting stack) | the ten alerts, the `up` series, and with Grafana the bundled dashboard | a scrape job named `plex-exporter` on port 9594, and [`alerts/promql.yaml`](../alerts/promql.yaml) |
+| Prometheus, Mimir or VictoriaMetrics, with Alertmanager (the monitoring guide's starting stack) | the twelve alerts, the `up` series, and with Grafana the bundled dashboard | a scrape job named `plex-exporter` on port 9594, and [`alerts/promql.yaml`](../alerts/promql.yaml) |
 | Loki and Alertmanager, no metric store | no alerts: plex-exporter needs a metric store | Prometheus or another metric store, as the [monitoring guide](https://github.com/cplieger/docs/blob/main/docs/monitoring.md) sets up |
 | Grafana-managed alerting only | the rules imported into Grafana | a Prometheus data source and the rules of `alerts/promql.yaml` |
 | Docker or Unraid only | the Docker healthcheck, which notifies nobody | an uptime prober on `/healthz`, or something that watches Docker health |
@@ -21,7 +21,7 @@ The exporter logs `key=value` text to stderr at the info level. No alert rule re
 
 ## Alerting
 
-plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule reads them. The ten PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, the Mimir ruler or vmalert, and no rule reads the container log. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) shows how. They cover:
+plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule reads them. The twelve PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, the Mimir ruler or vmalert, and no rule reads the container log. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) shows how. They cover:
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule read
 | `PlexExporterLibraryItemsCollapsed` | a library's item count falls more than 50% below its level 1 to 2 hours earlier for 30m, a fall to zero included | warning |
 | `PlexExporterLibraryWalkStale` | a library has not been read item by item for 4h plus twice the last pass time, or never since the exporter started 6h ago | warning |
 | `PlexExporterLibraryScanOverdue` | Plex scans on a schedule, and has not scanned a library for more than twice its scan interval plus an hour, for 15m | warning |
-| `PlexExporterScanScheduleUnknown` | Plex's settings have named no library scan schedule for 15m, so no scan interval is published and `PlexExporterLibraryScanOverdue` has no threshold to evaluate | warning |
+| `PlexExporterScanScheduleUnknown` | Plex named a library scan schedule in the last 45m and has named none for 15m, so no scan interval is published and `PlexExporterLibraryScanOverdue` has no threshold to evaluate | warning |
 
 Every rule except the two target rules reads a series the exporter publishes, so all of them go quiet together when it stops being scraped. The two target rules catch that case.
 
@@ -57,8 +57,10 @@ The metric rules need nothing beyond the scrape. The eight exporter series are p
 
   The series is also withheld while the preferences read fails, and while the answer names the schedule in a form this cannot act on. The last good value keeps publishing for 45m in both cases first. `prefs_fetch` moves on both. A 404 Plex wrote for a `/:/prefs` route it does not serve moves no counter, because nothing failed to read: `plex_server_scan_schedule_unknown` goes to 1 instead.
 
-  Settings that name no scan schedule at all withdraw the series at once, with nothing carried. No error counter moves, because nothing failed to read: `plex_server_scan_schedule_unknown` goes to 1 instead and `PlexExporterScanScheduleUnknown` fires on it, so a quiet overdue rule is never the only sign that nothing is known. Check `plex_exporter_errors_total{type="prefs_fetch"}` first, then `plex_server_scan_schedule_unknown`, then `PLEX_URL` and any reverse proxy in front of Plex.
-- `PlexExporterScanScheduleUnknown`. The series it reads appears once Plex's settings have been read and reads 0 while an answer names the schedule, so the rule needs nothing else from the scrape. It reads 1 for three causes. Two are identical in Plex's answer: a Plex that offers no such setting, and something between the exporter and Plex serving a trimmed settings list. The third is a Plex that answers 404 on the settings route, which `plex_exporter_errors_total{type="prefs_fetch"}` does not count, because nothing failed to read. All three leave `PlexExporterLibraryScanOverdue` with no interval to join on, so that rule stops evaluating for every library while this one fires. The settings read runs every 15m, so the condition is seen within one read and the alert fires 15m later. A settings read that keeps failing withdraws this series after 45m and raises `prefs_fetch` instead, so the two never name the same fault.
+  Settings that name no scan schedule at all withdraw the series at once, with nothing carried. No error counter moves, because nothing failed to read: `plex_server_scan_schedule_unknown` goes to 1 instead. `PlexExporterScanScheduleUnknown` fires on that only when an earlier answer named the schedule, so on a Plex that has never named one the gauge is the only sign that nothing is known. Check `plex_exporter_errors_total{type="prefs_fetch"}` first, then `plex_server_scan_schedule_unknown`, then `PLEX_URL` and any reverse proxy in front of Plex.
+- `PlexExporterScanScheduleUnknown`. The series it reads appears once Plex's settings have been read and reads 0 while an answer names the schedule, so the rule needs nothing else from the scrape. It reads 1 for three causes. Two are identical in Plex's answer: a Plex that offers no such setting, and something between the exporter and Plex serving a trimmed settings list. The third is a Plex that answers 404 on the settings route, which `plex_exporter_errors_total{type="prefs_fetch"}` does not count, because nothing failed to read. All three leave `PlexExporterLibraryScanOverdue` with no interval to join on, so that rule stops evaluating for every library while the schedule is unknown.
+
+  The rule fires on the loss of a schedule, not on its absence: it needs a 0 in the last 45m, which is as long as the exporter publishes the pair for, and then the 1 held for 15m. One answer cannot tell a Plex that omits the setting from a proxy that trimmed the list, and over time they differ, because only one of them used to answer with a schedule. So a server that has never named one never fires it, and nothing an operator does would clear such an alert. The settings read runs every 15m, so a loss is seen within one read and fires 15m later, and it resolves 45m after the loss. A settings read that keeps failing withdraws this series after 45m and raises `prefs_fetch` instead, so the two never name the same fault.
 - `PlexExporterLibraryItemsCollapsed`. A fall to zero is covered too. The exporter publishes `plex_library_items=0` once it reads a library as empty, so the drop is a full 100%. A library whose count cannot be read is a different condition and does not fire here. The series holds its last value and the failed fetch raises `plex_exporter_errors_total{type="library_items"}`, which `PlexExporterCollectionErrorsSustained` carries.
 
   The count is read every 15m and that rule needs a 15m error rate held for 30m. So a count that fails on every pass pages about an hour after the first failure, not after 30m.
