@@ -64,6 +64,8 @@ The metric rules need nothing beyond the scrape. The eight exporter series are p
 
   Both reads show on the counter, on the dashboard's Failed reads by type panel, and as an alert. The log lines `update status unavailable` and `server preferences unavailable` name the read and the error.
 
+One exporter per Plex server is the supported shape. Two exporters scraping the same server make `PlexExporterLibraryWalkStale` and `PlexExporterLibraryScanOverdue` fail to evaluate rather than fire: both sides of their `on (server, server_id)` join then carry two series for one server, the ruler refuses the duplicate match group as many-to-many matching, and neither rule alerts at all. Six of the other rules name no `job` anywhere in their expression, so they evaluate per exporter, and the ones whose subject is a library or the server report that subject once per exporter. Only the two target rules and the two collection rules scope to a job. Making those two joins work with more than one exporter is a later change to these rules.
+
 Thresholds, the `for:` windows and the `severity` labels are starting points.
 
 ## Dashboard
