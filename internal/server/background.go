@@ -100,6 +100,17 @@ func (s *Server) refreshBackground(ctx context.Context) {
 	}
 }
 
+// budgetEnded reports whether err is the caller's refresh budget ending this
+// read rather than a fault: only a context the caller owns reaches it, so a
+// read that missed its own deadline and any answer Plex sent still count.
+// PlexExporterCollectionErrors pages on these types. A site returns on it
+// before publishing anything and before stamping its due clock, or a read
+// that reached no server withdraws series and defers its own retry a cadence.
+func budgetEnded(outer context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) ||
+		(errors.Is(err, context.DeadlineExceeded) && outer.Err() != nil)
+}
+
 func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc, bool) {
 	ctx, cancel := context.WithTimeout(ctx, backgroundDeadline)
 	if s.Pace != nil && s.Pace.Wait(ctx) != nil {
@@ -117,18 +128,16 @@ func (s *Server) refreshSections(ctx context.Context) {
 	}
 	defer cancel()
 	secs, err := s.Client.Sections(ctx)
+	if budgetEnded(outer, err) {
+		slog.Debug("library sections skipped, context ended", "error", err)
+		return
+	}
 	s.mu.Lock()
 	s.background.lastSections = time.Now()
 	s.mu.Unlock()
 	if err != nil {
-		// refreshUpdater's guard owns why an ended outer context is not a
-		// failed read.
-		if outer.Err() != nil {
-			slog.Debug("library sections skipped, context ended", "error", err)
-			return
-		}
 		slog.Debug("library sections unavailable", "error", err)
-		s.RecordError("sections_fetch")
+		s.recordError("sections_fetch")
 		return
 	}
 	out := make([]section, 0, min(len(secs), library.MaxLibraries))
@@ -157,19 +166,17 @@ func (s *Server) refreshActivities(ctx context.Context) {
 	}
 	defer cancel()
 	acts, err := s.Client.Activities(ctx)
+	if budgetEnded(outer, err) {
+		slog.Debug("activities skipped, context ended", "error", err)
+		return
+	}
 	s.mu.Lock()
 	s.background.lastActivities = time.Now()
 	secs := s.background.sections
 	s.mu.Unlock()
 	if err != nil {
-		// refreshUpdater's guard owns why an ended outer context is not a
-		// failed read.
-		if outer.Err() != nil {
-			slog.Debug("activities skipped, context ended", "error", err)
-			return
-		}
 		slog.Debug("activities unavailable", "error", err)
-		s.RecordError("activities_fetch")
+		s.recordError("activities_fetch")
 		return
 	}
 	merged := mergeActivities(acts, secs)
@@ -246,17 +253,13 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	}
 	defer cancel()
 	st, err := s.Client.UpdateStatus(ctx)
+	if budgetEnded(outer, err) {
+		slog.Debug("update status skipped, context ended", "error", err)
+		return
+	}
 	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
-		// The outer refresh budget can end this read before Plex answers, and
-		// that is not a failed read: PlexExporterCollectionErrors pages on
-		// this type. This read's own deadline is a fault and must still count,
-		// so the guard reads the context paced did not replace.
-		if outer.Err() != nil {
-			slog.Debug("update status skipped, context ended", "error", err)
-		} else {
-			slog.Warn("update status unavailable", "error", err)
-			s.RecordError("updater_fetch")
-		}
+		slog.Warn("update status unavailable", "error", err)
+		s.recordError("updater_fetch")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -316,38 +319,37 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		Setting []prefSetting `json:"Setting"`
 	}]
 	err := s.Client.GetInto(ctx, "/:/prefs", &prefs)
-	var interval time.Duration
-	var sched scanSchedule
-	if err == nil {
-		interval, sched = scheduledScanInterval(prefs.MediaContainer.Setting)
+	if budgetEnded(outer, err) {
+		slog.Debug("server preferences skipped, context ended", "error", err)
+		return
 	}
+	var interval time.Duration
 	publish, unknown := false, false
 	switch {
-	case err != nil:
-		// An unserved route is ErrRouteNotServed's only cause, so it degrades
-		// silently; anything else failed to read or brought back an answer
-		// with no envelope, unless the refresh budget ended the read, which
-		// refreshUpdater's guard states.
-		if !errors.Is(err, plexapi.ErrRouteNotServed) {
-			if outer.Err() != nil {
-				slog.Debug("server preferences skipped, context ended", "error", err)
-			} else {
-				slog.Warn("server preferences unavailable", "error", err)
-				s.RecordError("prefs_fetch")
-			}
-		}
-	case sched == scheduleAbsent:
-		// Stamping a zero interval is how the series is withheld: collectCatalog
-		// emits only above zero, so a current read with nothing in it drops the
-		// series on the next scrape instead of carrying the last interval for
-		// prefsStaleAfter. The condition gauge is what an operator alerts on.
-		slog.Warn("server preferences name no scan schedule")
+	case errors.Is(err, plexapi.ErrRouteNotServed):
+		// An unserved route is this error's only cause, so no read failed and
+		// no error label moves; what is unknown is the schedule, which is the
+		// state the condition gauge publishes.
+		slog.Warn("server preferences route not served", "error", err)
 		publish, unknown = true, true
-	case sched == scheduleUnusable:
-		slog.Warn("server preferences named no usable scan schedule")
-		s.RecordError("prefs_fetch")
-	case sched == scheduleRead:
-		publish = true
+	case err != nil:
+		slog.Warn("server preferences unavailable", "error", err)
+		s.recordError("prefs_fetch")
+	default:
+		switch read, sched := scheduledScanInterval(prefs.MediaContainer.Setting); sched {
+		case scheduleAbsent:
+			// Stamping a zero interval is how the series is withheld: collectCatalog
+			// emits only above zero, so a current read with nothing in it drops the
+			// series on the next scrape instead of carrying the last interval for
+			// prefsStaleAfter. The condition gauge is what an operator alerts on.
+			slog.Warn("server preferences name no scan schedule")
+			publish, unknown = true, true
+		case scheduleUnusable:
+			slog.Warn("server preferences named no usable scan schedule")
+			s.recordError("prefs_fetch")
+		case scheduleRead:
+			interval, publish = read, true
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

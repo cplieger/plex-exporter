@@ -270,7 +270,7 @@ func (s *Server) showYear(ctx context.Context, key uint64) int {
 	it, err := s.Client.Metadata(ctx, plexapi.RatingKey(strconv.FormatUint(key, 10)))
 	if err != nil {
 		if ctx.Err() == nil {
-			s.RecordError("metadata_fetch")
+			s.recordError("metadata_fetch")
 		}
 		return 0
 	}

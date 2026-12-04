@@ -110,9 +110,9 @@ groups:
           summary: "Plex exporter erroring on '{{ $labels.type }}' collection"
           description: >
             plex-exporter has recorded '{{ $labels.type }}' errors with no 15m
-            break for 30m, so Plex metrics of that type are incomplete rather
-            than briefly late. The usual causes are a Plex API change after a
-            server upgrade or an auth issue.
+            break for 30m, so Plex metrics of that type are incomplete. The
+            usual causes are a Plex API change after a server upgrade or an
+            auth issue.
       - alert: PlexExporterSessionMapFull
         expr: increase(plex_sessions_dropped_total[15m]) > 0
         for: 0m
@@ -203,20 +203,19 @@ groups:
             the library's media folder is missing or unreadable, so check the
             mount and the Plex Media Server log.
       # A settings answer naming no scan schedule leaves the overdue rule above
-      # with no interval to join on, so it stops evaluating entirely. A Plex
-      # that exposes no such setting and a reverse proxy serving a trimmed
-      # settings list look identical in the answer, so this reports the lost
-      # schedule instead of counting a failed read.
+      # with no interval to join on, so it stops evaluating entirely. Three
+      # answers reach this state and none of them is a failed read: a Plex that
+      # exposes no such setting, a reverse proxy serving a trimmed settings
+      # list, and a Plex that does not serve the settings route at all. So this
+      # reports the lost schedule instead of counting a failed read.
       - alert: PlexExporterScanScheduleUnknown
         expr: plex_server_scan_schedule_unknown == 1
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Plex named no library scan schedule"
+          summary: "Plex's library scan schedule is not known"
           description: >
-            Plex's settings have named no library scan schedule for 15m, so
-            plex-exporter publishes no scan interval and
-            PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
-            whether anything between the exporter and Plex trims the settings
-            list, and whether this Plex offers the setting at all.
+            Plex has named no library scan schedule for 15m, or does not serve
+            the settings route, so plex-exporter publishes no scan interval and
+            PlexExporterLibraryScanOverdue has no threshold to evaluate.

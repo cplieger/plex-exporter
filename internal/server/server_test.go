@@ -488,9 +488,9 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 
 func TestRecordError_known_type_increments(t *testing.T) {
 	srv := New(&plex.Client{})
-	srv.RecordError("refresh")
-	srv.RecordError("refresh")
-	srv.RecordError("sessions_fetch")
+	srv.recordError("refresh")
+	srv.recordError("refresh")
+	srv.recordError("sessions_fetch")
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -505,7 +505,7 @@ func TestRecordError_known_type_increments(t *testing.T) {
 
 func TestRecordError_unknown_type_dropped(t *testing.T) {
 	srv := New(&plex.Client{})
-	srv.RecordError("totally_unknown_type")
+	srv.recordError("totally_unknown_type")
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -517,7 +517,7 @@ func TestRecordError_unknown_type_dropped(t *testing.T) {
 
 func TestRecordError_nil_map_initialized(t *testing.T) {
 	srv := &Server{Sessions: sessions.NewTracker()}
-	srv.RecordError("refresh")
+	srv.recordError("refresh")
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()

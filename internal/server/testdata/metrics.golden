@@ -58,7 +58,6 @@ plex_exporter_errors_total{type="invalid_rating_key"} 0
 plex_exporter_errors_total{type="library_items"} 0
 plex_exporter_errors_total{type="library_walk"} 0
 plex_exporter_errors_total{type="metadata_fetch"} 0
-plex_exporter_errors_total{type="metrics_server"} 0
 plex_exporter_errors_total{type="prefs_fetch"} 0
 plex_exporter_errors_total{type="refresh"} 3
 plex_exporter_errors_total{type="sections_fetch"} 0
@@ -192,7 +191,7 @@ plex_server_update_checked_timestamp_seconds{server="Home \"Plex\"\\Server",serv
 # HELP plex_server_scheduled_scan_interval_seconds How often Plex scans every library on its own schedule, present only while that schedule is on
 # TYPE plex_server_scheduled_scan_interval_seconds gauge
 plex_server_scheduled_scan_interval_seconds{server="Home \"Plex\"\\Server",server_id="mid1"} 3600
-# HELP plex_server_scan_schedule_unknown 1 when Plex's last settings answer named no library scan schedule, so no interval is known and PlexExporterLibraryScanOverdue has no threshold to join on
+# HELP plex_server_scan_schedule_unknown 1 when Plex's last settings answer named no library scan schedule, or Plex does not serve the settings route, so no interval is known and PlexExporterLibraryScanOverdue has no threshold to join on
 # TYPE plex_server_scan_schedule_unknown gauge
 plex_server_scan_schedule_unknown{server="Home \"Plex\"\\Server",server_id="mid1"} 0
 # HELP plex_session_video_transcode 1 for each session transcoding video and 0 once it has ended, by where Plex decodes and encodes it

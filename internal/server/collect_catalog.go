@@ -69,7 +69,11 @@ func collectCatalog(em *emitter, snap *snapshot) {
 	if snap.scanInterval > 0 {
 		em.emit(metrics.DescScanInterval, snap.scanInterval.Seconds(), srv, id)
 	}
-	em.emit(metrics.DescScanScheduleUnknown, bool01(snap.scanScheduleUnknown), srv, id)
+	// The verdict and the interval are one settings answer's two halves, so
+	// neither outlives the answer: snapshot owns how long that is.
+	if snap.scanScheduleRead {
+		em.emit(metrics.DescScanScheduleUnknown, bool01(snap.scanScheduleUnknown), srv, id)
+	}
 }
 
 // emitLibraries emits each walkable library's figures and the server's

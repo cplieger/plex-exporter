@@ -255,9 +255,9 @@ tests:
               summary: "Plex exporter erroring on 'history_fetch' collection"
               description: >
                 plex-exporter has recorded 'history_fetch' errors with no 15m
-                break for 30m, so Plex metrics of that type are incomplete
-                rather than briefly late. The usual causes are a Plex API change
-                after a server upgrade or an auth issue.
+                break for 30m, so Plex metrics of that type are incomplete. The
+                usual causes are a Plex API change after a server upgrade or an
+                auth issue.
       - eval_time: 45m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
@@ -307,9 +307,9 @@ tests:
               summary: "Plex exporter erroring on 'library_items' collection"
               description: >
                 plex-exporter has recorded 'library_items' errors with no 15m
-                break for 30m, so Plex metrics of that type are incomplete
-                rather than briefly late. The usual causes are a Plex API change
-                after a server upgrade or an auth issue.
+                break for 30m, so Plex metrics of that type are incomplete. The
+                usual causes are a Plex API change after a server upgrade or an
+                auth issue.
       - eval_time: 75m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
@@ -544,13 +544,11 @@ tests:
               server: Plex
               server_id: id1
             exp_annotations:
-              summary: "Plex named no library scan schedule"
+              summary: "Plex's library scan schedule is not known"
               description: >
-                Plex's settings have named no library scan schedule for 15m, so
-                plex-exporter publishes no scan interval and
-                PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
-                whether anything between the exporter and Plex trims the settings
-                list, and whether this Plex offers the setting at all.
+                Plex has named no library scan schedule for 15m, or does not serve
+                the settings route, so plex-exporter publishes no scan interval and
+                PlexExporterLibraryScanOverdue has no threshold to evaluate.
 
   # The dashboard's Watch time by delivery Direct play query, with $server, its 5m slice and
   # $__from filled in, so the bar at 10m covers 10m to 15m, in hours. promtool loads input

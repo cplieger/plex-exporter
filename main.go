@@ -164,7 +164,6 @@ func run() int {
 	})
 	if srvErr := httpserver.RunWithOps(ctx, ops); srvErr != nil {
 		slog.Error("metrics server failed", "error", srvErr)
-		ps.RecordError("metrics_server")
 		return 1
 	}
 	return 0

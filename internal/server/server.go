@@ -79,19 +79,19 @@ func (s *Server) RunHistoryLoop(ctx context.Context) {
 	if s.History == nil {
 		return
 	}
-	s.History.Run(ctx, s.signalWalk, func() { s.RecordError("history_fetch") })
+	s.History.Run(ctx, s.signalWalk, func() { s.recordError("history_fetch") })
 }
 
-// RecordError increments the error counter for the given type. The type
+// recordError increments the error counter for the given type. The type
 // must be a member of metrics.ErrorTypes; unknown types are silently
 // dropped to preserve the Prometheus cardinality bound.
-func (s *Server) RecordError(typ string) {
+func (s *Server) recordError(typ string) {
 	s.mu.Lock()
 	s.recordErrorLocked(typ)
 	s.mu.Unlock()
 }
 
-// recordErrorLocked is RecordError for a caller already holding s.mu.
+// recordErrorLocked is recordError for a caller already holding s.mu.
 func (s *Server) recordErrorLocked(typ string) {
 	if !slices.Contains(metrics.ErrorTypes, typ) {
 		return
@@ -205,7 +205,7 @@ func (o *refreshOutage) recovered(now time.Time) {
 // logged, so RunRefreshLoop logs only its recovery or a different error.
 // Call it before RunRefreshLoop starts.
 func (s *Server) StartDegraded(err error) {
-	s.RecordError("refresh")
+	s.recordError("refresh")
 	s.SetHTTPReachable(false)
 	s.outage = refreshOutage{since: time.Now(), lastErr: err.Error()}
 }
@@ -230,7 +230,7 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 func (s *Server) refreshTick(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil {
 		s.SetHTTPReachable(false)
-		s.RecordError("refresh")
+		s.recordError("refresh")
 		s.outage.failed(time.Now(), err)
 		return
 	}
@@ -292,6 +292,7 @@ type snapshot struct {
 	BandwidthRead       bool
 	passDone            bool
 	historyEnabled      bool
+	scanScheduleRead    bool
 	scanScheduleUnknown bool
 }
 
@@ -333,9 +334,10 @@ func (s *Server) snapshot() snapshot {
 		snap.activities = s.background.activities
 	}
 	snap.update = s.background.update
-	snap.scanScheduleUnknown = s.background.scheduleUnknown
 	if time.Since(s.background.prefsAt) <= prefsStaleAfter {
 		snap.scanInterval = s.background.scanInterval
+		snap.scanScheduleUnknown = s.background.scheduleUnknown
+		snap.scanScheduleRead = true
 	}
 	if s.History != nil {
 		snap.historyEnabled = true
@@ -440,13 +442,13 @@ func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType in
 	if err != nil {
 		slog.Warn("library item count fetch failed",
 			"library_id", libID, "type_param", metadataType, "error", err)
-		s.RecordError("library_items")
+		s.recordError("library_items")
 		return 0, false
 	}
 	if count < 0 {
 		slog.Warn("library item count: negative total reported, ignoring",
 			"library_id", libID, "type_param", metadataType, "count", count)
-		s.RecordError("library_items")
+		s.recordError("library_items")
 		return 0, false
 	}
 	return count, true
@@ -559,7 +561,7 @@ func (s *Server) refreshSessions(ctx context.Context) {
 	activeSessions, err := s.Client.Sessions(fetchCtx)
 	if err != nil {
 		slog.Warn("session poll: failed to fetch sessions", "error", err)
-		s.RecordError("sessions_fetch")
+		s.recordError("sessions_fetch")
 		s.SetSessionsReachable(false)
 		return
 	}
@@ -608,7 +610,7 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 		if err := plexapi.RatingKey(m.RatingKey).Validate(); err != nil {
 			key, _ := textsafe.SanitizeSingleLineCapped(m.RatingKey, maxLabelLen, "...")
 			slog.Warn("session poll: invalid rating key", "key", key)
-			s.RecordError("invalid_rating_key")
+			s.recordError("invalid_rating_key")
 			keyUsable = false
 		}
 		playerState := ""
@@ -640,7 +642,7 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 			item, err := s.Client.Metadata(gctx, plexapi.RatingKey(w.sess.RatingKey))
 			if err != nil {
 				slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
-				s.RecordError("metadata_fetch")
+				s.recordError("metadata_fetch")
 				return nil
 			}
 			results[i] = item
