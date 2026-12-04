@@ -919,6 +919,53 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	}
 }
 
+// A read that runs under refreshBudget classifies its own failures against
+// that budget, so one reached after it is spent records nothing: a Plex slow
+// enough to end the budget mid-pass is not a collection fault, and
+// library_items sits outside PlexExporterCollectionErrors' selector, so a
+// false one would page on the wrong rule. A classifying read added under the
+// budget owes a row here.
+func TestRefresh_a_budgeted_read_records_nothing_once_the_budget_ends(t *testing.T) {
+	saved := refreshBudget
+	refreshBudget = 300 * time.Millisecond
+	t.Cleanup(func() { refreshBudget = saved })
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1",`+
+				`"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content",`+
+				`"Directory":[{"title":"Movies","id":"1","type":"movie"}]}]}]}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+		case "/library/sections/1/all":
+			// Held until the test ends, so the item-count read runs on until
+			// the budget it shares with Refresh is spent.
+			<-release
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	defer close(release)
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["library_items"]; n != 0 {
+		t.Errorf("library_items errors = %v, want 0: the budget ending mid-pass is the caller going away, not a failed read", n)
+	}
+	if len(srv.Libraries) != 1 {
+		t.Fatalf("libraries = %d, want 1 from the providers answer", len(srv.Libraries))
+	}
+	if srv.Libraries[0].ItemsKnown {
+		t.Error("Movies ItemsKnown = true, want false: the item count was never read")
+	}
+}
+
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 	fp := newFakePlex()
 	fp.sections = twoSections

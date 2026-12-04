@@ -111,15 +111,13 @@ const providersRefreshInterval = time.Minute
 // shorten it.
 var refreshBudget = 45 * time.Second
 
-// Refresh polls Plex for server identity, library list, host resources,
-// and bandwidth. Called from startup and from RunRefreshLoop on a ticker.
-// The zero LastProvidersRefresh on the first call always fetches providers,
-// so startup's error classification still keys on that endpoint.
-// Only the providers and identity reads fail the call; every other read
-// degrades in place. refreshBudget bounds the reads that fail the call and
-// the statistics and item-count reads; the background reads classify their
-// own errors, so they run under the caller's context and their own
-// deadlines, and a tick runs to refreshBudget plus those deadlines.
+// Refresh polls Plex for server identity, library list, host resources and
+// bandwidth, from startup and from RunRefreshLoop on a ticker. The zero
+// LastProvidersRefresh on the first call always fetches providers, so
+// startup's error classification still keys on that endpoint. Only the
+// providers and identity reads fail the call; every other read degrades in
+// place. refreshBudget bounds those two, the statistics reads and the item
+// counts; refreshBackground owns the background reads' context and deadline.
 func (s *Server) Refresh(outerCtx context.Context) error {
 	ctx, cancel := context.WithTimeout(outerCtx, refreshBudget)
 	defer cancel()
@@ -450,9 +448,11 @@ func (s *Server) writeBackItemCounts(libs []library.Library) {
 func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType int) (count int64, answered bool) {
 	count, err := s.Client.CountSectionItems(ctx, plexapi.RatingKey(libID), metadataType)
 	if err != nil {
-		slog.Warn("library item count fetch failed",
-			"library_id", libID, "type_param", metadataType, "error", err)
-		s.recordError("library_items")
+		if ctx.Err() == nil {
+			slog.Warn("library item count fetch failed",
+				"library_id", libID, "type_param", metadataType, "error", err)
+			s.recordError("library_items")
+		}
 		return 0, false
 	}
 	if count < 0 {

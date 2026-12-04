@@ -289,6 +289,37 @@ func TestRefreshLibraryItems_artist_both_fail_uses_default_path(t *testing.T) {
 	}
 }
 
+func TestFillItemCount_a_key_plexapi_refuses_records_an_error(t *testing.T) {
+	var hit bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit = true
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer ts.Close()
+
+	client := newTestClient(t, ts)
+	srv := New(client)
+	lb := library.Library{ID: "not-numeric", Name: "Bad Section", Type: library.TypeMovie}
+
+	srv.fillItemCount(t.Context(), &lb)
+
+	if hit {
+		t.Error("fillItemCount issued an HTTP fetch for a section id plexapi.RatingKey.Validate refuses; the library must refuse it before the request is built")
+	}
+	if lb.ItemsCount != 0 {
+		t.Errorf("ItemsCount = %d, want 0 (a refused section id was never read)", lb.ItemsCount)
+	}
+	if lb.ItemsKnown {
+		t.Error("ItemsKnown = true, want false: a refused section id was never read")
+	}
+	srv.mu.Lock()
+	got := srv.ErrorCounts["library_items"]
+	srv.mu.Unlock()
+	if got != 1 {
+		t.Errorf("ErrorCounts[library_items] = %v, want 1", got)
+	}
+}
+
 // libItemsGauge returns the plex_library_items value for the named library and
 // whether the gauge was published for it at all.
 func libItemsGauge(t *testing.T, srv *Server, libName string) (float64, bool) {
