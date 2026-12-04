@@ -100,13 +100,12 @@ func (s *Server) refreshBackground(ctx context.Context) {
 	}
 }
 
-// budgetEnded reports whether err is the caller's refresh budget ending this
-// read rather than a fault: only a context the caller owns reaches it, so a
-// read that missed its own deadline and any answer Plex sent still count. A
-// site returns on it before publishing anything and before stamping its due
-// clock, or a read that reached no server withdraws series and defers its
-// own retry a cadence.
-func budgetEnded(outer context.Context, err error) bool {
+// callerEnded reports whether err is the context the caller owns ending this
+// read rather than a fault, so a read that missed its own deadline and any
+// answer Plex sent still count. A site returns on it before publishing
+// anything and before stamping its due clock, or a read that reached no
+// server withdraws series and defers its own retry a cadence.
+func callerEnded(outer context.Context, err error) bool {
 	return errors.Is(err, context.Canceled) ||
 		(errors.Is(err, context.DeadlineExceeded) && outer.Err() != nil)
 }
@@ -128,7 +127,7 @@ func (s *Server) refreshSections(ctx context.Context) {
 	}
 	defer cancel()
 	secs, err := s.Client.Sections(ctx)
-	if budgetEnded(outer, err) {
+	if callerEnded(outer, err) {
 		slog.Debug("library sections skipped, context ended", "error", err)
 		return
 	}
@@ -166,7 +165,7 @@ func (s *Server) refreshActivities(ctx context.Context) {
 	}
 	defer cancel()
 	acts, err := s.Client.Activities(ctx)
-	if budgetEnded(outer, err) {
+	if callerEnded(outer, err) {
 		slog.Debug("activities skipped, context ended", "error", err)
 		return
 	}
@@ -253,7 +252,7 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	}
 	defer cancel()
 	st, err := s.Client.UpdateStatus(ctx)
-	if budgetEnded(outer, err) {
+	if callerEnded(outer, err) {
 		slog.Debug("update status skipped, context ended", "error", err)
 		return
 	}
@@ -319,7 +318,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		Setting []prefSetting `json:"Setting"`
 	}]
 	err := s.Client.GetInto(ctx, "/:/prefs", &prefs)
-	if budgetEnded(outer, err) {
+	if callerEnded(outer, err) {
 		slog.Debug("server preferences skipped, context ended", "error", err)
 		return
 	}
@@ -358,8 +357,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	s.mu.Lock()
 	// A schedule this exporter never held is a configuration, not a fault, and
 	// no operator can act on a warning about one. Only its loss is warned
-	// about, inside the window the gauge pair is published for, so the log and
-	// PlexExporterScanScheduleUnknown report the same transition.
+	// about, inside the window the gauge pair is published for.
 	lost := unknown && !s.background.scheduleUnknown && time.Since(s.background.prefsAt) <= prefsStaleAfter
 	s.background.lastPrefs = time.Now()
 	if publish {

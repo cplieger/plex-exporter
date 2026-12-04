@@ -56,9 +56,9 @@ func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
 }
 
 // What ended a read decides whether it counts, not when the check ran: a
-// fault that answers in the last moments of the refresh budget must still
-// reach PlexExporterCollectionErrors, or an operator sees no sign of it.
-func TestBudgetEnded(t *testing.T) {
+// fault that answers as the caller's context ends must still reach
+// PlexExporterCollectionErrors, or an operator sees no sign of it.
+func TestCallerEnded(t *testing.T) {
 	live, liveCancel := context.WithCancel(t.Context())
 	t.Cleanup(liveCancel)
 	cancelled, cancel := context.WithCancel(t.Context())
@@ -74,20 +74,20 @@ func TestBudgetEnded(t *testing.T) {
 	}{
 		{"the read succeeded", expired, nil, false},
 		{"the caller cancelled the refresh", cancelled, read(context.Canceled), true},
-		{"the refresh budget ran out", expired, read(context.DeadlineExceeded), true},
+		{"the caller's context expired", expired, read(context.DeadlineExceeded), true},
 		{"the read missed its own deadline", live, read(context.DeadlineExceeded), false},
-		{"Plex answered 500 as the budget ran out", expired, read(&plexapi.StatusError{Code: 500, Status: "500 Internal Server Error", Path: "/updater/status"}), false},
-		{"the body did not decode as the budget ran out", expired, read(&json.SyntaxError{}), false},
+		{"Plex answered 500 as the caller's context ended", expired, read(&plexapi.StatusError{Code: 500, Status: "500 Internal Server Error", Path: "/updater/status"}), false},
+		{"the body did not decode as the caller's context ended", expired, read(&json.SyntaxError{}), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := budgetEnded(tc.outer, tc.err); got != tc.want {
-				t.Errorf("budgetEnded(%v) = %v, want %v", tc.err, got, tc.want)
+			if got := callerEnded(tc.outer, tc.err); got != tc.want {
+				t.Errorf("callerEnded(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
 	}
 }
 
-// The refresh budget ending mid-read is not a failed Plex read, so the
+// The caller's context ending mid-read is not a failed Plex read, so the
 // by-type panel must not show a fault that did not happen.
 func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
@@ -176,8 +176,8 @@ func TestRefreshActivities_failed_reads_stop_publishing_the_last_answer(t *testi
 	}
 }
 
-// The same guard as the other three reads: an ended refresh budget is not a
-// failed read. TestRefresh_survives_a_failing_or_hanging_activities_read
+// The same guard as the other three reads: a context the caller ended is not
+// a failed read. TestRefresh_survives_a_failing_or_hanging_activities_read
 // holds the other half, that a hang past the read's own deadline counts.
 func TestRefreshActivities_ended_context_records_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
@@ -326,9 +326,9 @@ func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
 	}
 }
 
-// A read the refresh budget ended never reached Plex, so it is not a failed
-// read: counting it pages an operator for a server that answered nothing
-// wrong.
+// A read the caller's context ended never reached Plex, so it is not a
+// failed read: counting it pages an operator for a server that answered
+// nothing wrong.
 func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
 	logs := capture.Default(t)
 	srv := newWalkServer(t, newFakePlex(), movies)
@@ -346,10 +346,10 @@ func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
 	}
 }
 
-// A refresh budget that ends during the update read must not withdraw the
+// A caller's context that ends during the update read must not withdraw the
 // published update series: nothing failed, nothing newer was read, and the
 // next read is updaterInterval away.
-func TestRefreshUpdater_ended_budget_keeps_the_published_state(t *testing.T) {
+func TestRefreshUpdater_ended_context_keeps_the_published_state(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
 	srv.mu.Lock()
 	srv.background.update = updateState{state: "available", checkedAt: 1700000000, available: 1, known: true}
@@ -361,15 +361,15 @@ func TestRefreshUpdater_ended_budget_keeps_the_published_state(t *testing.T) {
 	cancel()
 	srv.refreshUpdater(ctx)
 	if got := series(t, srv, metrics.DescUpdateAvailable); len(got) != 1 || got[0].value != 1 {
-		t.Errorf("update_available series = %+v after a read the budget ended, want the published 1 kept", got)
+		t.Errorf("update_available series = %+v after a read the caller ended, want the published 1 kept", got)
 	}
 	if got := series(t, srv, metrics.DescUpdateChecked); len(got) != 1 {
-		t.Errorf("update_checked series = %d after a read the budget ended, want 1 kept", len(got))
+		t.Errorf("update_checked series = %d after a read the caller ended, want 1 kept", len(got))
 	}
 }
 
 // A read still in flight when its own deadline fires is a failed read the
-// counter must show: budgetEnded reads the caller's context, which is live
+// counter must show: callerEnded reads the caller's context, which is live
 // here, not the paced one this read's deadline ended.
 func TestRefreshUpdater_own_deadline_records_an_error(t *testing.T) {
 	saved := backgroundDeadline
@@ -524,7 +524,8 @@ func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
 // PlexExporterLibraryScanOverdue joins on the scan-interval series, so that
 // series must still publish when PlexExporterCollectionErrors reaches an
 // operator for the failing preferences read that withheld it. The constant
-// and the rule file have no other link.
+// and the rule file have no other link, and PlexExporterScanScheduleUnknown
+// restates the same constant as its look-back window.
 func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "alerts", "promql.yaml"))
 	if err != nil {
@@ -547,6 +548,17 @@ func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
 	fire := time.Duration(threshold)*prefsInterval + hold
 	if fire >= prefsStaleAfter {
 		t.Errorf("the alert fires %v into a permanent fault and the schedule stops publishing after %v; want the schedule to outlive the alert", fire, prefsStaleAfter)
+	}
+	lookBack := regexp.MustCompile(`(?s)- alert: PlexExporterScanScheduleUnknown\n.*?min_over_time\(plex_server_scan_schedule_unknown\[(\d+)m\]\)`).FindStringSubmatch(string(raw))
+	if lookBack == nil {
+		t.Fatal("Setup: no PlexExporterScanScheduleUnknown min_over_time window in alerts/promql.yaml")
+	}
+	mins, err := strconv.Atoi(lookBack[1])
+	if err != nil {
+		t.Fatalf("Setup: %q: %v", lookBack[1], err)
+	}
+	if got := time.Duration(mins) * time.Minute; got != prefsStaleAfter {
+		t.Errorf("the rule looks back %v for a 0 and the pair is published for %v; want the window to be the staleness bound", got, prefsStaleAfter)
 	}
 }
 
@@ -603,7 +615,7 @@ func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
 	}
 }
 
-// The same budget overrun on the preferences read, whose type sits on the
+// The same ended context on the preferences read, whose type sits on the
 // same fast counting rule as the updater's.
 func TestRefreshPrefs_ended_context_records_no_error(t *testing.T) {
 	logs := capture.Default(t)
@@ -834,10 +846,10 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 	}
 }
 
-// A read the budget ended published nothing, so it must leave its due clock
+// A read the caller ended published nothing, so it must leave its due clock
 // alone: restamping defers the next read a whole cadence for a read that
 // reached no server.
-func TestBackgroundReads_ended_budget_leaves_the_due_clock(t *testing.T) {
+func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		read func(*Server, context.Context)
@@ -859,6 +871,51 @@ func TestBackgroundReads_ended_budget_leaves_the_due_clock(t *testing.T) {
 				t.Errorf("the due clock was stamped at %v, want it left unset so the next tick reads again", last)
 			}
 		})
+	}
+}
+
+// The refresh budget bounds the reads Refresh fails on and must not reach the
+// background reads: each classifies its own failure against the caller's
+// context, so a read handed a spent budget reads a hanging or wrong-answering
+// Plex as the caller going away and records nothing. The preferences read runs
+// last of the four, which is where docs/monitoring.md states the invariant: a
+// settings read that keeps failing raises prefs_fetch rather than ageing the
+// scan-schedule pair out in silence. A read added to refreshBackground owes a
+// row here.
+func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *testing.T) {
+	saved := refreshBudget
+	refreshBudget = 300 * time.Millisecond
+	t.Cleanup(func() { refreshBudget = saved })
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+		case "/statistics/resources":
+			// Held until the test ends, so the budget is spent before the
+			// first background read and every one of them runs without it.
+			<-release
+		default:
+			// Markerless, so each background read reads the operator fault it
+			// records and not the unserved route it degrades on.
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	defer close(release)
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, typ := range []string{"sections_fetch", "activities_fetch", "updater_fetch", "prefs_fetch"} {
+		if n := srv.ErrorCounts[typ]; n != 1 {
+			t.Errorf("%s errors = %v, want 1 for a read that ran once the budget was spent", typ, n)
+		}
 	}
 }
 

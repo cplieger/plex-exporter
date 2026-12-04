@@ -1723,9 +1723,9 @@ func unbalanced(expr string) string {
 
 // A panel query ships as text, so one that does not parse answers a parse error
 // in every deployment's Grafana instead of a figure. The delimiter walk reads
-// every query everywhere, and promtool parses them in full wherever it resolves:
-// CI installs it for the rule files in a step of its own, which leaves it off
-// PATH here.
+// every query everywhere, and promtool parses them in full: a shell without it
+// gets the walk and a line saying so, and CI, which is the gate, fails until
+// its go job carries promtool.
 func TestDashboard_every_panel_query_parses(t *testing.T) {
 	type probe struct {
 		Record string `json:"record"`
@@ -1762,6 +1762,9 @@ func TestDashboard_every_panel_query_parses(t *testing.T) {
 	}
 	promtool, err := exec.LookPath("promtool")
 	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("promtool is not on PATH, so %d queries were read for their delimiters alone and nothing parsed them", len(file.Groups))
+		}
 		t.Logf("promtool is not on PATH, so %d queries were read for their delimiters alone", len(file.Groups))
 		return
 	}

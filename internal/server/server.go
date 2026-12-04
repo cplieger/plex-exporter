@@ -107,14 +107,21 @@ func (s *Server) recordErrorLocked(typ string) {
 // it on every 5s tick like identity/resources/bandwidth bought nothing.
 const providersRefreshInterval = time.Minute
 
+// refreshBudget bounds the reads Refresh fails on; a var so a test can
+// shorten it.
+var refreshBudget = 45 * time.Second
+
 // Refresh polls Plex for server identity, library list, host resources,
 // and bandwidth. Called from startup and from RunRefreshLoop on a ticker.
 // The zero LastProvidersRefresh on the first call always fetches providers,
 // so startup's error classification still keys on that endpoint.
 // Only the providers and identity reads fail the call; every other read
-// degrades in place.
+// degrades in place. refreshBudget bounds the reads that fail the call and
+// the statistics and item-count reads; the background reads classify their
+// own errors, so they run under the caller's context and their own
+// deadlines, and a tick runs to refreshBudget plus those deadlines.
 func (s *Server) Refresh(outerCtx context.Context) error {
-	ctx, cancel := context.WithTimeout(outerCtx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(outerCtx, refreshBudget)
 	defer cancel()
 
 	s.mu.Lock()
@@ -171,7 +178,10 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 	// Resources + bandwidth are Plex Pass features and may 404.
 	s.refreshResources(ctx)
 	s.refreshBandwidth(ctx)
-	s.refreshBackground(ctx)
+	// The caller's context, not the budget: each background read classifies
+	// its own failure against it, so a budget that ends first would turn a
+	// hanging Plex into a read recorded nowhere.
+	s.refreshBackground(outerCtx)
 	return nil
 }
 

@@ -452,8 +452,7 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 	// won. httptest.NewTestServer is what makes the bubble legal: it serves
 	// over an in-memory net, where httptest.NewServer's accept goroutine
 	// parks indefinitely on a real socket, never becomes durably blocked, and
-	// so would freeze the bubble's clock. hits is atomic because the handler
-	// writes it from a different goroutine than the assertion reads it.
+	// so would freeze the bubble's clock.
 	synctest.Test(t, func(t *testing.T) {
 		var hits atomic.Int64
 		ts := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
