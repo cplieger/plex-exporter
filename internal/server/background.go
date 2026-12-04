@@ -306,7 +306,9 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 			s.RecordError("prefs_fetch")
 		}
 	case sched == scheduleAbsent:
-		slog.Debug("server preferences name no scan schedule")
+		// The only record of this case: no counter moves and the series is
+		// withheld, so a Debug line leaves the default level nothing to read.
+		slog.Info("server preferences name no scan schedule")
 	case sched == scheduleUnusable:
 		slog.Warn("server preferences named no usable scan schedule")
 		s.RecordError("prefs_fetch")

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -489,6 +490,9 @@ func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
 	}
 	if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
 		t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
+	}
+	if got := logs.CountLevel(slog.LevelInfo, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at info = %d, want 1: the log is the only surface this case has", got)
 	}
 }
 
