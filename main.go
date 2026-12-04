@@ -172,12 +172,12 @@ func run() int {
 
 // operatorFixable reports whether an initial Plex Refresh error will not
 // resolve without operator action: plexapi.IsConfigError (a missing or wrong
-// token, a 404 Plex did not write), a route the server does not serve, an
-// answer no Plex server sent that plexapi reports permanent (a 200 carrying
-// no MediaContainer envelope), a body whose JSON fails to decode or one
-// over the read cap, or a TLS failure httpclient.CauseOf names (a
-// certificate, a fatal alert, a plain-HTTP answer). A transient connectivity
-// failure (dial/DNS/timeout, a 5xx) is not.
+// token, a 404 Plex did not write), an unserved route, an answer no Plex
+// server sent that plexapi reports permanent, a *json.SyntaxError or
+// *json.UnmarshalTypeError body, one over the read cap, or a TLS failure
+// httpclient.CauseOf names. Transient connectivity (dial/DNS/timeout, a 5xx)
+// is not, nor are trailing bytes after a complete JSON value, which plexapi
+// leaves untyped at this tag.
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
