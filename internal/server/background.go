@@ -298,7 +298,8 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		Setting []prefSetting `json:"Setting"`
 	}]
 	err := s.Client.GetInto(ctx, "/:/prefs", &prefs)
-	interval, sched := time.Duration(0), scheduleAbsent
+	var interval time.Duration
+	var sched scanSchedule
 	if err == nil {
 		interval, sched = scheduledScanInterval(prefs.MediaContainer.Setting)
 	}
