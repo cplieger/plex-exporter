@@ -186,6 +186,8 @@ func operatorFixable(err error) bool {
 	if errors.Is(err, plexapi.ErrRouteNotServed) {
 		return true
 	}
+	// Refresh's two reads cannot produce a transient unknown answer at this tag,
+	// so this arm follows plexapi's verdict rather than restating one.
 	if ua, ok := errors.AsType[*plexapi.UnknownAnswerError](err); ok {
 		return !ua.IsTransient()
 	}
