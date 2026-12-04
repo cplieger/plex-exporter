@@ -57,6 +57,7 @@ func TestOperatorFixable(t *testing.T) {
 		{"an HTML page in place of Plex's JSON", fmt.Errorf("fetching providers: %w", answerErr(t, "<html><body>502 Bad Gateway</body></html>")), true},
 		{"a JSON answer whose envelope is the wrong type", fmt.Errorf("fetching providers: %w", answerErr(t, `{"MediaContainer":[]}`)), true},
 		{"a 200 carrying no envelope at all", fmt.Errorf("fetching providers: %w", answerErr(t, `{}`)), true},
+		{"a 200 carrying data after its JSON value", fmt.Errorf("fetching providers: %w", answerErr(t, `{"MediaContainer":{}}{"x":1}`)), true},
 		{"an answer over the read cap", fmt.Errorf("fetching providers: %w", &plexapi.ResponseTooLargeError{Method: "GET", Path: "/media/providers", Limit: 1 << 20}), true},
 		{"unknown CA", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: x509.UnknownAuthorityError{}}), true},
 		{"cert verification error", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: &tls.CertificateVerificationError{Err: errors.New("x509: certificate has expired or is not yet valid")}}), true},

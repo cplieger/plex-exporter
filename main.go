@@ -176,8 +176,7 @@ func run() int {
 // server sent that plexapi reports permanent, a *json.SyntaxError or
 // *json.UnmarshalTypeError body, one over the read cap, or a TLS failure
 // httpclient.CauseOf names. Transient connectivity (dial/DNS/timeout, a 5xx)
-// is not, nor are trailing bytes after a complete JSON value, which plexapi
-// leaves untyped at this tag.
+// is not.
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
