@@ -102,10 +102,10 @@ func (s *Server) refreshBackground(ctx context.Context) {
 
 // budgetEnded reports whether err is the caller's refresh budget ending this
 // read rather than a fault: only a context the caller owns reaches it, so a
-// read that missed its own deadline and any answer Plex sent still count.
-// PlexExporterCollectionErrors pages on these types. A site returns on it
-// before publishing anything and before stamping its due clock, or a read
-// that reached no server withdraws series and defers its own retry a cadence.
+// read that missed its own deadline and any answer Plex sent still count. A
+// site returns on it before publishing anything and before stamping its due
+// clock, or a read that reached no server withdraws series and defers its
+// own retry a cadence.
 func budgetEnded(outer context.Context, err error) bool {
 	return errors.Is(err, context.Canceled) ||
 		(errors.Is(err, context.DeadlineExceeded) && outer.Err() != nil)

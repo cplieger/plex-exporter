@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plex-exporter/internal/server"
 )
@@ -129,6 +130,54 @@ func TestAlerts_rules_read_only_published_series(t *testing.T) {
 			if m != "up" && !slices.Contains(published, m) {
 				t.Errorf("%s reads %s, which the exporter does not publish", name, m)
 			}
+		}
+	}
+}
+
+var typeSelector = regexp.MustCompile(`type(=~|!~)"([^"]*)"`)
+
+// ruleSelectsType reports whether expr's `type` matcher selects typ. PromQL
+// anchors a regex matcher at both ends, which is why the pattern is wrapped.
+func ruleSelectsType(t *testing.T, expr, typ string) bool {
+	t.Helper()
+	m := typeSelector.FindStringSubmatch(expr)
+	if m == nil {
+		t.Fatalf("Setup: no type matcher in %q", expr)
+	}
+	re, err := regexp.Compile("^(?:" + m[2] + ")$")
+	if err != nil {
+		t.Fatalf("Setup: compile %q: %v", m[2], err)
+	}
+	if m[1] == "!~" {
+		return !re.MatchString(typ)
+	}
+	return re.MatchString(typ)
+}
+
+// The two collection rules divide the error types between them by regex, one
+// listing its types and the other negating that list. A type selected by
+// neither reaches no operator, and one selected by both pages twice on one
+// fault, so the division has to stay total and disjoint as types are added.
+func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
+	const counting, sustained = "PlexExporterCollectionErrors", "PlexExporterCollectionErrorsSustained"
+	exprs := ruleExprs(t, "alerts/promql.yaml")
+	for _, name := range []string{counting, sustained} {
+		if _, ok := exprs[name]; !ok {
+			t.Fatalf("Setup: %s missing from alerts/promql.yaml", name)
+		}
+	}
+	if len(metrics.ErrorTypes) == 0 {
+		t.Fatal("Setup: metrics.ErrorTypes is empty")
+	}
+	for _, typ := range metrics.ErrorTypes {
+		var by []string
+		for _, name := range []string{counting, sustained} {
+			if ruleSelectsType(t, exprs[name], typ) {
+				by = append(by, name)
+			}
+		}
+		if len(by) != 1 {
+			t.Errorf("type %q is selected by %v, want exactly one of the two collection rules", typ, by)
 		}
 	}
 }
