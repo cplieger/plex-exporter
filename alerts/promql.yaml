@@ -91,10 +91,13 @@ groups:
       # and a 45m count would latch the alert for 45m after the fault ended.
       # So this rule asks for a fault that persists instead of counting: the
       # 15m rate stays above zero only while the type keeps recording, and the
-      # 30m `for` is what the operator is paged on. A read erroring once an
-      # hour or less, library_walk being the one, cannot hold the rate up for
-      # 30m and reaches no alert here; PlexExporterLibraryWalkStale is what
-      # covers a walk that stops completing.
+      # 30m `for` is what the operator is paged on. Two reads cannot hold the
+      # rate up for 30m and reach no alert here. library_walk errors once an
+      # hour at most, and PlexExporterLibraryWalkStale covers a walk that
+      # stops completing. history_fetch records on a bootstrap backoff that
+      # doubles from 5m to 6h, so from the fourth retry its gaps exceed the
+      # 15m window, and a bootstrap failing on every retry reaches no rule in
+      # this file.
       - alert: PlexExporterCollectionErrorsSustained
         expr: >
           sum by (job, instance, type) (
