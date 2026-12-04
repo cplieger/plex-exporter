@@ -46,4 +46,5 @@ plex_server_activity_progress_ratio	gauge	server,server_id,activity_type,library
 plex_server_update_available	gauge	server,server_id,state	1 when Plex reports a release newer than the running version
 plex_server_update_checked_timestamp_seconds	gauge	server,server_id	When Plex last checked for an update, as a Unix time
 plex_server_scheduled_scan_interval_seconds	gauge	server,server_id	How often Plex scans every library on its own schedule, present only while that schedule is on
+plex_server_scan_schedule_unknown	gauge	server,server_id	1 when Plex's last settings answer named no library scan schedule, so no interval is known and PlexExporterLibraryScanOverdue has no threshold to join on
 plex_session_video_transcode	gauge	server,server_id,session,decode,encode,source_codec,target_codec	1 for each session transcoding video and 0 once it has ended, by where Plex decodes and encodes it

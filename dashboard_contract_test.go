@@ -751,7 +751,7 @@ func autoGridColumns(grid *layoutNode, width float64) int {
 func TestDashboard_attention_tiles_show_only_when_their_query_returns_data(t *testing.T) {
 	alerts := []string{
 		"plex-exporter", "Plex server", "Session poll", "Session tracker full", "Plex Pass data stale",
-		"Library lost items", "Libraries not read", "Library scans overdue",
+		"Library lost items", "Libraries not read", "Library scans overdue", "Scan schedule unknown",
 		"Failed reads in ${span} ${spanunit}", "Watch history stale", "Watch figures hidden", "Libraries skipped",
 		"Items without a size", "Plex update",
 	}
@@ -1071,6 +1071,7 @@ var fixedWindows = map[string][]string{
 	"panel-154": {"32m"},
 	"panel-155": {"45m", "2m", "15m", "32m"},
 	"panel-160": {"17m"},
+	"panel-163": {"17m"},
 	"panel-161": {"15m", "2m"},
 	"panel-162": {"15m", "2m"},
 }

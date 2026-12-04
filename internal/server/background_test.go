@@ -55,6 +55,39 @@ func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
 	}
 }
 
+// The refresh budget ending mid-read is not a failed Plex read, so the
+// by-type panel must not show a fault that did not happen.
+func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
+	srv := newWalkServer(t, newFakePlex(), movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshSections(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["sections_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("sections_fetch errors = %v, want 0 on a context that ended", n)
+	}
+}
+
+// A sections read that missed its own deadline still counts, so the guard
+// above cannot be read as silencing a hanging Plex.
+func TestRefreshSections_own_deadline_records_an_error(t *testing.T) {
+	saved := backgroundDeadline
+	backgroundDeadline = 100 * time.Millisecond
+	t.Cleanup(func() { backgroundDeadline = saved })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/library/sections")
+	srv.refreshSections(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["sections_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("sections_fetch errors = %v, want 1 on a read that missed its own deadline", n)
+	}
+}
+
 // Two activity types in one library and one server-wide task give three
 // series; a library is counted once however many tasks it runs.
 func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {
@@ -108,6 +141,22 @@ func TestRefreshActivities_failed_reads_stop_publishing_the_last_answer(t *testi
 	}
 	if n := srv.ErrorCounts["activities_fetch"]; n != 2 {
 		t.Errorf("activities_fetch errors = %v, want 2", n)
+	}
+}
+
+// The same guard as the other three reads: an ended refresh budget is not a
+// failed read. TestRefresh_survives_a_failing_or_hanging_activities_read
+// holds the other half, that a hang past the read's own deadline counts.
+func TestRefreshActivities_ended_context_records_no_error(t *testing.T) {
+	srv := newWalkServer(t, newFakePlex(), movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshActivities(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["activities_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("activities_fetch errors = %v, want 0 on a context that ended", n)
 	}
 }
 
@@ -262,6 +311,25 @@ func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
 	}
 	if got := logs.CountExact("update status unavailable"); got != 0 {
 		t.Errorf("read-failed records = %d, want 0 on a context that ended", got)
+	}
+}
+
+// A read still in flight when its own deadline fires is a failed read the
+// counter must show: the guard reads the caller's context, which is live
+// here, not the paced one this read's deadline ended.
+func TestRefreshUpdater_own_deadline_records_an_error(t *testing.T) {
+	saved := backgroundDeadline
+	backgroundDeadline = 100 * time.Millisecond
+	t.Cleanup(func() { backgroundDeadline = saved })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/updater/status")
+	srv.refreshUpdater(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("updater_fetch errors = %v, want 1 on a read that missed its own deadline", n)
 	}
 }
 
@@ -485,6 +553,24 @@ func TestRefreshPrefs_ended_context_records_no_error(t *testing.T) {
 	}
 }
 
+// The same own-deadline read on the preferences route: the caller's context
+// is live, so the read that missed its own deadline counts.
+func TestRefreshPrefs_own_deadline_records_an_error(t *testing.T) {
+	saved := backgroundDeadline
+	backgroundDeadline = 100 * time.Millisecond
+	t.Cleanup(func() { backgroundDeadline = saved })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/:/prefs")
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("prefs_fetch errors = %v, want 1 on a read that missed its own deadline", n)
+	}
+}
+
 // An answer carrying no MediaContainer is what a wrong base URL or a non-Plex
 // origin sends; decoding it yields the same zero settings as a Plex answer
 // holding nothing, so GetInto refuses it and the read counts as failed.
@@ -543,8 +629,30 @@ func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
 	if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
 		t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
 	}
-	if got := logs.CountLevel(slog.LevelInfo, "server preferences name no scan schedule"); got != 1 {
-		t.Errorf("records at info = %d, want 1: the log is the only surface this case has", got)
+	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at warn = %d, want 1 for a worked-around degraded state", got)
+	}
+}
+
+// The unknown-schedule state is its own series because the two causes read
+// identically: a Plex omitting the row and a proxy serving a trimmed settings
+// list. Neither publishes an interval, so without this series the overdue
+// rule is disarmed with nothing an operator can alert on.
+func TestRefreshPrefs_publishes_whether_the_scan_schedule_is_unknown(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
+		t.Errorf("scan schedule unknown before any read = %v (present %v), want 0 seeded", v, ok)
+	}
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
+		t.Errorf("after an answer naming no schedule = %v (present %v), want 1", v, ok)
+	}
+	fp.do(func(f *fakePlex) { f.prefs = prefsBody("true", "3600") })
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
+		t.Errorf("after a read naming a schedule = %v (present %v), want 0", v, ok)
 	}
 }
 

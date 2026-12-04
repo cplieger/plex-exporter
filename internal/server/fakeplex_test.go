@@ -29,6 +29,8 @@ type fakePlex struct {
 	activities  string
 	updater     string
 	prefs       string
+	hangPath    string
+	release     chan struct{}
 	showYears   map[string]int
 	history     []historyRow
 	historyFail bool
@@ -88,6 +90,18 @@ func (f *fakePlex) do(fn func(*fakePlex)) {
 	fn(f)
 }
 
+// hangs blocks path until the test ends, so a read of it outlives
+// backgroundDeadline and fails on this read's own deadline while the
+// caller's context is still live. Call it after newWalkServer: the release
+// has to be registered later than the server's Close, which waits for the
+// blocked handler.
+func hangs(t *testing.T, f *fakePlex, path string) {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.do(func(f *fakePlex) { f.hangPath, f.release = path, release })
+}
+
 // notFound answers as Plex does, marker header included, because the error
 // a 404 becomes depends on it: with it a route call reads ErrRouteNotServed,
 // without it a *plexapi.StatusError. stripMarker is the proxy that answered
@@ -114,6 +128,12 @@ func (f *fakePlex) pageBounds(r *http.Request, n int) (start, end int) {
 func (f *fakePlex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == f.hangPath {
+		rel := f.release
+		f.mu.Unlock()
+		<-rel
+		f.mu.Lock()
+	}
 	switch path := r.URL.Path; {
 	case path == "/status/sessions/history/all":
 		f.serveHistory(w, r)

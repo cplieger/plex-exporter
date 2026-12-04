@@ -492,9 +492,10 @@ func TestCollectServerMetrics(t *testing.T) {
 	// active_transcodes, cpu + mem (ResourcesRead), transmit (BandwidthRead)
 	// + len(metrics.ErrorTypes) error counters.
 	// Plus: 2x lib_duration, 2x lib_storage, 1x lib_items (only Movies has a count that was read)
-	// + walk_skipped and walk_complete + 1x walkable per video library
+	// + walk_skipped, walk_complete and scan_schedule_unknown
+	// + 1x walkable per video library
 	// + the tracker's two series and one deadline counter per fetch.
-	want := 8 + len(metrics.ErrorTypes) + 5 + 2 + 2 + 2 + len(metrics.RefreshFetches)
+	want := 8 + len(metrics.ErrorTypes) + 5 + 3 + 2 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect produced %d metrics, want %d", len(ms), want)
 		for i, m := range ms {
@@ -515,9 +516,9 @@ func TestCollectWithPlexPassFalse(t *testing.T) {
 	// Base: http_reachable, session_poll_reachable, http_retries, server_info,
 	// active_transcodes + len(metrics.ErrorTypes) error counters. The statistics
 	// endpoints were never read, so cpu, mem and transmit are absent.
-	// + walk_skipped and walk_complete + the tracker's two series and one
-	// deadline counter per fetch.
-	want := 5 + len(metrics.ErrorTypes) + 2 + 2 + len(metrics.RefreshFetches)
+	// + walk_skipped, walk_complete and scan_schedule_unknown + the tracker's
+	// two series and one deadline counter per fetch.
+	want := 5 + len(metrics.ErrorTypes) + 3 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect produced %d metrics, want %d", len(ms), want)
 	}
@@ -574,9 +575,9 @@ func TestCollectWithActiveSessions(t *testing.T) {
 	ms := gatherSamples(t, srv.collect)
 	// Base 8 (+ metrics.ErrorTypes) + 1 lib_duration + 1 lib_storage
 	// + 1 lib_items + play_count + play_seconds + session_bandwidth + session_bitrate
-	// + walk_skipped, walk_complete and 1 walkable + the tracker's two
-	// series and one deadline counter per fetch.
-	want := 8 + len(metrics.ErrorTypes) + 3 + 4 + 3 + 2 + len(metrics.RefreshFetches)
+	// + walk_skipped, walk_complete, scan_schedule_unknown and 1 walkable
+	// + the tracker's two series and one deadline counter per fetch.
+	want := 8 + len(metrics.ErrorTypes) + 3 + 4 + 4 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect with sessions produced %d metrics, want %d", len(ms), want)
 	}
@@ -597,10 +598,10 @@ func TestCollectMultipleLibraries(t *testing.T) {
 
 	ms := gatherSamples(t, srv.collect)
 	// Base 5 (no host or bandwidth read) (+ metrics.ErrorTypes) + 3x lib_duration,
-	// 3x lib_storage, 3x lib_items + walk_skipped, walk_complete and a walkable
-	// series for each of the two video libraries + the tracker's two series
-	// and one deadline counter per fetch.
-	want := 5 + len(metrics.ErrorTypes) + 9 + 4 + 2 + len(metrics.RefreshFetches)
+	// 3x lib_storage, 3x lib_items + walk_skipped, walk_complete,
+	// scan_schedule_unknown and a walkable series for each of the two video
+	// libraries + the tracker's two series and one deadline counter per fetch.
+	want := 5 + len(metrics.ErrorTypes) + 9 + 5 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect multi-lib produced %d metrics, want %d", len(ms), want)
 	}

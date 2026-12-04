@@ -36,6 +36,7 @@ plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule read
 | `PlexExporterLibraryItemsCollapsed` | a library's item count falls more than 50% below its level 1 to 2 hours earlier for 30m, a fall to zero included | warning |
 | `PlexExporterLibraryWalkStale` | a library has not been read item by item for 4h plus twice the last pass time, or never since the exporter started 6h ago | warning |
 | `PlexExporterLibraryScanOverdue` | Plex scans on a schedule, and has not scanned a library for more than twice its scan interval plus an hour, for 15m | warning |
+| `PlexExporterScanScheduleUnknown` | Plex's settings have named no library scan schedule for 15m, so no scan interval is published and `PlexExporterLibraryScanOverdue` has no threshold to evaluate | warning |
 
 Every rule except the two target rules reads a series the exporter publishes, so all of them go quiet together when it stops being scraped. The two target rules catch that case.
 
@@ -56,7 +57,8 @@ The metric rules need nothing beyond the scrape. The eight exporter series are p
 
   The series is also withheld while the preferences read fails, and while the answer names the schedule in a form this cannot act on. The last good value keeps publishing for 45m in both cases first. `prefs_fetch` moves on both, except a 404 Plex wrote for a `/:/prefs` route it does not serve, which is counted nowhere.
 
-  Settings that name no scan schedule at all withdraw the series at once, with nothing carried. The log line `server preferences name no scan schedule` is the only record, because no counter moves. So a quiet rule can mean that nothing is known rather than that nothing is overdue. Check `plex_exporter_errors_total{type="prefs_fetch"}` first, read the log for the case that moves no counter, then check `PLEX_URL` and any reverse proxy in front of Plex.
+  Settings that name no scan schedule at all withdraw the series at once, with nothing carried. No error counter moves, because nothing failed to read: `plex_server_scan_schedule_unknown` goes to 1 instead and `PlexExporterScanScheduleUnknown` fires on it, so a quiet overdue rule is never the only sign that nothing is known. Check `plex_exporter_errors_total{type="prefs_fetch"}` first, then `plex_server_scan_schedule_unknown`, then `PLEX_URL` and any reverse proxy in front of Plex.
+- `PlexExporterScanScheduleUnknown`. The series it reads appears once the exporter has learned the server identity and reads 0 until a settings answer names no scan schedule, so the rule needs nothing else from the scrape. It reads 1 for two causes that are identical in Plex's answer: a Plex that offers no such setting, and something between the exporter and Plex serving a trimmed settings list. Both leave `PlexExporterLibraryScanOverdue` with no interval to join on, so that rule stops evaluating for every library while this one fires. The settings read runs every 15m, so the condition is seen within one read and the alert fires 15m later.
 - `PlexExporterLibraryItemsCollapsed`. A fall to zero is covered too. The exporter publishes `plex_library_items=0` once it reads a library as empty, so the drop is a full 100%. A library whose count cannot be read is a different condition and does not fire here. The series holds its last value and the failed fetch raises `plex_exporter_errors_total{type="library_items"}`, which `PlexExporterCollectionErrorsSustained` carries.
 
   The count is read every 15m and that rule needs a 15m error rate held for 30m. So a count that fails on every pass pages about an hour after the first failure, not after 30m.
@@ -80,7 +82,7 @@ The metric rules need nothing beyond the scrape. The eight exporter series are p
 
 One exporter per Plex server is the supported shape. Two exporters scraping the same server make `PlexExporterLibraryWalkStale` and `PlexExporterLibraryScanOverdue` fail to evaluate rather than fire. Both sides of their `on (server, server_id)` join then carry two series for one server. The ruler refuses the duplicate match group as many-to-many matching, so neither rule alerts at all.
 
-Six of the other rules name no `job` anywhere in their expression, so they evaluate per exporter. The ones whose subject is a library or the server report that subject once per exporter. Only the two target rules, the two collection rules and `PlexExporterLibraryWalkStale` scope to a job. Making those two joins work with more than one exporter is a later change to these rules.
+Seven of the other rules name no `job` anywhere in their expression, so they evaluate per exporter. The ones whose subject is a library or the server report that subject once per exporter. Only the two target rules, the two collection rules and `PlexExporterLibraryWalkStale` scope to a job. Making those two joins work with more than one exporter is a later change to these rules.
 
 Thresholds, the `for:` windows and the `severity` labels are starting points.
 

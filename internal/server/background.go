@@ -69,6 +69,7 @@ type backgroundState struct {
 	update                updateState
 	scanInterval          time.Duration
 	sectionsRead          bool
+	scheduleUnknown       bool
 }
 
 // refreshBackground runs whichever of the sections, activities, update and
@@ -109,6 +110,7 @@ func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc
 }
 
 func (s *Server) refreshSections(ctx context.Context) {
+	outer := ctx
 	ctx, cancel, ok := s.paced(ctx)
 	if !ok {
 		return
@@ -119,6 +121,12 @@ func (s *Server) refreshSections(ctx context.Context) {
 	s.background.lastSections = time.Now()
 	s.mu.Unlock()
 	if err != nil {
+		// refreshUpdater's guard owns why an ended outer context is not a
+		// failed read.
+		if outer.Err() != nil {
+			slog.Debug("library sections skipped, context ended", "error", err)
+			return
+		}
 		slog.Debug("library sections unavailable", "error", err)
 		s.RecordError("sections_fetch")
 		return
@@ -142,6 +150,7 @@ func (s *Server) refreshSections(ctx context.Context) {
 }
 
 func (s *Server) refreshActivities(ctx context.Context) {
+	outer := ctx
 	ctx, cancel, ok := s.paced(ctx)
 	if !ok {
 		return
@@ -153,6 +162,12 @@ func (s *Server) refreshActivities(ctx context.Context) {
 	secs := s.background.sections
 	s.mu.Unlock()
 	if err != nil {
+		// refreshUpdater's guard owns why an ended outer context is not a
+		// failed read.
+		if outer.Err() != nil {
+			slog.Debug("activities skipped, context ended", "error", err)
+			return
+		}
 		slog.Debug("activities unavailable", "error", err)
 		s.RecordError("activities_fetch")
 		return
@@ -224,6 +239,7 @@ func activityType(t string) string {
 }
 
 func (s *Server) refreshUpdater(ctx context.Context) {
+	outer := ctx
 	ctx, cancel, ok := s.paced(ctx)
 	if !ok {
 		return
@@ -233,8 +249,9 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
 		// The outer refresh budget can end this read before Plex answers, and
 		// that is not a failed read: PlexExporterCollectionErrors pages on
-		// this type.
-		if ctx.Err() != nil {
+		// this type. This read's own deadline is a fault and must still count,
+		// so the guard reads the context paced did not replace.
+		if outer.Err() != nil {
 			slog.Debug("update status skipped, context ended", "error", err)
 		} else {
 			slog.Warn("update status unavailable", "error", err)
@@ -289,6 +306,7 @@ type prefSetting struct {
 }
 
 func (s *Server) refreshPrefs(ctx context.Context) {
+	outer := ctx
 	ctx, cancel, ok := s.paced(ctx)
 	if !ok {
 		return
@@ -303,7 +321,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	if err == nil {
 		interval, sched = scheduledScanInterval(prefs.MediaContainer.Setting)
 	}
-	publish := false
+	publish, unknown := false, false
 	switch {
 	case err != nil:
 		// An unserved route is ErrRouteNotServed's only cause, so it degrades
@@ -311,7 +329,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		// with no envelope, unless the refresh budget ended the read, which
 		// refreshUpdater's guard states.
 		if !errors.Is(err, plexapi.ErrRouteNotServed) {
-			if ctx.Err() != nil {
+			if outer.Err() != nil {
 				slog.Debug("server preferences skipped, context ended", "error", err)
 			} else {
 				slog.Warn("server preferences unavailable", "error", err)
@@ -322,9 +340,9 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		// Stamping a zero interval is how the series is withheld: collectCatalog
 		// emits only above zero, so a current read with nothing in it drops the
 		// series on the next scrape instead of carrying the last interval for
-		// prefsStaleAfter. No counter moves, so this line is the only record.
-		slog.Info("server preferences name no scan schedule")
-		publish = true
+		// prefsStaleAfter. The condition gauge is what an operator alerts on.
+		slog.Warn("server preferences name no scan schedule")
+		publish, unknown = true, true
 	case sched == scheduleUnusable:
 		slog.Warn("server preferences named no usable scan schedule")
 		s.RecordError("prefs_fetch")
@@ -336,6 +354,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	s.background.lastPrefs = time.Now()
 	if publish {
 		s.background.scanInterval = interval
+		s.background.scheduleUnknown = unknown
 		s.background.prefsAt = time.Now()
 	}
 }

@@ -269,6 +269,8 @@ var (
 		"When Plex last checked for an update, as a Unix time", measure.UnitSeconds)
 	DescScanInterval = srvDesc("plex_server_scheduled_scan_interval_seconds",
 		"How often Plex scans every library on its own schedule, present only while that schedule is on", measure.UnitSeconds)
+	DescScanScheduleUnknown = srvDesc("plex_server_scan_schedule_unknown",
+		"1 when Plex's last settings answer named no library scan schedule, so no interval is known and PlexExporterLibraryScanOverdue has no threshold to join on", measure.UnitNone)
 	DescSessionVideoTranscode = srvDesc("plex_session_video_transcode",
 		"1 for each session transcoding video and 0 once it has ended, by where Plex decodes and encodes it",
 		measure.UnitNone,
@@ -292,6 +294,7 @@ var AllDescs = []*Desc{
 	DescWalkPassDuration, DescWalkSkipped, DescWalkComplete, DescWatchAgeComplete,
 	DescHistoryReadStatus, DescHistoryLastSuccess, DescHistoryUnmatched, DescHistoryDeleted,
 	DescActivityProgress, DescUpdateAvailable, DescUpdateChecked, DescScanInterval,
+	DescScanScheduleUnknown,
 	DescSessionVideoTranscode,
 }
 

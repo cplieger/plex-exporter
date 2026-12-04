@@ -202,3 +202,21 @@ groups:
             periodically is on. A scan that keeps failing usually means
             the library's media folder is missing or unreadable, so check the
             mount and the Plex Media Server log.
+      # A settings answer naming no scan schedule leaves the overdue rule above
+      # with no interval to join on, so it stops evaluating entirely. A Plex
+      # that exposes no such setting and a reverse proxy serving a trimmed
+      # settings list look identical in the answer, so this reports the lost
+      # schedule instead of counting a failed read.
+      - alert: PlexExporterScanScheduleUnknown
+        expr: plex_server_scan_schedule_unknown == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plex named no library scan schedule"
+          description: >
+            Plex's settings have named no library scan schedule for 15m, so
+            plex-exporter publishes no scan interval and
+            PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
+            whether anything between the exporter and Plex trims the settings
+            list, and whether this Plex offers the setting at all.

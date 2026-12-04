@@ -26,6 +26,7 @@ var releasedAlerts = map[string]string{
 	"PlexExporterLibraryItemsCollapsed":     "",
 	"PlexExporterLibraryWalkStale":          "",
 	"PlexExporterLibraryScanOverdue":        "",
+	"PlexExporterScanScheduleUnknown":       "",
 	"PlexExporterSessionMapFull":            "",
 	"PlexExporterRefreshIncomplete":         "",
 	"PlexExporterFatalError":                "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",

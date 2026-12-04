@@ -525,6 +525,33 @@ tests:
                 the library's media folder is missing or unreadable, so check the
                 mount and the Plex Media Server log.
 
+  - name: a settings answer naming no scan schedule fires after 15m
+    interval: 1m
+    input_series:
+      - series: 'plex_server_scan_schedule_unknown{job="plex-exporter", instance="exporter:9594", server="Plex", server_id="id1"}'
+        values: '0x5 1x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: plex-exporter
+              instance: exporter:9594
+              server: Plex
+              server_id: id1
+            exp_annotations:
+              summary: "Plex named no library scan schedule"
+              description: >
+                Plex's settings have named no library scan schedule for 15m, so
+                plex-exporter publishes no scan interval and
+                PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
+                whether anything between the exporter and Plex trims the settings
+                list, and whether this Plex offers the setting at all.
+
   # The dashboard's Watch time by delivery Direct play query, with $server, its 5m slice and
   # $__from filled in, so the bar at 10m covers 10m to 15m, in hours. promtool loads input
   # samples only up to a group's latest eval_time, so each group ends by reading the total at 15m.

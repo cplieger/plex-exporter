@@ -263,35 +263,36 @@ func (s *Server) snapshotLibraries() []library.Library {
 // snapshot is the metric-visible state of Server at one instant. PlexPass
 // is a string so it is emitted directly as a Prometheus label value.
 type snapshot struct {
-	walks             map[string]libWalk
-	activities        map[activityKey]float64
-	ErrorCounts       map[string]float64
-	deadlineMisses    map[string]float64
-	PlatformVersion   string
-	Name              string
-	ID                string
-	Version           string
-	Platform          string
-	PlexPass          string
-	Libraries         []library.Library
-	sections          []section
-	update            updateState
-	history           history.View
-	passDuration      time.Duration
-	scanInterval      time.Duration
-	HostCPU           float64
-	HostMem           float64
-	TransmitBytes     float64
-	ActiveTranscodes  int
-	HTTPReachable     float64
-	SessionsReachable float64
-	Retries           float64
-	sessionsDropped   float64
-	sessionsTracked   int
-	ResourcesRead     bool
-	BandwidthRead     bool
-	passDone          bool
-	historyEnabled    bool
+	walks               map[string]libWalk
+	activities          map[activityKey]float64
+	ErrorCounts         map[string]float64
+	deadlineMisses      map[string]float64
+	PlatformVersion     string
+	Name                string
+	ID                  string
+	Version             string
+	Platform            string
+	PlexPass            string
+	Libraries           []library.Library
+	sections            []section
+	update              updateState
+	history             history.View
+	passDuration        time.Duration
+	scanInterval        time.Duration
+	HostCPU             float64
+	HostMem             float64
+	TransmitBytes       float64
+	ActiveTranscodes    int
+	HTTPReachable       float64
+	SessionsReachable   float64
+	Retries             float64
+	sessionsDropped     float64
+	sessionsTracked     int
+	ResourcesRead       bool
+	BandwidthRead       bool
+	passDone            bool
+	historyEnabled      bool
+	scanScheduleUnknown bool
 }
 
 // snapshot returns a consistent point-in-time copy of the server's
@@ -332,6 +333,7 @@ func (s *Server) snapshot() snapshot {
 		snap.activities = s.background.activities
 	}
 	snap.update = s.background.update
+	snap.scanScheduleUnknown = s.background.scheduleUnknown
 	if time.Since(s.background.prefsAt) <= prefsStaleAfter {
 		snap.scanInterval = s.background.scanInterval
 	}
