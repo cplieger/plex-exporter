@@ -109,10 +109,10 @@ groups:
         annotations:
           summary: "Plex exporter erroring on '{{ $labels.type }}' collection"
           description: >
-            plex-exporter has recorded '{{ $labels.type }}' errors without a
-            30m break, so Plex metrics of that type are incomplete rather than
-            briefly late. The usual causes are a Plex API change after a server
-            upgrade or an auth issue.
+            plex-exporter has recorded '{{ $labels.type }}' errors with no 15m
+            break for 30m, so Plex metrics of that type are incomplete rather
+            than briefly late. The usual causes are a Plex API change after a
+            server upgrade or an auth issue.
       - alert: PlexExporterSessionMapFull
         expr: increase(plex_sessions_dropped_total[15m]) > 0
         for: 0m

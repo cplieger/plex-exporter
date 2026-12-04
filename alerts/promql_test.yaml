@@ -254,10 +254,10 @@ tests:
             exp_annotations:
               summary: "Plex exporter erroring on 'history_fetch' collection"
               description: >
-                plex-exporter has recorded 'history_fetch' errors without a
-                30m break, so Plex metrics of that type are incomplete rather
-                than briefly late. The usual causes are a Plex API change after
-                a server upgrade or an auth issue.
+                plex-exporter has recorded 'history_fetch' errors with no 15m
+                break for 30m, so Plex metrics of that type are incomplete
+                rather than briefly late. The usual causes are a Plex API change
+                after a server upgrade or an auth issue.
       - eval_time: 45m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
@@ -306,10 +306,10 @@ tests:
             exp_annotations:
               summary: "Plex exporter erroring on 'library_items' collection"
               description: >
-                plex-exporter has recorded 'library_items' errors without a
-                30m break, so Plex metrics of that type are incomplete rather
-                than briefly late. The usual causes are a Plex API change after
-                a server upgrade or an auth issue.
+                plex-exporter has recorded 'library_items' errors with no 15m
+                break for 30m, so Plex metrics of that type are incomplete
+                rather than briefly late. The usual causes are a Plex API change
+                after a server upgrade or an auth issue.
       - eval_time: 75m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
