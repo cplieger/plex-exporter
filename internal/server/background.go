@@ -306,9 +306,12 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 			s.RecordError("prefs_fetch")
 		}
 	case sched == scheduleAbsent:
-		// The only record of this case: no counter moves and the series is
-		// withheld, so a Debug line leaves the default level nothing to read.
+		// Stamping a zero interval is how the series is withheld: collectCatalog
+		// emits only above zero, so a current read with nothing in it drops the
+		// series on the next scrape instead of carrying the last interval for
+		// prefsStaleAfter. No counter moves, so this line is the only record.
 		slog.Info("server preferences name no scan schedule")
+		publish = true
 	case sched == scheduleUnusable:
 		slog.Warn("server preferences named no usable scan schedule")
 		s.RecordError("prefs_fetch")
@@ -325,9 +328,10 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 }
 
 // scanSchedule is what a preferences answer said about periodic scanning.
-// scheduleAbsent is a server that exposes no scan schedule, which is not a
-// failed read; scheduleUnusable is an answer naming the setting in a form
-// this cannot act on.
+// scheduleAbsent is an answer that named no scan schedule, which is nothing
+// known rather than a verdict about the server: a Plex omitting the row and a
+// proxy serving a trimmed settings list read identically here. scheduleUnusable
+// is an answer naming the setting in a form this cannot act on.
 type scanSchedule int
 
 const (
@@ -345,7 +349,7 @@ const (
 func scheduledScanInterval(settings []prefSetting) (time.Duration, scanSchedule) {
 	// GetInto's envelope check passes {"MediaContainer":{}}, and Plex's own
 	// answer carries dozens of rows, so no row at all is an answer this
-	// cannot act on rather than a server exposing no schedule.
+	// cannot act on rather than one that named no schedule.
 	if len(settings) == 0 {
 		return 0, scheduleUnusable
 	}
