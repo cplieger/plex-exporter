@@ -281,6 +281,39 @@ tests:
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
+  # The item-count read runs when 15m have passed under a 5-second tick, so
+  # its errors land 15m05s apart and the sustained rule's 15m rate window can
+  # break between two of them, restarting the 30m `for`. The page it delivers
+  # is therefore about an hour after the first failure, not 30m, and the exact
+  # minute depends on where the evaluation times fall in that drifting gap.
+  - name: a count read failing on every 15m pass pages about an hour later
+    interval: 5s
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="library_items"}'
+        values: '0+0x180 1+0x180 2+0x180 3+0x180 4+0x180 5+0x180 6+0x180 7+0x180'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: plex-exporter
+              instance: exporter:9594
+              type: library_items
+            exp_annotations:
+              summary: "Plex exporter erroring on 'library_items' collection"
+              description: >
+                plex-exporter has recorded 'library_items' errors without a
+                30m break, so Plex metrics of that type are incomplete rather
+                than briefly late. The usual causes are a Plex API change after
+                a server upgrade or an auth issue.
+      - eval_time: 75m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+
   - name: dropped sessions fire the session map rule until 15m pass without a drop
     interval: 1m
     input_series:
