@@ -17,17 +17,18 @@ import (
 // alerts/promql.yaml still holds it, or to why it was removed. Dropping a
 // rule is then a decision written here, never an accident of an edit.
 var releasedAlerts = map[string]string{
-	"PlexExporterTargetDown":            "",
-	"PlexExporterTargetAbsent":          "",
-	"PlexExporterAPIUnreachable":        "",
-	"PlexExporterSessionPollFailing":    "",
-	"PlexExporterCollectionErrors":      "",
-	"PlexExporterLibraryItemsCollapsed": "",
-	"PlexExporterLibraryWalkStale":      "",
-	"PlexExporterLibraryScanOverdue":    "",
-	"PlexExporterSessionMapFull":        "",
-	"PlexExporterRefreshIncomplete":     "",
-	"PlexExporterFatalError":            "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",
+	"PlexExporterTargetDown":                "",
+	"PlexExporterTargetAbsent":              "",
+	"PlexExporterAPIUnreachable":            "",
+	"PlexExporterSessionPollFailing":        "",
+	"PlexExporterCollectionErrors":          "",
+	"PlexExporterCollectionErrorsSustained": "",
+	"PlexExporterLibraryItemsCollapsed":     "",
+	"PlexExporterLibraryWalkStale":          "",
+	"PlexExporterLibraryScanOverdue":        "",
+	"PlexExporterSessionMapFull":            "",
+	"PlexExporterRefreshIncomplete":         "",
+	"PlexExporterFatalError":                "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",
 }
 
 var alertLine = regexp.MustCompile(`(?m)^\s*- alert: (\S+)$`)

@@ -386,7 +386,7 @@ func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
 	}
-	rule := regexp.MustCompile(`- alert: PlexExporterCollectionErrors\n\s*expr: [^\n]*\[(\d+)m\]\)\) >= (\d+)\n\s*for: (\d+)m`).FindStringSubmatch(string(raw))
+	rule := regexp.MustCompile(`(?s)- alert: PlexExporterCollectionErrors\n.*?\[(\d+)m\]\)\s*\)\s*>= (\d+)\s*\n\s*for: (\d+)m`).FindStringSubmatch(string(raw))
 	if rule == nil {
 		t.Fatal("Setup: no PlexExporterCollectionErrors increase window, threshold and for: in alerts/promql.yaml")
 	}

@@ -110,7 +110,7 @@ tests:
   - name: collection errors fire per type once two land in 45m
     interval: 1m
     input_series:
-      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="sessions_fetch"}'
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="updater_fetch"}'
         values: '0+1x60'
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="refresh"}'
         values: '0x60'
@@ -122,11 +122,11 @@ tests:
               severity: warning
               job: plex-exporter
               instance: exporter:9594
-              type: sessions_fetch
+              type: updater_fetch
             exp_annotations:
-              summary: "Plex exporter erroring on 'sessions_fetch' collection"
+              summary: "Plex exporter erroring on 'updater_fetch' collection"
               description: >
-                plex-exporter has counted at least two 'sessions_fetch' errors
+                plex-exporter has counted at least two 'updater_fetch' errors
                 in 45m, so Plex metrics of that type are incomplete. The usual
                 causes are a Plex API change after a server upgrade or an auth
                 issue.
@@ -136,7 +136,7 @@ tests:
   - name: a single collection error never fires the rule
     interval: 1m
     input_series:
-      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="sessions_fetch"}'
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="updater_fetch"}'
         values: '0+0x9 1+0x60'
     alert_rule_test:
       - eval_time: 20m
@@ -165,7 +165,9 @@ tests:
 
   # The two 15m reads, the updater check and the preferences read, step their
   # counter once per 15m, so a permanent fault on either puts three errors in
-  # the window. This is the case the rule exists for.
+  # the window. This is the case the counting rule exists for, and the only
+  # one of the two rules it belongs to: the sustained rule's matcher excludes
+  # both types.
   - name: an error once every 15m fires the rule
     interval: 1m
     input_series:
@@ -193,6 +195,91 @@ tests:
       - eval_time: 100m
         alertname: PlexExporterCollectionErrors
         exp_alerts: *prefs_fetch_firing
+      - eval_time: 50m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+
+  # The fast end of the split. sessions_fetch records once per 5-second poll,
+  # so two errors are ten seconds of fault. Neither rule may page for it: the
+  # counting rule does not hold the type, and the sustained rule's rate falls
+  # back to zero 15m after the last error, well short of its 30m `for`.
+  - name: two errors ten seconds apart on a fast read fire neither rule
+    interval: 5s
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="sessions_fetch"}'
+        values: '0 1 2x900'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+
+  # A fast read that keeps failing is the case the sustained rule exists for.
+  # The watch-history read runs every 5m, so a permanent fault on it holds the
+  # 15m rate above zero without a break and pages after the 30m `for`.
+  - name: a five-minute read failing without a break fires the sustained rule
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="history_fetch"}'
+        values: '0+0x4 1+0x4 2+0x4 3+0x4 4+0x4 5+0x4 6+0x4 7+0x4 8+0x4 9+0x4 10+0x4 11+0x4 12+0x4 13+0x4 14+0x4'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: plex-exporter
+              instance: exporter:9594
+              type: history_fetch
+            exp_annotations:
+              summary: "Plex exporter erroring on 'history_fetch' collection"
+              description: >
+                plex-exporter has recorded 'history_fetch' errors without a
+                30m break, so Plex metrics of that type are incomplete rather
+                than briefly late. The usual causes are a Plex API change after
+                a server upgrade or an auth issue.
+      - eval_time: 45m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+
+  # A read erroring once an hour cannot hold the 15m rate up for 30m, so the
+  # library walk reaches neither rule and stays PlexExporterLibraryWalkStale's
+  # to report.
+  - name: an hourly read erroring every pass fires neither rule
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="library_walk"}'
+        values: '0+0x59 1+0x59 2+0x59 3+0x59'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
 
   - name: dropped sessions fire the session map rule until 15m pass without a drop
     interval: 1m
