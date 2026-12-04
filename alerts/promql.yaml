@@ -62,12 +62,15 @@ groups:
       # and a window is sized to cover at least two full runs of the read it
       # watches. So the types are split over the two rules below by cadence.
       #
-      # This rule holds the updater check and the preferences read, the two
-      # 15m reads the 45m window was sized for: it spans three runs of either,
-      # so a permanent fault puts three errors in it and two errors is a
-      # threshold a single failed read never reaches. The grouping keeps job
-      # and instance, so one error at each of two exporters is not two at
-      # either.
+      # This rule holds the two reads that run every 15m and record at most
+      # one error per run, the updater check and the preferences read: the 45m
+      # window spans three runs of either, so two errors mean a fault that
+      # outlived a run rather than one bad answer. Recording once per run is
+      # the criterion rather than the cadence alone, which is why library_items
+      # is not here: it runs every 15m too, and records once per failing
+      # library and once per item-count query, so one failed pass could reach
+      # this threshold by itself. The grouping keeps job and instance, so one
+      # error at each of two exporters is not two at either.
       - alert: PlexExporterCollectionErrors
         expr: >
           sum by (job, instance, type) (
