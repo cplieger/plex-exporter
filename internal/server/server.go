@@ -111,8 +111,8 @@ const providersRefreshInterval = time.Minute
 // and bandwidth. Called from startup and from RunRefreshLoop on a ticker.
 // The zero LastProvidersRefresh on the first call always fetches providers,
 // so startup's error classification still keys on that endpoint.
-// Only the providers and identity reads fail the call; the Plex Pass,
-// sections, activities, updater and preferences reads degrade in place.
+// Only the providers and identity reads fail the call; every other read
+// degrades in place.
 func (s *Server) Refresh(outerCtx context.Context) error {
 	ctx, cancel := context.WithTimeout(outerCtx, 45*time.Second)
 	defer cancel()

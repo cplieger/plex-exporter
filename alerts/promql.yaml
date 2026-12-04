@@ -59,11 +59,8 @@ groups:
             fails only during playback, look for a decode error in the log.
       # Two errors is the threshold, so a single failed read never fires;
       # the window holds three runs of a 15m read, which the updater check
-      # and the preferences read are. A type raised once an hour or less
-      # often cannot reach the threshold: library_walk, which
-      # PlexExporterLibraryWalkStale covers, and history_fetch, which no
-      # rule here covers. The grouping keeps job and instance, so one error
-      # at each of two exporters is not two errors at either.
+      # and the preferences read are. The grouping keeps job and instance,
+      # so one error at each of two exporters is not two errors at either.
       - alert: PlexExporterCollectionErrors
         expr: sum by (job, instance, type) (increase(plex_exporter_errors_total[45m])) >= 2
         for: 0m

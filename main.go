@@ -174,8 +174,8 @@ func run() int {
 // resolve without operator action: plexapi.IsConfigError (a missing or wrong
 // token, a 404 Plex did not write), a route the server does not serve, an
 // answer no Plex server sent that plexapi reports permanent (a 200 carrying
-// no MediaContainer envelope), an answer that is not the JSON Plex sends or
-// one over the read cap, or a TLS failure httpclient.CauseOf names (a
+// no MediaContainer envelope), a body whose JSON fails to decode or one
+// over the read cap, or a TLS failure httpclient.CauseOf names (a
 // certificate, a fatal alert, a plain-HTTP answer). A transient connectivity
 // failure (dial/DNS/timeout, a 5xx) is not.
 func operatorFixable(err error) bool {
