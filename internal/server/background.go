@@ -231,8 +231,15 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	defer cancel()
 	st, err := s.Client.UpdateStatus(ctx)
 	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
-		slog.Warn("update status unavailable", "error", err)
-		s.RecordError("updater_fetch")
+		// The outer refresh budget can end this read before Plex answers, and
+		// that is not a failed read: PlexExporterCollectionErrors pages on
+		// this type.
+		if ctx.Err() != nil {
+			slog.Debug("update status skipped, context ended", "error", err)
+		} else {
+			slog.Warn("update status unavailable", "error", err)
+			s.RecordError("updater_fetch")
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -300,10 +307,15 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 	case err != nil:
 		// An unserved route is ErrRouteNotServed's only cause, so it degrades
 		// silently; anything else failed to read or brought back an answer
-		// with no envelope.
+		// with no envelope, unless the refresh budget ended the read, which
+		// refreshUpdater's guard states.
 		if !errors.Is(err, plexapi.ErrRouteNotServed) {
-			slog.Warn("server preferences unavailable", "error", err)
-			s.RecordError("prefs_fetch")
+			if ctx.Err() != nil {
+				slog.Debug("server preferences skipped, context ended", "error", err)
+			} else {
+				slog.Warn("server preferences unavailable", "error", err)
+				s.RecordError("prefs_fetch")
+			}
 		}
 	case sched == scheduleAbsent:
 		// Stamping a zero interval is how the series is withheld: collectCatalog

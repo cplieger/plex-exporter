@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -244,6 +245,26 @@ func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
 	}
 }
 
+// A read the refresh budget ended never reached Plex, so it is not a failed
+// read: counting it pages an operator for a server that answered nothing
+// wrong.
+func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
+	logs := capture.Default(t)
+	srv := newWalkServer(t, newFakePlex(), movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshUpdater(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("updater_fetch errors = %v, want 0 on a context that ended", n)
+	}
+	if got := logs.CountExact("update status unavailable"); got != 0 {
+		t.Errorf("read-failed records = %d, want 0 on a context that ended", got)
+	}
+}
+
 // Same operator fault as the markerless 404: an answer with no MediaContainer
 // is a non-Plex origin or a wrong base URL, and decoding it yields the same
 // empty update status as a Plex answer holding none, so GetInto refuses it.
@@ -440,6 +461,27 @@ func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
 	srv.mu.Unlock()
 	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
 		t.Errorf("markerless prefs 404: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+}
+
+// The same budget overrun on the preferences read, whose type sits on the
+// same fast counting rule as the updater's.
+func TestRefreshPrefs_ended_context_records_no_error(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = prefsBody("true", "21600")
+	srv := newWalkServer(t, fp, movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshPrefs(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
+		t.Errorf("prefs read on a context that ended: errors=%v series=%d, want 0 and 0", n, len(got))
+	}
+	if got := logs.CountExact("server preferences unavailable"); got != 0 {
+		t.Errorf("read-failed records = %d, want 0 on a context that ended", got)
 	}
 }
 
