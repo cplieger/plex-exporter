@@ -59,8 +59,8 @@ groups:
             fails only during playback, look for a decode error in the log.
       # One window cannot serve every error type, because their cadences run
       # from the 5-second session poll to the history bootstrap's 6h backoff,
-      # and readme-alerting.md:22 sizes a window to two full runs of the read
-      # it watches. So the types are split over the two rules below by cadence.
+      # and a window is sized to cover at least two full runs of the read it
+      # watches. So the types are split over the two rules below by cadence.
       #
       # This rule holds the updater check and the preferences read, the two
       # 15m reads the 45m window was sized for: it spans three runs of either,
