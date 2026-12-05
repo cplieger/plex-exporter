@@ -289,7 +289,10 @@ func TestRefreshLibraryItems_artist_both_fail_uses_default_path(t *testing.T) {
 	}
 }
 
-func TestFillItemCount_a_key_plexapi_refuses_records_an_error(t *testing.T) {
+// library.Build keeps a section id plexapi refuses off this path, so this
+// pins tryItemCount's error arm rather than the library's refusal, which
+// TestBuild_skips_a_section_id_plexapi_refuses owns.
+func TestFillItemCount_a_key_plexapi_refuses_counts_one_error_and_no_fetch(t *testing.T) {
 	var hit bool
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hit = true
@@ -304,7 +307,7 @@ func TestFillItemCount_a_key_plexapi_refuses_records_an_error(t *testing.T) {
 	srv.fillItemCount(t.Context(), &lb)
 
 	if hit {
-		t.Error("fillItemCount issued an HTTP fetch for a section id plexapi.RatingKey.Validate refuses; the library must refuse it before the request is built")
+		t.Error("fillItemCount issued an HTTP fetch for a section id plexapi.RatingKey.Validate refuses; the read must fail before a request is built")
 	}
 	if lb.ItemsCount != 0 {
 		t.Errorf("ItemsCount = %d, want 0 (a refused section id was never read)", lb.ItemsCount)

@@ -254,7 +254,7 @@ tests:
             exp_annotations:
               summary: "Plex exporter erroring on 'history_fetch' collection"
               description: >
-                plex-exporter has recorded 'history_fetch' errors with no 15m
+                plex-exporter has recorded 'history_fetch' errors with no 20m
                 break for 30m, so Plex metrics of that type are incomplete. The
                 usual causes are a Plex API change after a server upgrade or an
                 auth issue.
@@ -281,12 +281,13 @@ tests:
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
-  # The item-count read runs when 15m have passed under a 5-second tick, so
-  # its errors land 15m05s apart and the sustained rule's 15m rate window can
-  # break between two of them, restarting the 30m `for`. The page it delivers
-  # is therefore about an hour after the first failure, not 30m, and the exact
-  # minute depends on where the evaluation times fall in that drifting gap.
-  - name: a count read failing on every 15m pass pages about an hour later
+  # The slowest read on the sustained rule, and the one the window is sized
+  # for. The item-count read runs when 15m have passed under a 5-second tick,
+  # so its errors land 15m05s apart, which the 20m window still spans: the
+  # rate never reads zero between two passes, the 30m `for` runs once, and the
+  # page lands about an hour after the first failure. A window as long as the
+  # cadence would read zero once per pass and restart the `for` for ever.
+  - name: a count read failing on every 15m pass fires the sustained rule
     interval: 5s
     input_series:
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="library_items"}'
@@ -295,9 +296,9 @@ tests:
       - eval_time: 45m
         alertname: PlexExporterCollectionErrorsSustained
         exp_alerts: []
-      - eval_time: 75m
+      - eval_time: 60m
         alertname: PlexExporterCollectionErrorsSustained
-        exp_alerts:
+        exp_alerts: &library_items_firing
           - exp_labels:
               severity: warning
               job: plex-exporter
@@ -306,11 +307,32 @@ tests:
             exp_annotations:
               summary: "Plex exporter erroring on 'library_items' collection"
               description: >
-                plex-exporter has recorded 'library_items' errors with no 15m
+                plex-exporter has recorded 'library_items' errors with no 20m
                 break for 30m, so Plex metrics of that type are incomplete. The
                 usual causes are a Plex API change after a server upgrade or an
                 auth issue.
       - eval_time: 75m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: *library_items_firing
+      - eval_time: 75m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+
+  # One failed pass is one error and no fault to page on, so the rate falls
+  # back to zero 20m later, well short of the 30m `for`.
+  - name: a single failed count pass fires nothing
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="library_items"}'
+        values: '0 1 1x100'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 60m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
@@ -351,7 +373,7 @@ tests:
         eval_time: 30m
         exp_samples: []
 
-  - name: more than three refresh deadline misses in 15m fire the refresh rule
+  - name: three refresh deadline misses in 15m fire the refresh rule
     interval: 1m
     input_series:
       - series: 'plex_refresh_deadline_exceeded_total{job="plex-exporter", instance="exporter:9594", fetch="resources"}'
@@ -372,29 +394,33 @@ tests:
             exp_annotations:
               summary: "plex-exporter is running out of time on its Plex refresh"
               description: >
-                Refresh cycles hit their deadline before the Plex Pass fetches ran,
-                so the plex_host_* gauges and plex_transmit_bytes_total serve old
-                values. plex_http_reachable still reads 1. Check the Plex server's
-                own load.
+                Refresh cycles hit their deadline before the reads at the end of
+                the cycle ran, so the plex_host_* gauges, plex_transmit_bytes_total
+                and plex_library_items serve old values. plex_http_reachable still
+                reads 1. Check the Plex server's own load.
       - eval_time: 30m
         alertname: PlexExporterRefreshIncomplete
         exp_alerts: []
     # The Plex Pass data stale tile on the bundled dashboard shows while the alert fires and clears after it resolves.
     promql_expr_test:
-      - expr: '(0 * max(ALERTS{alertname="PlexExporterRefreshIncomplete", alertstate="firing"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname="PlexExporterRefreshIncomplete"}[2m])))'
+      - expr: '(0 * max(ALERTS{alertname="PlexExporterRefreshIncomplete", alertstate="firing"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname="PlexExporterRefreshIncomplete"}[2m])))'
         eval_time: 10m
         exp_samples:
           - labels: '{}'
             value: 0
-      - expr: '(0 * max(ALERTS{alertname="PlexExporterRefreshIncomplete", alertstate="firing"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname="PlexExporterRefreshIncomplete"}[2m])))'
+      - expr: '(0 * max(ALERTS{alertname="PlexExporterRefreshIncomplete", alertstate="firing"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname="PlexExporterRefreshIncomplete"}[2m])))'
         eval_time: 30m
         exp_samples: []
 
-  - name: three refresh deadline misses in 15m stay quiet
+  # A cycle that only ran slow misses the two statistics reads at the end of
+  # it, which is the case the threshold sits above. increase() extrapolates to
+  # its window, so two misses read a little over 2 and the rule counts whole
+  # reads to stay quiet for them.
+  - name: a slow cycle's two deadline misses stay quiet
     interval: 1m
     input_series:
       - series: 'plex_refresh_deadline_exceeded_total{job="plex-exporter", instance="exporter:9594", fetch="resources"}'
-        values: '0x5 1 2 3 3x30'
+        values: '0x5 1 2 2x30'
       - series: 'plex_refresh_deadline_exceeded_total{job="plex-exporter", instance="exporter:9594", fetch="bandwidth"}'
         values: '0x40'
     alert_rule_test:
@@ -402,6 +428,41 @@ tests:
         alertname: PlexExporterRefreshIncomplete
         exp_alerts: []
       - eval_time: 20m
+        alertname: PlexExporterRefreshIncomplete
+        exp_alerts: []
+
+  # A Plex hung on one library's item count spends the budget inside that
+  # read, so the pass carrying it misses the item count and both statistics
+  # reads: the smallest server reaching this rule, and the shape that reached
+  # nothing while the item count recorded no deadline miss of its own.
+  - name: a hung item count's own pass fires the refresh rule
+    interval: 1m
+    input_series:
+      - series: 'plex_refresh_deadline_exceeded_total{job="plex-exporter", instance="exporter:9594", fetch="library_items"}'
+        values: '0x5 1 1x30'
+      - series: 'plex_refresh_deadline_exceeded_total{job="plex-exporter", instance="exporter:9594", fetch="resources"}'
+        values: '0x5 1 1x30'
+      - series: 'plex_refresh_deadline_exceeded_total{job="plex-exporter", instance="exporter:9594", fetch="bandwidth"}'
+        values: '0x5 1 1x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PlexExporterRefreshIncomplete
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PlexExporterRefreshIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: plex-exporter
+              instance: exporter:9594
+            exp_annotations:
+              summary: "plex-exporter is running out of time on its Plex refresh"
+              description: >
+                Refresh cycles hit their deadline before the reads at the end of
+                the cycle ran, so the plex_host_* gauges, plex_transmit_bytes_total
+                and plex_library_items serve old values. plex_http_reachable still
+                reads 1. Check the Plex server's own load.
+      - eval_time: 30m
         alertname: PlexExporterRefreshIncomplete
         exp_alerts: []
 
@@ -525,37 +586,22 @@ tests:
                 the library's media folder is missing or unreadable, so check the
                 mount and the Plex Media Server log.
 
-  # A Plex that has never named a scan schedule is a configuration, not a
-  # fault, so it reaches no operator however long it stays that way. This
-  # fixture runs well past the point a rule reading the state alone would fire.
-  - name: a scan schedule Plex has never named fires nothing
+  # The rule reads the state, not the exporter's own history of it, so an
+  # exporter that starts while the schedule is already unknown pages like any
+  # other. A Plex offering no such setting reaches the operator the same way,
+  # which is the case to silence rather than repair.
+  - name: a schedule unknown from the first scrape fires after an hour
     interval: 1m
     input_series:
       - series: 'plex_server_scan_schedule_unknown{job="plex-exporter", instance="exporter:9594", server="Plex", server_id="id1"}'
-        values: '1x70'
+        values: '1x180'
     alert_rule_test:
       - eval_time: 22m
         alertname: PlexExporterScanScheduleUnknown
         exp_alerts: []
       - eval_time: 70m
         alertname: PlexExporterScanScheduleUnknown
-        exp_alerts: []
-
-  # Losing a schedule Plex used to name is the fault, and the 45m window the
-  # exporter publishes the pair for is how long the earlier answer is
-  # remembered, so the alert resolves 45m after the loss.
-  - name: a scan schedule Plex named and no longer names fires after 15m
-    interval: 1m
-    input_series:
-      - series: 'plex_server_scan_schedule_unknown{job="plex-exporter", instance="exporter:9594", server="Plex", server_id="id1"}'
-        values: '0x5 1x70'
-    alert_rule_test:
-      - eval_time: 20m
-        alertname: PlexExporterScanScheduleUnknown
-        exp_alerts: []
-      - eval_time: 22m
-        alertname: PlexExporterScanScheduleUnknown
-        exp_alerts:
+        exp_alerts: &schedule_unknown_firing
           - exp_labels:
               severity: warning
               job: plex-exporter
@@ -563,13 +609,35 @@ tests:
               server: Plex
               server_id: id1
             exp_annotations:
-              summary: "Plex's library scan schedule is no longer known"
+              summary: "Plex's library scan schedule is not known"
               description: >
-                Plex named a library scan schedule in the last 45m and names none
-                now, so plex-exporter publishes no scan interval and
-                PlexExporterLibraryScanOverdue has no threshold to evaluate. Check
-                PLEX_URL and any reverse proxy in front of Plex.
-      - eval_time: 55m
+                plex-exporter has published no Plex library scan interval for an
+                hour, so PlexExporterLibraryScanOverdue has no threshold to
+                evaluate for any library. Either Plex stopped naming the schedule,
+                something in front of Plex trimmed the settings list, or this Plex
+                offers no such setting, which is a case to silence rather than
+                repair. Check PLEX_URL and any reverse proxy in front of Plex.
+      - eval_time: 180m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: *schedule_unknown_firing
+
+  # Losing a schedule Plex used to name is the same state and the same hour.
+  # The settings read runs every 15m, so the hour spans four reads and no
+  # single odd answer pages, and the alert resolves once an answer names the
+  # schedule again rather than on a window ageing out.
+  - name: a schedule Plex named and no longer names fires after an hour
+    interval: 1m
+    input_series:
+      - series: 'plex_server_scan_schedule_unknown{job="plex-exporter", instance="exporter:9594", server="Plex", server_id="id1"}'
+        values: '0x5 1x70 0x20'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: PlexExporterScanScheduleUnknown
+        exp_alerts: *schedule_unknown_firing
+      - eval_time: 90m
         alertname: PlexExporterScanScheduleUnknown
         exp_alerts: []
 

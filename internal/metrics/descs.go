@@ -167,7 +167,7 @@ var (
 	)
 	DescRefreshDeadlineExceeded = counterDesc(
 		"plex_refresh_deadline_exceeded_total",
-		"Plex Pass fetches skipped because the refresh ran out of its 45s deadline",
+		"Reads skipped because the refresh ran out of its 45s deadline",
 		measure.UnitCount,
 		[]string{"fetch"},
 	)
@@ -175,7 +175,7 @@ var (
 
 // RefreshFetches is the closed set of `fetch` label values emitted on
 // DescRefreshDeadlineExceeded.
-var RefreshFetches = []string{"resources", "bandwidth"}
+var RefreshFetches = []string{"resources", "bandwidth", "library_items"}
 
 // libIDLabels identify a library without its free-text name, which the
 // dashboard joins from plex_library_storage_bytes.

@@ -17,7 +17,7 @@ plex_exporter_errors_total	counter	type	Exporter errors by type
 plex_exporter_build_info	gauge	version	Always 1, labelled with the plex-exporter release this process runs
 plex_sessions_tracked	gauge		Plex sessions the exporter tracks, at most 256
 plex_sessions_dropped_total	counter		Times a new Plex session was refused because the exporter already tracked 256, counted on each poll
-plex_refresh_deadline_exceeded_total	counter	fetch	Plex Pass fetches skipped because the refresh ran out of its 45s deadline
+plex_refresh_deadline_exceeded_total	counter	fetch	Reads skipped because the refresh ran out of its 45s deadline
 plex_library_top_item_bytes	gauge	server,server_id,library_type,library_id,rating_key,title,year	Size in bytes of one of the 10 largest items in a library (a show counts all its episodes)
 plex_library_top_item_last_played_timestamp_seconds	gauge	server,server_id,library_type,library_id,rating_key,title,year	Last play by any account of one of the 10 largest items, as a Unix time; 0 when no play is recorded
 plex_library_recent_item_added_timestamp_seconds	gauge	server,server_id,library_type,library_id,rating_key,title,year,episode	When one of the 10 newest items on the server was added, as a Unix time

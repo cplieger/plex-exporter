@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
+	"github.com/cplieger/plexapi/v3"
 )
 
 // TestRefreshSessions_basic_playing_session carries the live /status/sessions
@@ -806,6 +807,75 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 			}
 			if s.LibName != "" {
 				t.Errorf("metadata/700 answered %d %q: libName = %q, want empty (no metadata to match a library)", test.status, test.body, s.LibName)
+			}
+		})
+	}
+}
+
+// The session poll runs on the process context, so a shutdown mid-poll is the
+// caller leaving and not Plex failing: it withdraws the reachability gauge and
+// records no collection error.
+func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
+	}))
+	defer ts.Close()
+
+	srv := New(newTestClient(t, ts))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	srv.refreshSessions(ctx)
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["sessions_fetch"]; n != 0 {
+		t.Errorf("sessions_fetch errors = %v, want 0 for a poll the caller ended", n)
+	}
+	if srv.SessionsReachable {
+		t.Error("SessionsReachable = true, want false: the poll read nothing")
+	}
+}
+
+// The poll's own 30s deadline is a Plex too slow to answer, which the metadata
+// counter has to carry, while the caller's context ending is not. Guarding on
+// the errgroup's context instead of the caller's collapses the two.
+func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		callerEnded bool
+		want        float64
+	}{
+		{"caller ended", true, 0},
+		{"poll deadline", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"700","title":"Film"}]}}`)
+			}))
+			defer ts.Close()
+
+			srv := New(newTestClient(t, ts))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			fetchCtx, fetchCancel := context.WithTimeout(ctx, time.Nanosecond)
+			defer fetchCancel()
+			<-fetchCtx.Done()
+			if tc.callerEnded {
+				cancel()
+			}
+			work := []sessionWork{{
+				sess:      &plexapi.Item{SessionKey: "s1", RatingKey: "700"},
+				state:     sessions.StatePlaying,
+				keyUsable: true,
+			}}
+
+			srv.fetchSessionMedia(ctx, fetchCtx, work)
+
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if n := srv.ErrorCounts["metadata_fetch"]; n != tc.want {
+				t.Errorf("metadata_fetch errors = %v, want %v", n, tc.want)
 			}
 		})
 	}

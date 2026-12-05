@@ -72,9 +72,10 @@ plex_sessions_tracked 2
 # HELP plex_sessions_dropped_total Times a new Plex session was refused because the exporter already tracked 256, counted on each poll
 # TYPE plex_sessions_dropped_total counter
 plex_sessions_dropped_total 0
-# HELP plex_refresh_deadline_exceeded_total Plex Pass fetches skipped because the refresh ran out of its 45s deadline
+# HELP plex_refresh_deadline_exceeded_total Reads skipped because the refresh ran out of its 45s deadline
 # TYPE plex_refresh_deadline_exceeded_total counter
 plex_refresh_deadline_exceeded_total{fetch="bandwidth"} 2
+plex_refresh_deadline_exceeded_total{fetch="library_items"} 0
 plex_refresh_deadline_exceeded_total{fetch="resources"} 0
 # HELP plex_library_top_item_bytes Size in bytes of one of the 10 largest items in a library (a show counts all its episodes)
 # TYPE plex_library_top_item_bytes gauge

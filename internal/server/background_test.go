@@ -524,8 +524,7 @@ func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
 // PlexExporterLibraryScanOverdue joins on the scan-interval series, so that
 // series must still publish when PlexExporterCollectionErrors reaches an
 // operator for the failing preferences read that withheld it. The constant
-// and the rule file have no other link, and PlexExporterScanScheduleUnknown
-// restates the same constant as its look-back window.
+// and the rule file have no other link.
 func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "alerts", "promql.yaml"))
 	if err != nil {
@@ -549,16 +548,26 @@ func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
 	if fire >= prefsStaleAfter {
 		t.Errorf("the alert fires %v into a permanent fault and the schedule stops publishing after %v; want the schedule to outlive the alert", fire, prefsStaleAfter)
 	}
-	lookBack := regexp.MustCompile(`(?s)- alert: PlexExporterScanScheduleUnknown\n.*?min_over_time\(plex_server_scan_schedule_unknown\[(\d+)m\]\)`).FindStringSubmatch(string(raw))
-	if lookBack == nil {
-		t.Fatal("Setup: no PlexExporterScanScheduleUnknown min_over_time window in alerts/promql.yaml")
-	}
-	mins, err := strconv.Atoi(lookBack[1])
+}
+
+// A settings read that keeps failing withdraws the scan-schedule pair and
+// raises prefs_fetch, so PlexExporterScanScheduleUnknown must not be able to
+// page for that fault: its wait outlasts the series.
+func TestPrefsStaleAfter_withdraws_the_pair_before_the_schedule_rule_pages(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "alerts", "promql.yaml"))
 	if err != nil {
-		t.Fatalf("Setup: %q: %v", lookBack[1], err)
+		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
 	}
-	if got := time.Duration(mins) * time.Minute; got != prefsStaleAfter {
-		t.Errorf("the rule looks back %v for a 0 and the pair is published for %v; want the window to be the staleness bound", got, prefsStaleAfter)
+	rule := regexp.MustCompile(`(?s)- alert: PlexExporterScanScheduleUnknown\n.*?\n\s*for: (\d+[mh])`).FindStringSubmatch(string(raw))
+	if rule == nil {
+		t.Fatal("Setup: no PlexExporterScanScheduleUnknown for: in alerts/promql.yaml")
+	}
+	pages, err := time.ParseDuration(rule[1])
+	if err != nil {
+		t.Fatalf("Setup: %q: %v", rule[1], err)
+	}
+	if pages <= prefsStaleAfter {
+		t.Errorf("the schedule rule pages after %v and a failing read withdraws the pair after %v; want the series gone first, so prefs_fetch is what reports a failing read", pages, prefsStaleAfter)
 	}
 }
 
@@ -850,24 +859,15 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 // alone: restamping defers the next read a whole cadence for a read that
 // reached no server.
 func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		read func(*Server, context.Context)
-		last func(*backgroundState) time.Time
-	}{
-		{"sections", (*Server).refreshSections, func(b *backgroundState) time.Time { return b.lastSections }},
-		{"activities", (*Server).refreshActivities, func(b *backgroundState) time.Time { return b.lastActivities }},
-		{"updater", (*Server).refreshUpdater, func(b *backgroundState) time.Time { return b.lastUpdater }},
-		{"prefs", (*Server).refreshPrefs, func(b *backgroundState) time.Time { return b.lastPrefs }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, r := range backgroundReads {
+		t.Run(r.errorType, func(t *testing.T) {
 			srv := newWalkServer(t, newFakePlex(), movies)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			tc.read(srv, ctx)
+			r.read(srv, ctx)
 			srv.mu.Lock()
 			defer srv.mu.Unlock()
-			if last := tc.last(&srv.background); !last.IsZero() {
+			if last := r.last(&srv.background); !last.IsZero() {
 				t.Errorf("the due clock was stamped at %v, want it left unset so the next tick reads again", last)
 			}
 		})
@@ -877,11 +877,8 @@ func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
 // The refresh budget bounds the reads Refresh fails on and must not reach the
 // background reads: each classifies its own failure against the caller's
 // context, so a read handed a spent budget reads a hanging or wrong-answering
-// Plex as the caller going away and records nothing. The preferences read runs
-// last of the four, which is where docs/monitoring.md states the invariant: a
-// settings read that keeps failing raises prefs_fetch rather than ageing the
-// scan-schedule pair out in silence. A read added to refreshBackground owes a
-// row here.
+// Plex as the caller going away and records nothing. Every row of
+// backgroundReads is checked, so a read added there is covered here.
 func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *testing.T) {
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
@@ -912,20 +909,21 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	for _, typ := range []string{"sections_fetch", "activities_fetch", "updater_fetch", "prefs_fetch"} {
-		if n := srv.ErrorCounts[typ]; n != 1 {
-			t.Errorf("%s errors = %v, want 1 for a read that ran once the budget was spent", typ, n)
+	for _, r := range backgroundReads {
+		if n := srv.ErrorCounts[r.errorType]; n != 1 {
+			t.Errorf("%s errors = %v, want 1 for a read that ran once the budget was spent", r.errorType, n)
 		}
 	}
 }
 
 // A read that runs under refreshBudget classifies its own failures against
-// that budget, so one reached after it is spent records nothing: a Plex slow
-// enough to end the budget mid-pass is not a collection fault, and
-// library_items sits outside PlexExporterCollectionErrors' selector, so a
-// false one would page on the wrong rule. A classifying read added under the
-// budget owes a row here.
-func TestRefresh_a_budgeted_read_records_nothing_once_the_budget_ends(t *testing.T) {
+// that budget, so one reached after it is spent records no collection error:
+// a Plex slow enough to end the budget mid-pass left the pass incomplete,
+// which plex_refresh_deadline_exceeded_total carries and
+// PlexExporterRefreshIncomplete reads. The complement is the enforcement: no
+// type outside backgroundReads may be recorded, so a classifying read added
+// under the budget needs no row here.
+func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *testing.T) {
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
 	t.Cleanup(func() { refreshBudget = saved })
@@ -955,8 +953,20 @@ func TestRefresh_a_budgeted_read_records_nothing_once_the_budget_ends(t *testing
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	if n := srv.ErrorCounts["library_items"]; n != 0 {
-		t.Errorf("library_items errors = %v, want 0: the budget ending mid-pass is the caller going away, not a failed read", n)
+	background := make(map[string]bool, len(backgroundReads))
+	for _, r := range backgroundReads {
+		background[r.errorType] = true
+	}
+	for _, typ := range metrics.ErrorTypes {
+		if background[typ] {
+			continue
+		}
+		if n := srv.ErrorCounts[typ]; n != 0 {
+			t.Errorf("%s errors = %v, want 0: the budget ending mid-pass is the caller going away, not a failed read", typ, n)
+		}
+	}
+	if n := srv.deadlineMisses["library_items"]; n != 1 {
+		t.Errorf("library_items deadline misses = %v, want 1: the pass the budget ended is what the refresh rule reads", n)
 	}
 	if len(srv.Libraries) != 1 {
 		t.Fatalf("libraries = %d, want 1 from the providers answer", len(srv.Libraries))

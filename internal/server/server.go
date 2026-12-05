@@ -452,6 +452,8 @@ func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType in
 			slog.Warn("library item count fetch failed",
 				"library_id", libID, "type_param", metadataType, "error", err)
 			s.recordError("library_items")
+		} else {
+			s.recordDeadlineMiss(ctx, "library_items")
 		}
 		return 0, false
 	}
@@ -464,8 +466,8 @@ func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType in
 	return count, true
 }
 
-// recordDeadlineMiss counts a Plex Pass fetch that failed because the
-// refresh deadline ran out, and not because Plex answered or shut down.
+// recordDeadlineMiss counts a read that failed because the refresh deadline
+// ran out, and not because Plex answered or shut down.
 func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return
@@ -570,8 +572,10 @@ func (s *Server) refreshSessions(ctx context.Context) {
 
 	activeSessions, err := s.Client.Sessions(fetchCtx)
 	if err != nil {
-		slog.Warn("session poll: failed to fetch sessions", "error", err)
-		s.recordError("sessions_fetch")
+		if !callerEnded(ctx, err) {
+			slog.Warn("session poll: failed to fetch sessions", "error", err)
+			s.recordError("sessions_fetch")
+		}
 		s.SetSessionsReachable(false)
 		return
 	}
@@ -596,7 +600,7 @@ func (s *Server) refreshSessions(ctx context.Context) {
 		return
 	}
 
-	mediaResults := s.fetchSessionMedia(fetchCtx, work)
+	mediaResults := s.fetchSessionMedia(ctx, fetchCtx, work)
 
 	libs := s.snapshotLibraries()
 	for i := range work {
@@ -633,16 +637,17 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 }
 
 // fetchSessionMedia fetches each work item's library metadata concurrently
-// (at most 4 in flight), keyed by work index. Every error leaves that index
-// unset and records metadata_fetch; the caller still applies session state
-// without library labels. A key the library refuses is left unset without a
-// read, since buildSessionWork already recorded it. A session whose tracked
-// state already carries metadata for its current rating key is skipped
-// (MediaMeta is immutable per key), so applySessionUpdate keeps the cached
-// MediaMeta and one /library/metadata round-trip is saved per poll.
-func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*plexapi.Item {
+// (at most 4 in flight), keyed by work index, under fetchCtx and its poll
+// deadline. Every error leaves that index unset and records metadata_fetch,
+// except one ctx ended, which callerEnded owns; the caller still applies
+// session state without library labels. A key the library refuses is left
+// unset without a read, since buildSessionWork already recorded it. A session
+// whose tracked state already carries metadata for its current rating key is
+// skipped (MediaMeta is immutable per key), so applySessionUpdate keeps the
+// cached MediaMeta and one /library/metadata round-trip is saved per poll.
+func (s *Server) fetchSessionMedia(ctx, fetchCtx context.Context, work []sessionWork) []*plexapi.Item {
 	results := make([]*plexapi.Item, len(work))
-	g, gctx := errgroup.WithContext(ctx)
+	g, gctx := errgroup.WithContext(fetchCtx)
 	g.SetLimit(min(4, len(work)))
 	for i, w := range work {
 		if !w.keyUsable || s.Sessions.MediaResolved(w.sess.SessionKey, w.sess.RatingKey) {
@@ -651,8 +656,10 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 		g.Go(func() error {
 			item, err := s.Client.Metadata(gctx, plexapi.RatingKey(w.sess.RatingKey))
 			if err != nil {
-				slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
-				s.recordError("metadata_fetch")
+				if !callerEnded(ctx, err) {
+					slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
+					s.recordError("metadata_fetch")
+				}
 				return nil
 			}
 			results[i] = item
