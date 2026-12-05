@@ -100,8 +100,10 @@ groups:
       # library_walk errors once an hour at most, and
       # PlexExporterLibraryWalkStale covers a walk that stops completing.
       # history_fetch records on a bootstrap backoff that doubles from 5m to
-      # 6h, so from the fourth retry its gaps exceed the window, and a
-      # bootstrap failing on every retry reaches no rule in this file.
+      # 6h, so from the fourth retry its gaps exceed the window. Its first
+      # attempts, at 0, 5m, 15m and 35m, do not: they hold the rate up with no
+      # break, so a failing bootstrap pages here at 31m, which
+      # promql_test.yaml pins.
       - alert: PlexExporterCollectionErrorsSustained
         expr: >
           sum by (job, instance, type) (

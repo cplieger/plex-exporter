@@ -318,6 +318,48 @@ tests:
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
+  # The history bootstrap's backoff, which this rule's comment and
+  # docs/monitoring.md describe in prose. It records once per failed attempt,
+  # doubling from 5m, and a scrape sees each increment on the poll after it, so
+  # attempts at 0, 5m, 15m and 35m read as steps at 1m, 6m, 16m and 36m. The
+  # first three gaps fit inside the 20m window and hold the rate up with no
+  # break, so this rule does page on a bootstrap that keeps failing, at 31m.
+  # From the fourth retry on, at 40m gaps and wider, the rate reads zero
+  # between two attempts and nothing in this file covers it.
+  - name: a failing history bootstrap pages before its backoff outruns the window
+    interval: 1m
+    input_series:
+      - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="history_fetch"}'
+        values: '0 1+0x4 2+0x9 3+0x19 4+0x39 5+0x9'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: plex-exporter
+              instance: exporter:9594
+              type: history_fetch
+            exp_annotations:
+              summary: "Plex exporter erroring on 'history_fetch' collection"
+              description: >
+                plex-exporter has recorded 'history_fetch' errors with no 20m
+                break for 30m, so Plex metrics of that type are incomplete. The
+                usual causes are a Plex API change after a server upgrade or an
+                auth issue.
+      - eval_time: 60m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: PlexExporterCollectionErrorsSustained
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+
   # One failed pass is one error and no fault to page on, so the rate falls
   # back to zero 20m later, well short of the 30m `for`.
   - name: a single failed count pass fires nothing
