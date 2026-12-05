@@ -30,7 +30,7 @@ plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule read
 | `PlexExporterAPIUnreachable` | the authenticated Plex API poll reports `plex_http_reachable=0` for 10m, often a revoked or invalid `PLEX_TOKEN` | warning |
 | `PlexExporterSessionPollFailing` | `plex_session_poll_reachable=0` for 10m while the rest of the Plex API answers, so every session metric is absent or stale | warning |
 | `PlexExporterCollectionErrors` | at least two `plex_exporter_errors_total` errors of `type` `updater_fetch` or `prefs_fetch` land in 45m at one exporter | warning |
-| `PlexExporterCollectionErrorsSustained` | `plex_exporter_errors_total` of any other one `type` keeps rising at one exporter for 30m without a 15m break | warning |
+| `PlexExporterCollectionErrorsSustained` | `plex_exporter_errors_total` of any other one `type` keeps rising at one exporter for 30m without a 20m break | warning |
 | `PlexExporterSessionMapFull` | `plex_sessions_dropped_total` rose in the last 15m: the session tracker is at its cap of 256 and drops new Plex sessions, so the session metrics undercount | warning |
 | `PlexExporterRefreshIncomplete` | `plex_refresh_deadline_exceeded_total` rose by 3 or more in 15m: refresh cycles run out of time before the reads at the end of a cycle, so those gauges keep serving values from an earlier cycle | warning |
 | `PlexExporterLibraryItemsCollapsed` | a library's item count falls more than 50% below its level 1 to 2 hours earlier for 30m, a fall to zero included | warning |

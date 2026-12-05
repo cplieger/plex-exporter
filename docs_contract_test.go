@@ -103,6 +103,51 @@ func TestMonitoringDoc_rule_counts_match_the_rule_file(t *testing.T) {
 	}
 }
 
+var ruleWindow = regexp.MustCompile(`\[(\d+)([smhd])\]`)
+
+// windowWords spells the unit of each PromQL duration suffix, so a row that
+// writes a window in words is read as the window it states.
+var windowWords = map[string]string{"s": "second", "m": "minute", "h": "hour", "d": "day"}
+
+// Each row of the summary table in docs/monitoring.md states the window its
+// rule evaluates, and a row naming another one misleads whoever sizes the rule
+// or tunes it after a missed page. Every range selector in a rule's expression
+// is read from alerts/promql.yaml and looked for in that rule's row, as the
+// literal the file carries or spelled out in words.
+func TestMonitoringDoc_summary_rows_state_the_windows_their_rules_evaluate(t *testing.T) {
+	raw, err := os.ReadFile("docs/monitoring.md")
+	if err != nil {
+		t.Fatalf("Setup: read docs/monitoring.md: %v", err)
+	}
+	page := string(raw)
+	checked := 0
+	for name, expr := range ruleExprs(t, "alerts/promql.yaml") {
+		windows := ruleWindow.FindAllStringSubmatch(expr, -1)
+		if len(windows) == 0 {
+			continue
+		}
+		row := regexp.MustCompile("(?m)^\\| `" + regexp.QuoteMeta(name) + "` \\|(.*)$").FindStringSubmatch(page)
+		if row == nil {
+			t.Errorf("docs/monitoring.md has no summary row for %s", name)
+			continue
+		}
+		for _, w := range windows {
+			unit, ok := windowWords[w[2]]
+			if !ok {
+				t.Fatalf("Setup: %s evaluates a %q window and windowWords does not spell %q", name, w[0], w[2])
+			}
+			literal, words := w[1]+w[2], w[1]+" "+unit
+			if !strings.Contains(row[1], literal) && !strings.Contains(row[1], words) {
+				t.Errorf("%s evaluates a %s window and its docs/monitoring.md row states neither %q nor %q: %s", name, literal, literal, words, strings.TrimSpace(row[1]))
+			}
+			checked++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("Setup: no range selector read from alerts/promql.yaml")
+	}
+}
+
 var metricsErrorTypes = regexp.MustCompile(`Exporter errors by type: ([^|]*)\|`)
 
 // CONTRIBUTING.md names this row as the second edit a new error type needs, so
