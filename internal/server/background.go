@@ -28,13 +28,13 @@ const (
 var backgroundDeadline = 10 * time.Second
 
 // backgroundBudget bounds one refreshBackground pass, a var so a test can
-// shorten it. Startup refreshes before the listener binds, so this plus
-// refreshBudget, 75s, must fit inside the 90s the healthcheck calls
-// unhealthy: nothing listens yet, so each probe is refused at connect
-// instead of spending its timeout, and the third lands at the 30s interval.
-// It sits under the four deadlines summed, so the read it cuts mid-flight
-// records its own type. A pass behind one that spent refreshBudget can
-// space two activitiesAt stamps past activitiesStaleAfter.
+// shorten it. Startup refreshes before the listener binds, so it is a term
+// of StartupBudget, which image_contract_test.go prices against the
+// Dockerfile's unhealthy point: nothing listens yet, so each probe is
+// refused at connect instead of spending its timeout. It sits under the
+// four deadlines summed, so a read it cuts mid-flight records its own
+// type, and a pass behind one that spent refreshBudget can space two
+// activitiesAt stamps past activitiesStaleAfter.
 var backgroundBudget = 30 * time.Second
 
 // errBackgroundBudget is the cause backgroundBudget's end carries into the
@@ -48,6 +48,18 @@ var errBackgroundBudget = errors.New("background read budget spent")
 //
 //deadset:ignore DS1102 -- read by image_contract_test.go, which prices it against the HEALTHCHECK line
 func StartupBudget() time.Duration { return refreshBudget + backgroundBudget }
+
+// BackgroundBudget is the bound one refreshBackground pass keeps, and the
+// term of StartupBudget that is not refreshBudget.
+//
+//deadset:ignore DS1102 -- read by docs_contract_test.go, which prices docs/how-it-works.md against it
+func BackgroundBudget() time.Duration { return backgroundBudget }
+
+// BackgroundReadCount is how many endpoints one refreshBackground pass can
+// read, which backgroundReads decides.
+//
+//deadset:ignore DS1102 -- read by docs_contract_test.go, which prices docs/how-it-works.md against it
+func BackgroundReadCount() int { return len(backgroundReads) }
 
 // activitiesStaleAfter is how long the last good activities answer is
 // published as current; it outlasts one failed read.
@@ -389,7 +401,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		slog.Warn("server preferences unavailable", "error", err)
 		s.recordError("prefs_fetch")
 	default:
-		switch read, sched := scheduledScanInterval(prefs.MediaContainer.Setting); sched {
+		switch read, sched, unusable := scheduledScanInterval(prefs.MediaContainer.Setting); sched {
 		case scheduleAbsent:
 			// Stamping a zero interval is how the series is withheld: collectCatalog
 			// emits only above zero, so a current read with nothing in it drops the
@@ -398,7 +410,9 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 			publish, unknown = true, true
 			unknownCause = "server preferences name no scan schedule"
 		case scheduleUnusable:
-			slog.Warn("server preferences named no usable scan schedule")
+			value, _ := textsafe.SanitizeSingleLineCapped(unusable.value, maxLabelLen, "...")
+			slog.Warn("server preferences named no usable scan schedule",
+				"setting", unusable.id, "value", value, "max_interval", maxScanInterval)
 			s.recordError("prefs_fetch")
 		case scheduleRead:
 			interval, publish = read, true
@@ -438,40 +452,50 @@ const (
 	scheduleUnusable
 )
 
+// unusableSetting names the preferences row behind a scheduleUnusable
+// verdict: the setting's id and the value Plex sent for it, both empty when
+// the answer named no setting at all.
+type unusableSetting struct{ id, value string }
+
 // scheduledScanInterval returns how often Plex scans every library on its
-// own, and which of the three answers the settings carried: scheduleRead
-// with 0 while "Scan my library periodically" is off, scheduleAbsent when no
-// ScheduledLibraryUpdatesEnabled setting was named, and scheduleUnusable
-// when the answer named no setting at all, a named setting could not be read,
-// or scanning is on without an interval between 1 second and maxScanInterval.
-func scheduledScanInterval(settings []prefSetting) (time.Duration, scanSchedule) {
+// own, which of the three answers the settings carried, and for an unusable
+// one the row it came from: scheduleRead with 0 while "Scan my library
+// periodically" is off, scheduleAbsent when no ScheduledLibraryUpdatesEnabled
+// setting was named, and scheduleUnusable when the answer named no setting at
+// all, a named setting could not be read, or scanning is on without an
+// interval between 1 second and maxScanInterval.
+func scheduledScanInterval(settings []prefSetting) (time.Duration, scanSchedule, unusableSetting) {
 	// GetInto's envelope check passes {"MediaContainer":{}}, and Plex's own
 	// answer carries dozens of rows, so no row at all is an answer this
 	// cannot act on rather than one that named no schedule.
 	if len(settings) == 0 {
-		return 0, scheduleUnusable
+		return 0, scheduleUnusable, unusableSetting{}
 	}
 	var enabled plexapi.FlexBool
 	var seconds plexapi.FlexInt
 	named, readable, intervalOK := false, false, false
+	var rawEnabled, rawInterval string
 	for _, st := range settings {
 		switch st.ID {
 		case "ScheduledLibraryUpdatesEnabled":
-			named = true
+			named, rawEnabled = true, string(st.Value)
 			// FlexBool decodes an unaccepted value to false, so Valid is the parse.
 			readable = json.Unmarshal(st.Value, &enabled) == nil && enabled.Valid()
 		case "ScheduledLibraryUpdateInterval":
+			rawInterval = string(st.Value)
 			intervalOK = json.Unmarshal(st.Value, &seconds) == nil &&
 				seconds > 0 && seconds <= plexapi.FlexInt(maxScanInterval/time.Second)
 		}
 	}
 	switch {
 	case !named:
-		return 0, scheduleAbsent
-	case !readable, enabled.Bool() && !intervalOK:
-		return 0, scheduleUnusable
+		return 0, scheduleAbsent, unusableSetting{}
+	case !readable:
+		return 0, scheduleUnusable, unusableSetting{"ScheduledLibraryUpdatesEnabled", rawEnabled}
+	case enabled.Bool() && !intervalOK:
+		return 0, scheduleUnusable, unusableSetting{"ScheduledLibraryUpdateInterval", rawInterval}
 	case !enabled.Bool():
-		return 0, scheduleRead
+		return 0, scheduleRead, unusableSetting{}
 	}
-	return time.Duration(seconds) * time.Second, scheduleRead
+	return time.Duration(seconds) * time.Second, scheduleRead, unusableSetting{}
 }

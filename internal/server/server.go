@@ -589,6 +589,13 @@ const sessionPollInterval = 5 * time.Second
 // metadata reads one poll fans out; a var so a test can shorten it.
 var sessionFetchDeadline = 30 * time.Second
 
+// SessionPollBudget is the longest one session poll may take: the session
+// list read and the metadata fan-out after it each get their own
+// sessionFetchDeadline.
+//
+//deadset:ignore DS1102 -- read by docs_contract_test.go, which prices docs/how-it-works.md against it
+func SessionPollBudget() time.Duration { return 2 * sessionFetchDeadline }
+
 // RunSessionPollLoop polls Plex's active sessions every 5 seconds, feeding
 // the tracker with session state, transcode classification and library
 // labels, until ctx is cancelled.

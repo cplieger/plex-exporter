@@ -7,8 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/plex-exporter/internal/metrics"
+	"github.com/cplieger/plex-exporter/internal/server"
 )
 
 // The documented Kubernetes probes must ask the route the exporter serves,
@@ -29,10 +31,10 @@ func TestKubernetesDoc_probes_ask_the_health_route(t *testing.T) {
 	}
 }
 
-// docField returns pat's one capture from path, so a count or a list stated in
-// a document's prose is read from the file a reader reads rather than from a
-// copy.
-func docField(t *testing.T, path string, pat *regexp.Regexp) string {
+// docFields returns pat's captures from path, so the values a document
+// states in prose are read from the file a reader reads rather than from a
+// copy of them.
+func docFields(t *testing.T, path string, pat *regexp.Regexp) []string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -42,7 +44,15 @@ func docField(t *testing.T, path string, pat *regexp.Regexp) string {
 	if m == nil {
 		t.Fatalf("Setup: %s matches no %s; the sentence it states was reworded", path, pat)
 	}
-	return m[1]
+	return m[1:]
+}
+
+// docField returns pat's one capture from path, so a count or a list stated in
+// a document's prose is read from the file a reader reads rather than from a
+// copy.
+func docField(t *testing.T, path string, pat *regexp.Regexp) string {
+	t.Helper()
+	return docFields(t, path, pat)[0]
 }
 
 func readmeField(t *testing.T, pat *regexp.Regexp) string {
@@ -181,5 +191,41 @@ func TestMetricsDoc_fetch_row_lists_every_fetch(t *testing.T) {
 	slices.Sort(listed)
 	if want := slices.Sorted(slices.Values(metrics.RefreshFetches)); !slices.Equal(listed, want) {
 		t.Errorf("docs/metrics.md lists the fetches %v, want metrics.RefreshFetches %v", listed, want)
+	}
+}
+
+var (
+	howItWorksRefresh = regexp.MustCompile(`A refresh cycle has (\d+) seconds for the reads that can fail it and (\d+) seconds for the background pass that follows them, (\d+) seconds in all`)
+	howItWorksPoll    = regexp.MustCompile(`A session poll has (\d+) seconds for the session list and (\d+) seconds for the stream metadata read after it, (\d+) seconds in all`)
+	howItWorksReads   = regexp.MustCompile(`reads (\w+) background endpoints inside that 5-second refresh, whenever each is due\. Each read has its own 10-second limit, and the background pass as a whole has (\d+) seconds`)
+)
+
+// wholeSeconds writes d the way docs/how-it-works.md states a bound.
+func wholeSeconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
+
+// docs/how-it-works.md is where an operator reads how long a refresh and a
+// poll may take and how many endpoints a background pass covers, and every
+// one of those is a value in Go. It drifted when the two bounds moved,
+// because nothing failed while the page disagreed with the code.
+func TestHowItWorksDoc_bounds_and_counts_match_the_server_values(t *testing.T) {
+	refresh := docFields(t, "docs/how-it-works.md", howItWorksRefresh)
+	poll := docFields(t, "docs/how-it-works.md", howItWorksPoll)
+	reads := docFields(t, "docs/how-it-works.md", howItWorksReads)
+	if n := server.BackgroundReadCount(); n >= len(countWords) {
+		t.Fatalf("Setup: %d background reads is past countWords; extend it", n)
+	}
+	for _, c := range []struct{ what, got, want string }{
+		{"the reads that can fail a refresh", refresh[0], wholeSeconds(server.StartupBudget() - server.BackgroundBudget())},
+		{"the background pass inside a refresh", refresh[1], wholeSeconds(server.BackgroundBudget())},
+		{"a whole refresh cycle", refresh[2], wholeSeconds(server.StartupBudget())},
+		{"the session list read", poll[0], wholeSeconds(server.SessionPollBudget() / 2)},
+		{"the metadata fan-out after it", poll[1], wholeSeconds(server.SessionPollBudget() / 2)},
+		{"a whole session poll", poll[2], wholeSeconds(server.SessionPollBudget())},
+		{"the number of background endpoints", reads[0], strings.ToLower(countWords[server.BackgroundReadCount()])},
+		{"the background pass budget", reads[1], wholeSeconds(server.BackgroundBudget())},
+	} {
+		if c.got != c.want {
+			t.Errorf("docs/how-it-works.md states %s as %q, the code keeps %q", c.what, c.got, c.want)
+		}
 	}
 }

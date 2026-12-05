@@ -868,6 +868,47 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 	}
 }
 
+// prefs_fetch is selected by PlexExporterRouteReadErrors, which pages on two
+// errors in 45m against a 15m read, so an unusable schedule pages an operator
+// within three reads. The warning beside it has to name the setting, the value
+// Plex sent for it and the ceiling it failed, or the page arrives with nothing
+// to act on.
+func TestRefreshPrefs_unusable_schedule_warns_with_the_setting_and_its_value(t *testing.T) {
+	const on = `{"id":"ScheduledLibraryUpdatesEnabled","value":true}`
+	const msg = "server preferences named no usable scan schedule"
+	for _, tc := range []struct {
+		name, prefs, setting, value string
+	}{
+		{
+			"interval above the ceiling",
+			`{"MediaContainer":{"Setting":[` + on + `,{"id":"ScheduledLibraryUpdateInterval","value":604801}]}}`,
+			"ScheduledLibraryUpdateInterval", "604801",
+		},
+		{
+			"enabled flag in no accepted form",
+			`{"MediaContainer":{"Setting":[{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}]}}`,
+			"ScheduledLibraryUpdatesEnabled", `"yes"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := capture.Default(t)
+			fp := newFakePlex()
+			fp.prefs = tc.prefs
+			srv := newWalkServer(t, fp, movies)
+			srv.refreshPrefs(t.Context())
+			if got, _ := logs.AttrValueExact(msg, "setting"); got != tc.setting {
+				t.Errorf("the warning names setting %q, want %q", got, tc.setting)
+			}
+			if got, _ := logs.AttrValueExact(msg, "value"); got != tc.value {
+				t.Errorf("the warning names value %q, want %q", got, tc.value)
+			}
+			if got, _ := logs.AttrValueExact(msg, "max_interval"); got != maxScanInterval.String() {
+				t.Errorf("the warning names max_interval %q, want %q", got, maxScanInterval)
+			}
+		})
+	}
+}
+
 // A read the caller ended published nothing, so it must leave its due clock
 // alone: restamping defers the next read a whole cadence for a read that
 // reached no server.
