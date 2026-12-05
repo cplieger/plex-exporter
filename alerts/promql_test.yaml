@@ -437,9 +437,10 @@ tests:
               summary: "plex-exporter is running out of time on its Plex refresh"
               description: >
                 Refresh cycles hit their deadline before the reads at the end of
-                the cycle ran, so the plex_host_* gauges, plex_transmit_bytes_total
-                and plex_library_items serve old values. plex_http_reachable still
-                reads 1. Check the Plex server's own load.
+                the cycle ran, so the plex_host_* gauges and
+                plex_transmit_bytes_total go absent and plex_library_items serves
+                an older value. plex_http_reachable still reads 1. Check the Plex
+                server's own load.
       - eval_time: 30m
         alertname: PlexExporterRefreshIncomplete
         exp_alerts: []
@@ -501,9 +502,10 @@ tests:
               summary: "plex-exporter is running out of time on its Plex refresh"
               description: >
                 Refresh cycles hit their deadline before the reads at the end of
-                the cycle ran, so the plex_host_* gauges, plex_transmit_bytes_total
-                and plex_library_items serve old values. plex_http_reachable still
-                reads 1. Check the Plex server's own load.
+                the cycle ran, so the plex_host_* gauges and
+                plex_transmit_bytes_total go absent and plex_library_items serves
+                an older value. plex_http_reachable still reads 1. Check the Plex
+                server's own load.
       - eval_time: 30m
         alertname: PlexExporterRefreshIncomplete
         exp_alerts: []
