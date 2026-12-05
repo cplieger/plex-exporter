@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"sync"
@@ -495,17 +496,21 @@ func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 }
 
 // statisticsUnread reports a Plex Pass statistics read that answered
-// nothing. A 404 Plex wrote on the route is how a server without Plex Pass
-// says so, which is a missing feature and not a failed read; every other
-// cause names the read, because the markerless 404 of a proxy answering for
-// Plex and the 401 of a wrong token reach an operator through this type
-// alone.
+// nothing. Two 404s stay quiet: Plex's own on a route it does not serve,
+// which is how a server without Plex Pass says so, and the markerless one of
+// a proxy or a wrong base URL, which refreshUpdater and refreshPrefs raise on
+// their 15-minute cadence rather than this read's 5 seconds. Every other
+// cause names the read, so the 401 of a wrong token reaches an operator.
 func (s *Server) statisticsUnread(ctx context.Context, fetch string, err error) {
+	var se *plexapi.StatusError
 	switch {
-	case ctx.Err() != nil:
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		s.recordDeadlineMiss(ctx, fetch)
-		slog.Warn("plex pass statistics skipped, context ended", "fetch", fetch, "error", err)
-	case errors.Is(err, plexapi.ErrRouteNotServed):
+		slog.Warn("plex pass statistics skipped, deadline passed", "fetch", fetch, "error", err)
+	case ctx.Err() != nil:
+		slog.Debug("plex pass statistics skipped, context ended", "fetch", fetch, "error", err)
+	case errors.Is(err, plexapi.ErrRouteNotServed),
+		errors.As(err, &se) && se.Code == http.StatusNotFound:
 		slog.Debug("plex pass statistics unavailable", "fetch", fetch, "error", err)
 	default:
 		slog.Warn("plex pass statistics read failed", "fetch", fetch, "error", err)

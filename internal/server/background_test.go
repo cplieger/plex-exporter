@@ -872,22 +872,30 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 // errors in 45m against a 15m read, so an unusable schedule pages an operator
 // within three reads. The warning beside it has to name the setting, the value
 // Plex sent for it and the ceiling it failed, or the page arrives with nothing
-// to act on.
+// to act on. An answer naming no row at all has no setting to name, so it says
+// that instead of carrying two empty attributes.
 func TestRefreshPrefs_unusable_schedule_warns_with_the_setting_and_its_value(t *testing.T) {
 	const on = `{"id":"ScheduledLibraryUpdatesEnabled","value":true}`
-	const msg = "server preferences named no usable scan schedule"
+	const named = "server preferences named no usable scan schedule"
+	const noRows = "server preferences carried no settings at all"
 	for _, tc := range []struct {
-		name, prefs, setting, value string
+		name, prefs, message, setting, value, maxInterval string
 	}{
 		{
 			"interval above the ceiling",
 			`{"MediaContainer":{"Setting":[` + on + `,{"id":"ScheduledLibraryUpdateInterval","value":604801}]}}`,
-			"ScheduledLibraryUpdateInterval", "604801",
+			named, "ScheduledLibraryUpdateInterval", "604801", maxScanInterval.String(),
 		},
 		{
 			"enabled flag in no accepted form",
 			`{"MediaContainer":{"Setting":[{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}]}}`,
-			"ScheduledLibraryUpdatesEnabled", `"yes"`,
+			named, "ScheduledLibraryUpdatesEnabled", `"yes"`, maxScanInterval.String(),
+		},
+		{
+			// What a wrong base URL and a proxy trimming the rows both answer.
+			"an answer carrying no settings at all",
+			`{"MediaContainer":{}}`,
+			noRows, "", "", "",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -896,14 +904,19 @@ func TestRefreshPrefs_unusable_schedule_warns_with_the_setting_and_its_value(t *
 			fp.prefs = tc.prefs
 			srv := newWalkServer(t, fp, movies)
 			srv.refreshPrefs(t.Context())
-			if got, _ := logs.AttrValueExact(msg, "setting"); got != tc.setting {
-				t.Errorf("the warning names setting %q, want %q", got, tc.setting)
+			if got := logs.CountLevel(slog.LevelWarn, tc.message); got != 1 {
+				t.Errorf("WARN %q logged %d times, want 1", tc.message, got)
 			}
-			if got, _ := logs.AttrValueExact(msg, "value"); got != tc.value {
-				t.Errorf("the warning names value %q, want %q", got, tc.value)
-			}
-			if got, _ := logs.AttrValueExact(msg, "max_interval"); got != maxScanInterval.String() {
-				t.Errorf("the warning names max_interval %q, want %q", got, maxScanInterval)
+			for _, attr := range []struct{ name, want string }{
+				{"setting", tc.setting},
+				{"value", tc.value},
+				{"max_interval", tc.maxInterval},
+			} {
+				got, present := logs.AttrValueExact(capture.Message(tc.message), capture.AttrName(attr.name))
+				if got != attr.want || present != (attr.want != "") {
+					t.Errorf("the warning names %s %q (present=%v), want %q (present=%v)",
+						attr.name, got, present, attr.want, attr.want != "")
+				}
 			}
 		})
 	}
@@ -1062,9 +1075,10 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 // background pass is bounded whatever Plex does: a hang spends
 // backgroundBudget instead of running each read's own deadline in turn. The
 // budget's end is a fault and not the caller going away, so the read it cut
-// records its type rather than going silent, while the reads it never reached
-// record nothing and keep their due clocks. The pacer is what carries that
-// second half, so this runs the configuration Server.New always builds.
+// records its type, while the reads it never reached record nothing and keep
+// their due clocks. The pacer carries that second half, so this runs the
+// configuration Server.New builds. Every due clock is unset here, so the
+// shortest cadence is the most overdue and /activities goes first.
 func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
 	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
 	backgroundBudget, backgroundDeadline = 200*time.Millisecond, 2*time.Second
@@ -1072,7 +1086,7 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	fp := newFakePlex()
 	srv := newWalkServer(t, fp, movies)
 	srv.Pace = pacer.New(pacer.DefaultInterval)
-	hangs(t, fp, "/library/sections")
+	hangs(t, fp, "/activities")
 	start := time.Now()
 	srv.refreshBackground(t.Context())
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -1080,21 +1094,68 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
-		t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
+	if n := srv.ErrorCounts["activities_fetch"]; n != 1 {
+		t.Errorf("activities_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
 	}
-	for _, typ := range []string{"activities_fetch", "updater_fetch", "prefs_fetch"} {
+	for _, typ := range []string{"sections_fetch", "updater_fetch", "prefs_fetch"} {
 		if n := srv.ErrorCounts[typ]; n != 0 {
 			t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
 		}
 	}
 	for name, at := range map[string]time.Time{
-		"lastActivities": srv.background.lastActivities,
-		"lastUpdater":    srv.background.lastUpdater,
-		"lastPrefs":      srv.background.lastPrefs,
+		"lastSections": srv.background.lastSections,
+		"lastUpdater":  srv.background.lastUpdater,
+		"lastPrefs":    srv.background.lastPrefs,
 	} {
 		if !at.IsZero() {
 			t.Errorf("%s = %v, want the zero time: a read the pass never reached is due on the next one", name, at)
+		}
+	}
+}
+
+// A pass that cannot reach every due read delays the rest; it must not retire
+// them. paced returns silently without stamping a due clock, so a read the
+// pass does not reach is due again next pass, and a fixed read order starves
+// whichever read it puts last for as long as the earlier ones are slow. The
+// two 15-minute reads are the ones that order cost: nothing else publishes
+// the scan-schedule pair or moves prefs_fetch, which docs/monitoring.md tells
+// an operator to read first.
+func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *testing.T) {
+	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
+	backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	srv.Pace = pacer.New(time.Millisecond)
+	hangs(t, fp, "/library/sections")
+	const passes = 3
+	before := time.Now()
+	for range passes {
+		// A Plex answering the two short-cadence reads slower than their own
+		// cadence: every pass finds both due again, one cadence over, while the
+		// 15-minute reads stand three cadences over.
+		now := time.Now()
+		srv.mu.Lock()
+		srv.background.lastSections = now.Add(-2 * sectionsInterval)
+		srv.background.lastActivities = now.Add(-2 * activitiesInterval)
+		if srv.background.lastUpdater.IsZero() {
+			srv.background.lastUpdater = now.Add(-3 * updaterInterval)
+			srv.background.lastPrefs = now.Add(-3 * prefsInterval)
+		}
+		srv.mu.Unlock()
+		srv.refreshBackground(t.Context())
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["sections_fetch"]; n == 0 {
+		t.Fatal("sections_fetch errors = 0: the hanging read never spent the budget, so no pass had to choose an order")
+	}
+	for name, at := range map[string]time.Time{
+		"lastUpdater": srv.background.lastUpdater,
+		"lastPrefs":   srv.background.lastPrefs,
+	} {
+		if !at.After(before) {
+			t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
 		}
 	}
 }

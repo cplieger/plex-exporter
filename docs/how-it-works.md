@@ -11,7 +11,7 @@ The exporter polls Plex on four schedules:
 - Every 60 seconds, it reads `/media/providers`, which holds the server's identity and its library list with each library's total length and storage.
 - Every 15 minutes, it reads the episode, track and item counts of each library, so a count can lag after a large library scan.
 
-It also reads four background endpoints inside that 5-second refresh, whenever each is due. Each read has its own 10-second limit, and the background pass as a whole has 30 seconds, so a read the pass does not reach is left for the next one. A failure never fails the refresh, but a slow answer holds the refresh up until it arrives or the limit passes:
+It also reads four background endpoints inside that 5-second refresh, whenever each is due. Each read has its own 10-second limit, and the background pass as a whole has 30 seconds. A pass reads whichever endpoints are due, the one furthest past its own schedule first, so a read it does not reach is left for the next pass. A failure never fails the refresh, but a slow answer holds the refresh up until it arrives or the limit passes:
 
 - Every 30 seconds, `/activities`, for the scans and analysis Plex is running.
 - Every 60 seconds, `/library/sections`, for each library's last scan time.

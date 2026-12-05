@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,12 +31,12 @@ var backgroundDeadline = 10 * time.Second
 
 // backgroundBudget bounds one refreshBackground pass, a var so a test can
 // shorten it. Startup refreshes before the listener binds, so it is a term
-// of StartupBudget, which image_contract_test.go prices against the
-// Dockerfile's unhealthy point: nothing listens yet, so each probe is
-// refused at connect instead of spending its timeout. It sits under the
-// four deadlines summed, so a read it cuts mid-flight records its own
-// type, and a pass behind one that spent refreshBudget can space two
-// activitiesAt stamps past activitiesStaleAfter.
+// of StartupBudget, whose other half is the image healthcheck's unhealthy
+// point: nothing listens yet, so each probe is refused at connect instead
+// of spending its timeout. It sits under the four deadlines summed, so a
+// read it cuts mid-flight records its own type, and a pass behind one that
+// spent refreshBudget can space two activitiesAt stamps past
+// activitiesStaleAfter.
 var backgroundBudget = 30 * time.Second
 
 // errBackgroundBudget is the cause backgroundBudget's end carries into the
@@ -43,8 +45,7 @@ var errBackgroundBudget = errors.New("background read budget spent")
 
 // StartupBudget is the longest the startup Refresh and its background pass
 // may take before the listener binds. The image healthcheck's unhealthy point
-// is the other half of that invariant, so the sum is exported for the test
-// that reads the Dockerfile.
+// is the other half of that invariant.
 //
 //deadset:ignore DS1102 -- read by image_contract_test.go, which prices it against the HEALTHCHECK line
 func StartupBudget() time.Duration { return refreshBudget + backgroundBudget }
@@ -71,10 +72,8 @@ const prefsStaleAfter = 3 * prefsInterval
 
 // maxScanInterval is the ceiling above which a scan interval is read as an
 // answer this cannot use. A week is far above the longest interval Plex
-// offers: the recorded answer's enumValues for ScheduledLibraryUpdateInterval
-// ("900:every 15 minutes|86400:daily", background_test.go's prefsBody) top out
-// at a day. It also keeps PlexExporterLibraryScanOverdue's 2*interval+3600
-// threshold reachable.
+// offers, whose settings enumeration tops out at a day, and it keeps
+// PlexExporterLibraryScanOverdue's 2*interval+3600 threshold reachable.
 const maxScanInterval = 7 * 24 * time.Hour
 
 // section is one /library/sections entry; scannedAt is 0 when unknown.
@@ -130,16 +129,22 @@ func (s *Server) refreshBackground(outer context.Context) {
 	defer cancel()
 	now := time.Now()
 	s.mu.Lock()
-	due := make([]bool, len(backgroundReads))
+	cadences := make([]time.Duration, len(backgroundReads))
+	due := make([]int, 0, len(backgroundReads))
 	for i, r := range backgroundReads {
-		due[i] = now.Sub(r.last(&s.background)) >= r.every
+		if since := now.Sub(r.last(&s.background)); since >= r.every {
+			cadences[i], due = since/r.every, append(due, i)
+		}
 	}
 	s.mu.Unlock()
-
-	for i, r := range backgroundReads {
-		if due[i] {
-			r.read(s, ctx)
-		}
+	// Most overdue first, counted in each read's own cadences, so a budget
+	// the first reads spend delays the rest instead of retiring them: the
+	// table order alone starves whichever read it puts last for as long as
+	// the earlier ones are slow, and paced returns silently without stamping
+	// a due clock, so the same read is cut again every pass.
+	slices.SortStableFunc(due, func(a, b int) int { return cmp.Compare(cadences[b], cadences[a]) })
+	for _, i := range due {
+		backgroundReads[i].read(s, ctx)
 	}
 }
 
@@ -410,9 +415,13 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 			publish, unknown = true, true
 			unknownCause = "server preferences name no scan schedule"
 		case scheduleUnusable:
-			value, _ := textsafe.SanitizeSingleLineCapped(unusable.value, maxLabelLen, "...")
-			slog.Warn("server preferences named no usable scan schedule",
-				"setting", unusable.id, "value", value, "max_interval", maxScanInterval)
+			if unusable.id == "" {
+				slog.Warn("server preferences carried no settings at all")
+			} else {
+				value, _ := textsafe.SanitizeSingleLineCapped(unusable.value, maxLabelLen, "...")
+				slog.Warn("server preferences named no usable scan schedule",
+					"setting", unusable.id, "value", value, "max_interval", maxScanInterval)
+			}
 			s.recordError("prefs_fetch")
 		case scheduleRead:
 			interval, publish = read, true

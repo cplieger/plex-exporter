@@ -55,32 +55,52 @@ func TestRefreshResources_updates_host_metrics(t *testing.T) {
 	}
 }
 
-// Either cause of an ended context takes this arm, so its line names the
-// end it checked; only recordDeadlineMiss's own guard decides what counts.
-func TestRefreshResources_cancelled_refresh_names_the_end_it_checked(t *testing.T) {
-	logs := capture.Default(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42,"hostMemoryUtilization":65}]}}`)
-	}))
-	defer ts.Close()
-	srv := New(newTestClient(t, ts))
-	ctx, cancel := context.WithCancel(t.Context())
+// The log follows recordDeadlineMiss's own predicate: a deadline that passed
+// is a fault, counted and warned about, and a cancelled refresh is the
+// shutdown every other read in this package logs at Debug.
+func TestRefreshResources_ended_context_logs_the_end_it_had(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
+	expired, expiredCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	t.Cleanup(expiredCancel)
+	for _, tc := range []struct {
+		ctx        context.Context
+		name       string
+		message    string
+		level      slog.Level
+		wantMisses float64
+		wantWarns  int
+	}{
+		{cancelled, "the caller cancelled the refresh", "plex pass statistics skipped, context ended", slog.LevelDebug, 0, 0},
+		{expired, "the refresh deadline passed", "plex pass statistics skipped, deadline passed", slog.LevelWarn, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := capture.Default(t)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42,"hostMemoryUtilization":65}]}}`)
+			}))
+			defer ts.Close()
+			srv := New(newTestClient(t, ts))
 
-	srv.refreshResources(ctx)
+			srv.refreshResources(tc.ctx)
 
-	srv.mu.Lock()
-	misses := srv.deadlineMisses["resources"]
-	errs := srv.ErrorCounts["resources"]
-	srv.mu.Unlock()
-	if got := logs.CountLevel(slog.LevelWarn, "plex pass statistics skipped, context ended"); got != 1 {
-		t.Errorf("WARN naming the ended context logged %d times, want 1 on a cancelled refresh", got)
-	}
-	if misses != 0 {
-		t.Errorf("resources deadline misses = %v, want 0: a cancelled refresh missed no deadline", misses)
-	}
-	if errs != 0 {
-		t.Errorf("resources errors = %v, want 0 on a cancelled refresh", errs)
+			srv.mu.Lock()
+			misses := srv.deadlineMisses["resources"]
+			errs := srv.ErrorCounts["resources"]
+			srv.mu.Unlock()
+			if got := logs.CountLevel(tc.level, tc.message); got != 1 {
+				t.Errorf("%q at %v logged %d times, want 1", tc.message, tc.level, got)
+			}
+			if got := logs.CountLevel(slog.LevelWarn, "plex pass statistics skipped"); got != tc.wantWarns {
+				t.Errorf("WARN records naming the skipped read = %d, want %d: a shutdown is no operator's to act on", got, tc.wantWarns)
+			}
+			if misses != tc.wantMisses {
+				t.Errorf("resources deadline misses = %v, want %v", misses, tc.wantMisses)
+			}
+			if errs != 0 {
+				t.Errorf("resources errors = %v, want 0: a read the caller ended failed nothing", errs)
+			}
+		})
 	}
 }
 
@@ -152,29 +172,33 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 	}
 }
 
-// A 404 reaching the exporter without Plex's protocol header is a proxy or a
-// wrong PLEX_URL answering for Plex, which plexapi reports as a
-// configuration fault. These two reads are the only channel that names it,
-// so each records its own type while the no-Plex-Pass 404 stays silent.
-func TestRefreshStatistics_name_the_read_an_answer_no_plex_sent_broke(t *testing.T) {
+// A 404 records no type on these two reads whichever way it arrives: Plex's
+// own says the server has no Plex Pass, and the markerless one of a proxy or
+// a wrong PLEX_URL reaches an operator through updater_fetch and prefs_fetch,
+// whose cadence is 15 minutes rather than this read's 5 seconds. A refused
+// token still names the read, which is its only channel.
+func TestRefreshStatistics_quiet_on_a_404_and_name_a_refused_token(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		fetch   string
 		refresh func(*Server, context.Context)
+		status  int
 		marker  bool
 		want    float64
 	}{
-		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, false, 1},
-		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, true, 0},
-		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, false, 1},
-		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, true, 0},
+		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, http.StatusNotFound, false, 0},
+		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, http.StatusNotFound, true, 0},
+		{"resources, a token Plex refused", "resources", (*Server).refreshResources, http.StatusUnauthorized, true, 1},
+		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, http.StatusNotFound, false, 0},
+		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, http.StatusNotFound, true, 0},
+		{"bandwidth, a token Plex refused", "bandwidth", (*Server).refreshBandwidth, http.StatusUnauthorized, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if tc.marker {
 					w.Header().Set("X-Plex-Protocol", "1.0")
 				}
-				w.WriteHeader(http.StatusNotFound)
+				w.WriteHeader(tc.status)
 			}))
 			defer ts.Close()
 
@@ -213,7 +237,7 @@ func TestRefreshBandwidth(t *testing.T) {
 			json:         "",
 			initAt:       42,
 			wantTransmit: 999,
-			wantErrors:   1,
+			wantErrors:   0,
 			wantLastAt:   42,
 			wantRead:     false,
 		},
