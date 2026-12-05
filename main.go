@@ -183,6 +183,8 @@ func operatorFixable(err error) bool {
 	if errors.Is(err, plexapi.ErrRouteNotServed) {
 		return true
 	}
+	// Both reads that can fail Server.Refresh are route calls, so the only unknown
+	// answer this arm can see is the permanent code-200 kind.
 	if plexapi.IsUnknownAnswer(err) {
 		return true
 	}
