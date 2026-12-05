@@ -30,9 +30,10 @@ var backgroundDeadline = 10 * time.Second
 // shorten it. Startup refreshes before the listener binds, so this plus
 // refreshBudget, 75s, is the worst case to a served /metrics against the
 // 105s the healthcheck calls unhealthy. It sits under the four deadlines
-// summed, so a Plex slow enough to spend it has the reads it has not reached
-// record their own types, and a hang ahead of the activities read spaces two
-// activitiesAt stamps by 85.5s at worst, inside activitiesStaleAfter.
+// summed, so the read it cuts mid-flight records its own type; the reads the
+// pass never reached record nothing and keep their due clocks. A hang ahead
+// of the activities read spaces two activitiesAt stamps by 85.5s at worst,
+// inside activitiesStaleAfter.
 var backgroundBudget = 30 * time.Second
 
 // errBackgroundBudget is the cause backgroundBudget's end carries into the
