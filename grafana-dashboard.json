@@ -8404,8 +8404,8 @@
         "kind": "Panel",
         "spec": {
           "id": 162,
-          "title": "Plex Pass data stale",
-          "description": "Shows while the PlexExporterRefreshIncomplete alert fires for any exporter: more than three Plex Pass fetches ran out of the refresh deadline in the last 15 minutes. Host CPU, Host memory and plex_transmit_bytes_total then hold old values while the Plex server tile stays clear, and Refresh deadline misses on Exporter health names the fetch. A busy Plex server is the usual cause. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
+          "title": "Refresh incomplete",
+          "description": "Shows while the PlexExporterRefreshIncomplete alert fires for any exporter: more than three reads ran out of the refresh deadline in the last 15 minutes. Host CPU, Host memory and plex_transmit_bytes_total then go absent until a read answers again, a library item count holds its previous value, and the Plex server tile stays clear while Refresh deadline misses on Exporter health names the fetch. A busy Plex server is the usual cause. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -8483,7 +8483,7 @@
                       "options": {
                         "0": {
                           "index": 0,
-                          "text": "Stale",
+                          "text": "Incomplete",
                           "color": "yellow"
                         }
                       }
@@ -8587,7 +8587,7 @@
         "spec": {
           "id": 143,
           "title": "Refresh deadline misses in ${span} ${spanunit}",
-          "description": "Plex Pass fetches that plex-exporter skipped in the selected range because the refresh ran out of its deadline, by fetch. Host resources feeds Host CPU and Host memory, and Bandwidth feeds plex_transmit_bytes_total, so a count here means those held old values for a while. The Plex Pass data stale tile shows while it keeps happening. No misses in this range means every refresh finished in time, or plex-exporter was not scraped.",
+          "description": "Reads that plex-exporter skipped in the selected range because the refresh ran out of its deadline, by fetch. Host resources feeds Host CPU and Host memory and Bandwidth feeds plex_transmit_bytes_total, so a count on either means those gauges were absent until a read answered again, while Library item counts feeds plex_library_items, which holds its previous value instead. The Refresh incomplete tile shows while it keeps happening. No misses in this range means every refresh finished in time, or plex-exporter was not scraped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -8604,7 +8604,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "sort_desc(label_replace(label_replace((sum by (fetch) (increase(plex_refresh_deadline_exceeded_total[$__range])) > 0), \"fetch\", \"Host resources\", \"fetch\", \"resources\"), \"fetch\", \"Bandwidth\", \"fetch\", \"bandwidth\"))",
+                        "expr": "sort_desc(label_replace(label_replace(label_replace((sum by (fetch) (increase(plex_refresh_deadline_exceeded_total[$__range])) > 0), \"fetch\", \"Host resources\", \"fetch\", \"resources\"), \"fetch\", \"Bandwidth\", \"fetch\", \"bandwidth\"), \"fetch\", \"Library item counts\", \"fetch\", \"library_items\"))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,

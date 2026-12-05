@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plexapi/v3"
@@ -28,12 +29,12 @@ var backgroundDeadline = 10 * time.Second
 
 // backgroundBudget bounds one refreshBackground pass, a var so a test can
 // shorten it. Startup refreshes before the listener binds, so this plus
-// refreshBudget, 75s, is the worst case to a served /metrics against the
-// 105s the healthcheck calls unhealthy. It sits under the four deadlines
-// summed, so the read it cuts mid-flight records its own type; the reads the
-// pass never reached record nothing and keep their due clocks. A pass that
-// spends refreshBudget before this one starts can space two activitiesAt
-// stamps past activitiesStaleAfter, so a scrape can find it stale.
+// refreshBudget, 75s, must fit inside the 90s the healthcheck calls
+// unhealthy: nothing listens yet, so each probe is refused at connect
+// instead of spending its timeout, and the third lands at the 30s interval.
+// It sits under the four deadlines summed, so the read it cuts mid-flight
+// records its own type. A pass behind one that spent refreshBudget can
+// space two activitiesAt stamps past activitiesStaleAfter.
 var backgroundBudget = 30 * time.Second
 
 // errBackgroundBudget is the cause backgroundBudget's end carries into the
@@ -166,8 +167,15 @@ func (s *Server) refreshSections(ctx context.Context) {
 	}
 	out := make([]section, 0, min(len(secs), library.MaxLibraries))
 	for _, sec := range secs {
-		if len(out) == library.MaxLibraries || !library.IsType(sec.Type) ||
-			plexapi.RatingKey(sec.Key).Validate() != nil {
+		if len(out) == library.MaxLibraries || !library.IsType(sec.Type) {
+			continue
+		}
+		// A dropped section publishes no plex_library_* series at all, so
+		// this counter is the only sign the library went missing.
+		if plexapi.RatingKey(sec.Key).Validate() != nil {
+			id, _ := textsafe.SanitizeSingleLineCapped(sec.Key, maxLabelLen, "...")
+			slog.Warn("library sections: invalid section id, skipping", "library_id", id)
+			s.recordError("library_items")
 			continue
 		}
 		var scanned int64

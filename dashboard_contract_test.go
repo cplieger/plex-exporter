@@ -752,7 +752,7 @@ func autoGridColumns(grid *layoutNode, width float64) int {
 // below the server's facts, and each shows only while its query has data.
 func TestDashboard_attention_tiles_show_only_when_their_query_returns_data(t *testing.T) {
 	alerts := []string{
-		"plex-exporter", "Plex server", "Session poll", "Session tracker full", "Plex Pass data stale",
+		"plex-exporter", "Plex server", "Session poll", "Session tracker full", "Refresh incomplete",
 		"Library lost items", "Libraries not read", "Library scans overdue", "Scan schedule unknown",
 		"Failed reads in ${span} ${spanunit}", "Watch history stale", "Watch figures hidden", "Libraries skipped",
 		"Items without a size", "Plex update",
@@ -1551,7 +1551,7 @@ func TestDashboard_moved_rules_have_attention_tiles(t *testing.T) {
 	}
 	for _, c := range []struct{ title, rule string }{
 		{"Session tracker full", "PlexExporterSessionMapFull"},
-		{"Plex Pass data stale", "PlexExporterRefreshIncomplete"},
+		{"Refresh incomplete", "PlexExporterRefreshIncomplete"},
 	} {
 		t.Run(c.rule, func(t *testing.T) {
 			if _, ok := rules[c.rule]; !ok {
@@ -1592,7 +1592,7 @@ func TestDashboard_attention_tiles_render_under_the_rule_fixtures(t *testing.T) 
 	_, panels := loadDashboard(t)
 	for _, c := range []struct{ title, rule, shown string }{
 		{"Session tracker full", "PlexExporterSessionMapFull", "Full"},
-		{"Plex Pass data stale", "PlexExporterRefreshIncomplete", "Stale"},
+		{"Refresh incomplete", "PlexExporterRefreshIncomplete", "Incomplete"},
 		{"Plex server", "PlexExporterAPIUnreachable", "Unreachable"},
 	} {
 		t.Run(c.rule, func(t *testing.T) {
@@ -1677,6 +1677,25 @@ func TestDashboard_error_breakdown_renames_every_error_type(t *testing.T) {
 	slices.Sort(renamed)
 	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(renamed, want) {
 		t.Errorf("the errors breakdown renames %v, want exactly %v", renamed, want)
+	}
+}
+
+// The misses panel renames each fetch the same way, so a value with no arm
+// reaches the operator as its raw label.
+func TestDashboard_deadline_misses_renames_every_fetch(t *testing.T) {
+	const title = "Refresh deadline misses in ${span} ${spanunit}"
+	arm := regexp.MustCompile(`"fetch", "[^"]*", "fetch", "([^"]*)"\)`)
+	_, panels := loadDashboard(t)
+	p := panelByTitle(t, panels, title)
+	var renamed []string
+	for _, e := range exprs(&p) {
+		for _, m := range arm.FindAllStringSubmatch(e, -1) {
+			renamed = append(renamed, m[1])
+		}
+	}
+	slices.Sort(renamed)
+	if want := slices.Sorted(slices.Values(metrics.RefreshFetches)); !slices.Equal(renamed, want) {
+		t.Errorf("the deadline misses panel renames %v, want exactly %v", renamed, want)
 	}
 }
 

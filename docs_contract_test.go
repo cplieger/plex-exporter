@@ -150,6 +150,11 @@ func TestMonitoringDoc_summary_rows_state_the_windows_their_rules_evaluate(t *te
 
 var metricsErrorTypes = regexp.MustCompile(`Exporter errors by type: ([^|]*)\|`)
 
+var (
+	metricsRefreshFetches = regexp.MustCompile("deadline, by `fetch`: ([^|]*)\\|")
+	docParenthetical      = regexp.MustCompile(`\([^)]*\)`)
+)
+
 // CONTRIBUTING.md names this row as the second edit a new error type needs, so
 // the row is a statement about metrics.ErrorTypes, and nothing else reads it.
 func TestMetricsDoc_error_type_row_lists_every_type(t *testing.T) {
@@ -160,5 +165,21 @@ func TestMetricsDoc_error_type_row_lists_every_type(t *testing.T) {
 	slices.Sort(listed)
 	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(listed, want) {
 		t.Errorf("docs/metrics.md lists the error types %v, want metrics.ErrorTypes %v", listed, want)
+	}
+}
+
+// The fetch row is the public statement of metrics.RefreshFetches, and a value
+// missing from it is a series an operator cannot look up.
+func TestMetricsDoc_fetch_row_lists_every_fetch(t *testing.T) {
+	// Each value names the gauge it feeds in parentheses, so the
+	// enumeration is the identifiers left once those are dropped.
+	field := docParenthetical.ReplaceAllString(docField(t, "docs/metrics.md", metricsRefreshFetches), "")
+	var listed []string
+	for _, m := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(field, -1) {
+		listed = append(listed, m[1])
+	}
+	slices.Sort(listed)
+	if want := slices.Sorted(slices.Values(metrics.RefreshFetches)); !slices.Equal(listed, want) {
+		t.Errorf("docs/metrics.md lists the fetches %v, want metrics.RefreshFetches %v", listed, want)
 	}
 }

@@ -15,7 +15,7 @@ These eight carry no server labels and appear from the first scrape.
 | `plex_exporter_build_info` | Gauge | `version` | Always `1`. `version` is the plex-exporter release the process runs, `dev` for a build without a release tag. A query joins it `on (job, instance)` to scope a Go or process metric to the exporter |
 | `plex_sessions_tracked` | Gauge | _none_ | Plex sessions the exporter tracks, at most 256 |
 | `plex_sessions_dropped_total` | Counter | _none_ | New Plex sessions the exporter refused because it already tracked 256. A session refused on several polls counts on each |
-| `plex_refresh_deadline_exceeded_total` | Counter | `fetch` | Plex Pass reads skipped because the refresh ran out of its 45-second deadline, by `fetch`: `resources` (host CPU and memory) or `bandwidth` (`plex_transmit_bytes_total`). A read Plex answers with 404, as it does without Plex Pass, does not count |
+| `plex_refresh_deadline_exceeded_total` | Counter | `fetch` | Reads skipped because the refresh ran out of its 45-second deadline, by `fetch`: `resources` (host CPU and memory), `bandwidth` (`plex_transmit_bytes_total`) or `library_items` (one library's `plex_library_items`). A read Plex answers with 404, as it does without Plex Pass, does not count |
 
 ## Server metrics
 

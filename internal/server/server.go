@@ -501,7 +501,7 @@ func (s *Server) statisticsUnread(ctx context.Context, fetch string, err error) 
 	switch {
 	case ctx.Err() != nil:
 		s.recordDeadlineMiss(ctx, fetch)
-		slog.Warn("plex pass statistics skipped, context deadline exceeded", "fetch", fetch, "error", err)
+		slog.Warn("plex pass statistics skipped, context ended", "fetch", fetch, "error", err)
 	case errors.Is(err, plexapi.ErrRouteNotServed):
 		slog.Debug("plex pass statistics unavailable", "fetch", fetch, "error", err)
 	default:

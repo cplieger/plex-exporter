@@ -56,6 +56,12 @@ func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
 	if len(got) != 1 || got[0].labels["library_id"] != "1" {
 		t.Errorf("last_scan series = %+v, want only library 1: 0, 007 and abc are keys plexapi refuses", got)
 	}
+	srv.mu.Lock()
+	n := srv.ErrorCounts["library_items"]
+	srv.mu.Unlock()
+	if n != 3 {
+		t.Errorf("library_items errors = %v, want one per refused section: a dropped library has no series to alert on", n)
+	}
 }
 
 // What ended a read decides whether it counts, not when the check ran: a

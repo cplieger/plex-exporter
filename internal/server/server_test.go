@@ -55,6 +55,35 @@ func TestRefreshResources_updates_host_metrics(t *testing.T) {
 	}
 }
 
+// Either cause of an ended context takes this arm, so its line names the
+// end it checked; only recordDeadlineMiss's own guard decides what counts.
+func TestRefreshResources_cancelled_refresh_names_the_end_it_checked(t *testing.T) {
+	logs := capture.Default(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42,"hostMemoryUtilization":65}]}}`)
+	}))
+	defer ts.Close()
+	srv := New(newTestClient(t, ts))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	srv.refreshResources(ctx)
+
+	srv.mu.Lock()
+	misses := srv.deadlineMisses["resources"]
+	errs := srv.ErrorCounts["resources"]
+	srv.mu.Unlock()
+	if got := logs.CountLevel(slog.LevelWarn, "plex pass statistics skipped, context ended"); got != 1 {
+		t.Errorf("WARN naming the ended context logged %d times, want 1 on a cancelled refresh", got)
+	}
+	if misses != 0 {
+		t.Errorf("resources deadline misses = %v, want 0: a cancelled refresh missed no deadline", misses)
+	}
+	if errs != 0 {
+		t.Errorf("resources errors = %v, want 0 on a cancelled refresh", errs)
+	}
+}
+
 func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/statistics/resources" {
