@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -859,8 +861,8 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 // alone: restamping defers the next read a whole cadence for a read that
 // reached no server.
 func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
-	for _, r := range backgroundReads {
-		t.Run(r.errorType, func(t *testing.T) {
+	for i, r := range backgroundReads {
+		t.Run(fmt.Sprintf("read %d", i), func(t *testing.T) {
 			srv := newWalkServer(t, newFakePlex(), movies)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -874,11 +876,23 @@ func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
 	}
 }
 
+// backgroundErrorTypes is the error type each background read records, typed
+// from the error-type row docs/metrics.md publishes rather than read from the
+// table under test. len(backgroundReads) is asserted against it, so a read
+// added to that table fails the suite until its type is named here.
+var backgroundErrorTypes = map[string]string{
+	"sections":   "sections_fetch",
+	"activities": "activities_fetch",
+	"updater":    "updater_fetch",
+	"prefs":      "prefs_fetch",
+}
+
 // The refresh budget bounds the reads Refresh fails on and must not reach the
 // background reads: each classifies its own failure against the caller's
 // context, so a read handed a spent budget reads a hanging or wrong-answering
-// Plex as the caller going away and records nothing. Every row of
-// backgroundReads is checked, so a read added there is covered here.
+// Plex as the caller going away and records nothing. The recorded types are
+// also checked as a set, so a type absent from the table below, or one new to
+// it, fails here.
 func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *testing.T) {
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
@@ -909,10 +923,23 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	for _, r := range backgroundReads {
-		if n := srv.ErrorCounts[r.errorType]; n != 1 {
-			t.Errorf("%s errors = %v, want 1 for a read that ran once the budget was spent", r.errorType, n)
+	if len(backgroundReads) != len(backgroundErrorTypes) {
+		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
+	}
+	for read, typ := range backgroundErrorTypes {
+		if n := srv.ErrorCounts[typ]; n != 1 {
+			t.Errorf("%s errors = %v, want 1 for the %s read that ran once the budget was spent", typ, n, read)
 		}
+	}
+	recorded := make([]string, 0, len(metrics.ErrorTypes))
+	for _, typ := range metrics.ErrorTypes {
+		if srv.ErrorCounts[typ] > 0 {
+			recorded = append(recorded, typ)
+		}
+	}
+	slices.Sort(recorded)
+	if want := slices.Sorted(maps.Values(backgroundErrorTypes)); !slices.Equal(recorded, want) {
+		t.Errorf("the types recorded once the budget was spent = %v, want the background reads' %v", recorded, want)
 	}
 }
 
@@ -921,8 +948,8 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 // a Plex slow enough to end the budget mid-pass left the pass incomplete,
 // which plex_refresh_deadline_exceeded_total carries and
 // PlexExporterRefreshIncomplete reads. The complement is the enforcement: no
-// type outside backgroundReads may be recorded, so a classifying read added
-// under the budget needs no row here.
+// type outside backgroundErrorTypes may be recorded, so a classifying read
+// added under the budget needs no row here.
 func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *testing.T) {
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
@@ -953,9 +980,12 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	background := make(map[string]bool, len(backgroundReads))
-	for _, r := range backgroundReads {
-		background[r.errorType] = true
+	background := make(map[string]bool, len(backgroundErrorTypes))
+	for _, typ := range backgroundErrorTypes {
+		background[typ] = true
+	}
+	if len(backgroundReads) != len(backgroundErrorTypes) {
+		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
 	}
 	for _, typ := range metrics.ErrorTypes {
 		if background[typ] {

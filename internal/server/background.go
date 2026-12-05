@@ -72,24 +72,20 @@ type backgroundState struct {
 	scheduleUnknown       bool
 }
 
-// backgroundRead is one read refreshBackground runs: its cadence, the due
-// clock it stamps and the error type it records. A read belongs to this table
-// or refreshBackground never runs it. Field order is fieldalignment's.
+// backgroundRead is one read refreshBackground runs: its cadence and the due
+// clock it stamps. A read belongs to this table or refreshBackground never
+// runs it. Field order is fieldalignment's.
 type backgroundRead struct {
-	read func(*Server, context.Context)
-	last func(*backgroundState) time.Time
-	// errorType is the type the read records when it fails.
-	//
-	//deadset:ignore DS1004 -- read by TestRefresh_background_reads_record_their_type_after_the_budget_ends, which requires every row to record its own type rather than a list typed into the test
-	errorType string
-	every     time.Duration
+	read  func(*Server, context.Context)
+	last  func(*backgroundState) time.Time
+	every time.Duration
 }
 
 var backgroundReads = []backgroundRead{
-	{(*Server).refreshSections, func(b *backgroundState) time.Time { return b.lastSections }, "sections_fetch", sectionsInterval},
-	{(*Server).refreshActivities, func(b *backgroundState) time.Time { return b.lastActivities }, "activities_fetch", activitiesInterval},
-	{(*Server).refreshUpdater, func(b *backgroundState) time.Time { return b.lastUpdater }, "updater_fetch", updaterInterval},
-	{(*Server).refreshPrefs, func(b *backgroundState) time.Time { return b.lastPrefs }, "prefs_fetch", prefsInterval},
+	{(*Server).refreshSections, func(b *backgroundState) time.Time { return b.lastSections }, sectionsInterval},
+	{(*Server).refreshActivities, func(b *backgroundState) time.Time { return b.lastActivities }, activitiesInterval},
+	{(*Server).refreshUpdater, func(b *backgroundState) time.Time { return b.lastUpdater }, updaterInterval},
+	{(*Server).refreshPrefs, func(b *backgroundState) time.Time { return b.lastPrefs }, prefsInterval},
 }
 
 // refreshBackground runs whichever of the background reads are due. Each has
