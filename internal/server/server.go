@@ -412,6 +412,11 @@ func (s *Server) fillItemCount(ctx context.Context, lb *library.Library) {
 	for _, typ := range library.ItemCountTypes(lb.Type) {
 		c, ok := s.tryItemCount(ctx, lb.ID, typ)
 		if !ok {
+			// A spent context fails each remaining type with no request
+			// leaving the process, counting one skipped read several times.
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
 		answered = true

@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
@@ -427,6 +429,39 @@ func TestRefreshLibraryItems_unread_library_publishes_nothing(t *testing.T) {
 
 	if val, published := libItemsGauge(t, srv, "Movies"); published {
 		t.Errorf("plex_library_items{library=Movies} = %v, want absent for a count never read", val)
+	}
+}
+
+func TestRefreshLibraryItems_a_spent_deadline_skips_one_read_per_library(t *testing.T) {
+	// plex_refresh_deadline_exceeded_total counts reads skipped, and
+	// PlexExporterRefreshIncomplete's threshold is built on one item count per
+	// library (docs/monitoring.md, alerts/promql.yaml). An artist library has
+	// three metadata types to try, each of which fails without reaching Plex
+	// once the deadline is spent.
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("type") == "10" {
+			<-release
+			return
+		}
+		fmt.Fprint(w, `{"MediaContainer":{"totalSize":1}}`)
+	}))
+	defer ts.Close()
+	defer close(release)
+
+	srv := New(newTestClient(t, ts))
+	srv.Libraries = []library.Library{
+		{ID: "1", Name: "Music", Type: library.TypeArtist},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	srv.refreshLibraryItems(ctx)
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.deadlineMisses["library_items"]; n != 1 {
+		t.Errorf("library_items deadline misses = %v, want 1 for one library whose count read ran out of time", n)
 	}
 }
 
