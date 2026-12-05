@@ -211,9 +211,7 @@ groups:
           description: >
             Plex last scanned library {{ $labels.library_id }} more than twice
             its library scan interval plus an hour ago, while Scan my library
-            periodically is on. A scan that keeps failing usually means
-            the library's media folder is missing or unreadable, so check the
-            mount and the Plex Media Server log.
+            periodically is on, so that library's contents are going stale.
       # A settings answer naming no scan schedule leaves the overdue rule above
       # with no interval to join on, so it stops evaluating entirely. Three
       # answers reach this state and none of them is a failed read: a Plex that
@@ -228,7 +226,8 @@ groups:
       # silent for as long as the fault lasted. The settings read runs every
       # 15m, so the 1h `for` spans four reads and no single odd answer pages.
       # The cost is that a Plex offering no such setting fires once and is
-      # silenced rather than repaired, which the description says.
+      # silenced rather than repaired. docs/monitoring.md names that cause
+      # with the other two and carries the checks for them.
       - alert: PlexExporterScanScheduleUnknown
         expr: plex_server_scan_schedule_unknown == 1
         for: 1h
@@ -239,7 +238,4 @@ groups:
           description: >
             plex-exporter has published no Plex library scan interval for an
             hour, so PlexExporterLibraryScanOverdue has no threshold to
-            evaluate for any library. Either Plex stopped naming the schedule,
-            something in front of Plex trimmed the settings list, or this Plex
-            offers no such setting, which is a case to silence rather than
-            repair. Check PLEX_URL and any reverse proxy in front of Plex.
+            evaluate and reports no overdue scan for any library.
