@@ -325,6 +325,56 @@ func TestFillItemCount_a_key_plexapi_refuses_counts_one_error_and_no_fetch(t *te
 	}
 }
 
+// A library directory plexapi refuses publishes no plex_library_* series at
+// all, so Refresh's counter is the only sign it was dropped; the refusal
+// itself is TestBuild_skips_a_section_id_plexapi_refuses's subject.
+func TestRefresh_a_refused_library_id_counts_one_library_items_error(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{
+				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
+				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
+					{"type":"content","Directory":[
+						{"title":"Movies","id":"1","type":"movie"},
+						{"title":"Zero","id":"0","type":"movie"}
+					]}
+				]}]
+			}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{
+				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
+				"platform":"Linux","platformVersion":"6.1"
+			}}`)
+		case "/library/sections/1/all":
+			fmt.Fprint(w, `{"MediaContainer":{"totalSize":150}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	client := newTestClient(t, ts)
+	srv := New(client)
+
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh() error: %v", err)
+	}
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(srv.Libraries) != 1 {
+		t.Fatalf("libraries = %d, want 1: an id plexapi.RatingKey.Validate refuses must not be published", len(srv.Libraries))
+	}
+	if srv.Libraries[0].ID != "1" {
+		t.Errorf("published library ID = %q, want the canonical id 1", srv.Libraries[0].ID)
+	}
+	if got := srv.ErrorCounts["library_items"]; got != 1 {
+		t.Errorf("ErrorCounts[library_items] = %v, want 1: the dropped directory reaches an operator through this counter alone", got)
+	}
+}
+
 // libItemsGauge returns the plex_library_items value for the named library and
 // whether the gauge was published for it at all.
 func libItemsGauge(t *testing.T, srv *Server, libName string) (float64, bool) {

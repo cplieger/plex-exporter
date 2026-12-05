@@ -112,8 +112,8 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	if read {
 		t.Error("ResourcesRead = true after an empty answer, want false: no value was applied")
 	}
-	if errs != 1 {
-		t.Errorf("resources errors = %v, want 1: an answer carrying no rows could not tell what the host is doing", errs)
+	if errs != 0 {
+		t.Errorf("resources errors = %v, want 0: an empty answer and a no-sample window are the same answer, so neither records a type", errs)
 	}
 }
 
@@ -222,7 +222,7 @@ func TestRefreshBandwidth(t *testing.T) {
 			json:         `{"MediaContainer":{"StatisticsBandwidth":[]}}`,
 			initAt:       100,
 			wantTransmit: 0,
-			wantErrors:   1,
+			wantErrors:   0,
 			wantLastAt:   100,
 			wantRead:     false,
 		},

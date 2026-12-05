@@ -146,9 +146,16 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 			}
 		}
 
-		s.Libraries = library.Build(providers, prevItems)
+		libs, refused := library.Build(providers, prevItems)
+		s.Libraries = libs
 		s.LastProvidersRefresh = time.Now()
+		for range refused {
+			s.recordErrorLocked("library_items")
+		}
 		s.mu.Unlock()
+		if refused > 0 {
+			slog.Warn("media providers: library id plexapi refuses, section dropped", "count", refused)
+		}
 	}
 
 	s.mu.Lock()
@@ -486,11 +493,6 @@ func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 	s.deadlineMisses[fetch]++
 }
 
-// errNoStatisticsRows is a statistics answer that carried no row. Plex
-// answers the two Plex Pass routes with rows or not at all, so an empty one
-// could not tell what the host is doing and is not a zero reading.
-var errNoStatisticsRows = errors.New("statistics answer carried no rows")
-
 // statisticsUnread reports a Plex Pass statistics read that answered
 // nothing. A 404 Plex wrote on the route is how a server without Plex Pass
 // says so, which is a missing feature and not a failed read; every other
@@ -512,11 +514,18 @@ func (s *Server) statisticsUnread(ctx context.Context, fetch string, err error) 
 
 func (s *Server) refreshResources(ctx context.Context) {
 	stats, err := s.Client.StatisticsResources(ctx, 6)
-	if err == nil && len(stats) == 0 {
-		err = errNoStatisticsRows
-	}
 	if err != nil {
 		s.statisticsUnread(ctx, "resources", err)
+		s.mu.Lock()
+		s.ResourcesRead = false
+		s.mu.Unlock()
+		return
+	}
+	// A Plex holding no sample in the window and something trimming the rows
+	// in transit send the same empty answer, so no error type may be recorded
+	// on it: withdrawing the gauges is all it supports.
+	if len(stats) == 0 {
+		slog.Debug("plex pass statistics carried no rows", "fetch", "resources")
 		s.mu.Lock()
 		s.ResourcesRead = false
 		s.mu.Unlock()
@@ -532,11 +541,16 @@ func (s *Server) refreshResources(ctx context.Context) {
 
 func (s *Server) refreshBandwidth(ctx context.Context) {
 	samples, err := s.Client.StatisticsBandwidth(ctx, 6)
-	if err == nil && len(samples) == 0 {
-		err = errNoStatisticsRows
-	}
 	if err != nil {
 		s.statisticsUnread(ctx, "bandwidth", err)
+		s.mu.Lock()
+		s.BandwidthRead = false
+		s.mu.Unlock()
+		return
+	}
+	// refreshResources owns why a zero-row answer records no error type.
+	if len(samples) == 0 {
+		slog.Debug("plex pass statistics carried no rows", "fetch", "bandwidth")
 		s.mu.Lock()
 		s.BandwidthRead = false
 		s.mu.Unlock()
@@ -672,10 +686,11 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 // fetchSessionMedia fetches each work item's library metadata concurrently
 // (at most 4 in flight), keyed by work index, under its own
 // sessionFetchDeadline. Every error leaves that index unset and records
-// metadata_fetch, except ctx ending, which callerEnded owns; the caller still
-// applies session state without library labels. A session whose tracked state
-// already carries metadata for its current rating key is skipped (MediaMeta is
-// immutable per key), so applySessionUpdate keeps the cached MediaMeta.
+// metadata_fetch, except ctx ending, which callerEnded owns, and that
+// deadline being spent, which records once for the pass; the caller still
+// applies session state without library labels. A session already carrying
+// metadata for its current rating key is skipped (MediaMeta is immutable per
+// key), so applySessionUpdate keeps the cached MediaMeta.
 func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*plexapi.Item {
 	outer := ctx
 	ctx, cancel := context.WithTimeout(ctx, sessionFetchDeadline)
@@ -690,7 +705,7 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 		g.Go(func() error {
 			item, err := s.Client.Metadata(gctx, plexapi.RatingKey(w.sess.RatingKey))
 			if err != nil {
-				if !callerEnded(outer, err) {
+				if !callerEnded(outer, err) && ctx.Err() == nil {
 					slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
 					s.recordError("metadata_fetch")
 				}
@@ -701,6 +716,10 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 		})
 	}
 	_ = g.Wait()
+	if ctx.Err() != nil && outer.Err() == nil {
+		slog.Warn("session poll: metadata fetch deadline spent", "deadline", sessionFetchDeadline)
+		s.recordError("metadata_fetch")
+	}
 	return results
 }
 

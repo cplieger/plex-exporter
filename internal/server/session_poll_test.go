@@ -882,3 +882,35 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 		})
 	}
 }
+
+// One spent poll deadline is one fault, so it counts once however many
+// metadata reads were still queued behind it; counting per read would report
+// a deadline miss as that many reads Plex failed.
+func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"700","title":"Film"}]}}`)
+	}))
+	defer ts.Close()
+
+	saved := sessionFetchDeadline
+	sessionFetchDeadline = time.Nanosecond
+	t.Cleanup(func() { sessionFetchDeadline = saved })
+
+	srv := New(newTestClient(t, ts))
+	var work []sessionWork
+	for _, key := range []string{"700", "701", "702"} {
+		work = append(work, sessionWork{
+			sess:      &plexapi.Item{SessionKey: "s" + key, RatingKey: key},
+			state:     sessions.StatePlaying,
+			keyUsable: true,
+		})
+	}
+
+	srv.fetchSessionMedia(t.Context(), work)
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["metadata_fetch"]; n != 1 {
+		t.Errorf("metadata_fetch errors = %v, want 1: three reads behind one spent deadline are one fault, not three failed reads", n)
+	}
+}

@@ -41,6 +41,14 @@ var backgroundBudget = 30 * time.Second
 // read's error, which is what tells it from the caller's context ending.
 var errBackgroundBudget = errors.New("background read budget spent")
 
+// StartupBudget is the longest the startup Refresh and its background pass
+// may take before the listener binds. The image healthcheck's unhealthy point
+// is the other half of that invariant, so the sum is exported for the test
+// that reads the Dockerfile.
+//
+//deadset:ignore DS1102 -- read by image_contract_test.go, which prices it against the HEALTHCHECK line
+func StartupBudget() time.Duration { return refreshBudget + backgroundBudget }
+
 // activitiesStaleAfter is how long the last good activities answer is
 // published as current; it outlasts one failed read.
 const activitiesStaleAfter = 3 * activitiesInterval
@@ -170,8 +178,8 @@ func (s *Server) refreshSections(ctx context.Context) {
 		if len(out) == library.MaxLibraries || !library.IsType(sec.Type) {
 			continue
 		}
-		// A dropped section publishes no plex_library_* series at all, so
-		// this counter is the only sign the library went missing.
+		// A dropped section loses its last-scan series and its activity
+		// labels, and nothing else names the refusal.
 		if plexapi.RatingKey(sec.Key).Validate() != nil {
 			id, _ := textsafe.SanitizeSingleLineCapped(sec.Key, maxLabelLen, "...")
 			slog.Warn("library sections: invalid section id, skipping", "library_id", id)
