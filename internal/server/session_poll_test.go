@@ -843,11 +843,12 @@ func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
 func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		deadline    time.Duration
 		callerEnded bool
 		want        float64
 	}{
-		{"caller ended", true, 0},
-		{"poll deadline", false, 1},
+		{"caller ended", 30 * time.Second, true, 0},
+		{"poll deadline", time.Nanosecond, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -855,12 +856,13 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 			}))
 			defer ts.Close()
 
+			saved := sessionFetchDeadline
+			sessionFetchDeadline = tc.deadline
+			t.Cleanup(func() { sessionFetchDeadline = saved })
+
 			srv := New(newTestClient(t, ts))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			fetchCtx, fetchCancel := context.WithTimeout(ctx, time.Nanosecond)
-			defer fetchCancel()
-			<-fetchCtx.Done()
 			if tc.callerEnded {
 				cancel()
 			}
@@ -870,7 +872,7 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 				keyUsable: true,
 			}}
 
-			srv.fetchSessionMedia(ctx, fetchCtx, work)
+			srv.fetchSessionMedia(ctx, work)
 
 			srv.mu.Lock()
 			defer srv.mu.Unlock()

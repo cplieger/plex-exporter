@@ -21,6 +21,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/metrics"
+	"github.com/cplieger/plex-exporter/internal/pacer"
 	"github.com/cplieger/plexapi/v3"
 )
 
@@ -1010,13 +1011,16 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 // background pass is bounded whatever Plex does: a hang spends
 // backgroundBudget instead of running each read's own deadline in turn. The
 // budget's end is a fault and not the caller going away, so the read it cut
-// records its type rather than going silent.
+// records its type rather than going silent, while the reads it never reached
+// record nothing and keep their due clocks. The pacer is what carries that
+// second half, so this runs the configuration Server.New always builds.
 func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
 	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
 	backgroundBudget, backgroundDeadline = 200*time.Millisecond, 2*time.Second
 	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
 	fp := newFakePlex()
 	srv := newWalkServer(t, fp, movies)
+	srv.Pace = pacer.New(pacer.DefaultInterval)
 	hangs(t, fp, "/library/sections")
 	start := time.Now()
 	srv.refreshBackground(t.Context())
@@ -1027,6 +1031,20 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	defer srv.mu.Unlock()
 	if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
 		t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
+	}
+	for _, typ := range []string{"activities_fetch", "updater_fetch", "prefs_fetch"} {
+		if n := srv.ErrorCounts[typ]; n != 0 {
+			t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
+		}
+	}
+	for name, at := range map[string]time.Time{
+		"lastActivities": srv.background.lastActivities,
+		"lastUpdater":    srv.background.lastUpdater,
+		"lastPrefs":      srv.background.lastPrefs,
+	} {
+		if !at.IsZero() {
+			t.Errorf("%s = %v, want the zero time: a read the pass never reached is due on the next one", name, at)
+		}
 	}
 }
 

@@ -53,7 +53,6 @@ func TestOperatorFixable(t *testing.T) {
 		{"a 404 no Plex server wrote", fmt.Errorf("fetching providers: %w", &plexapi.StatusError{Code: 404, Status: "404 Not Found", Path: "/media/providers"}), true},
 		{"a route this server does not serve needs an operator", fmt.Errorf("fetching providers: %w", plexapi.ErrRouteNotServed), true},
 		{"an answer no Plex server sent", fmt.Errorf("fetching providers: %w", &plexapi.UnknownAnswerError{Method: "GET", Path: "/media/providers", Code: 200}), true},
-		{"transience is plexapi's to decide and this defers to it", &plexapi.UnknownAnswerError{Method: "GET", Path: "/library/metadata/12345", Code: 404}, false},
 		{"an HTML page in place of Plex's JSON", fmt.Errorf("fetching providers: %w", answerErr(t, "<html><body>502 Bad Gateway</body></html>")), true},
 		{"a JSON answer whose envelope is the wrong type", fmt.Errorf("fetching providers: %w", answerErr(t, `{"MediaContainer":[]}`)), true},
 		{"a 200 carrying no envelope at all", fmt.Errorf("fetching providers: %w", answerErr(t, `{}`)), true},

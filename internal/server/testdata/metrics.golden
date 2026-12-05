@@ -53,6 +53,7 @@ plex_http_retries_total 0
 # HELP plex_exporter_errors_total Exporter errors by type
 # TYPE plex_exporter_errors_total counter
 plex_exporter_errors_total{type="activities_fetch"} 0
+plex_exporter_errors_total{type="bandwidth"} 0
 plex_exporter_errors_total{type="history_fetch"} 1
 plex_exporter_errors_total{type="invalid_rating_key"} 0
 plex_exporter_errors_total{type="library_items"} 0
@@ -60,6 +61,7 @@ plex_exporter_errors_total{type="library_walk"} 0
 plex_exporter_errors_total{type="metadata_fetch"} 0
 plex_exporter_errors_total{type="prefs_fetch"} 0
 plex_exporter_errors_total{type="refresh"} 3
+plex_exporter_errors_total{type="resources"} 0
 plex_exporter_errors_total{type="sections_fetch"} 0
 plex_exporter_errors_total{type="sessions_fetch"} 0
 plex_exporter_errors_total{type="updater_fetch"} 0

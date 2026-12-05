@@ -876,6 +876,52 @@ func TestCollect_plex_pass_gauges_absent_until_read(t *testing.T) {
 	}
 }
 
+func TestCollect_host_gauges_go_absent_when_a_statistics_read_answers_nothing(t *testing.T) {
+	// The gauges carry what the last read found, so a read that answered
+	// nothing withdraws them: serving the last good value on makes a dead
+	// Plex Pass read look like a healthy host.
+	var answers atomic.Bool
+	answers.Store(true)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !answers.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.URL.Path {
+		case "/statistics/resources":
+			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}]}}`)
+		case "/statistics/bandwidth":
+			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[{"bytes":100,"at":1000}]}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	srv := New(newTestClient(t, ts))
+	srv.ID, srv.Name = "id1", "Srv"
+	hostGauges := []*metrics.Desc{metrics.DescHostCPU, metrics.DescHostMem, metrics.DescTransmitBytes}
+
+	srv.refreshResources(t.Context())
+	srv.refreshBandwidth(t.Context())
+	byDesc := byFamily(gatherSamples(t, srv.collect))
+	for _, d := range hostGauges {
+		if got := byDesc[d.Name]; len(got) != 1 {
+			t.Fatalf("Collect emitted %d %s samples after a good read, want 1", len(got), d.Name)
+		}
+	}
+
+	answers.Store(false)
+	srv.refreshResources(t.Context())
+	srv.refreshBandwidth(t.Context())
+	byDesc = byFamily(gatherSamples(t, srv.collect))
+	for _, d := range hostGauges {
+		if got := byDesc[d.Name]; len(got) != 0 {
+			t.Errorf("Collect emitted %d %s samples after a read that answered nothing, want 0", len(got), d.Name)
+		}
+	}
+}
+
 func TestCollect_identity_persists_across_failed_refresh(t *testing.T) {
 	// Identity is overwritten only by a successful providers fetch, so a
 	// Refresh that fails after one that worked keeps plex_server_info on the

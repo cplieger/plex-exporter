@@ -136,9 +136,10 @@ groups:
       # cycle, plus one item count per library on the 15m cycle that carries
       # them. The threshold sits above a cycle that only ran slow, which
       # misses those two alone, and at the smallest server a hung item count
-      # can reach: one library plus the two is three. increase() extrapolates
-      # to its window, so the comparison counts whole reads with >=, as
-      # PlexExporterCollectionErrors does.
+      # can reach: one library plus the two is three. The comparison is `>=`
+      # so that smallest cycle fires rather than having to be exceeded.
+      # increase() extrapolates over its window, so the value it compares is
+      # not a whole count of reads.
       - alert: PlexExporterRefreshIncomplete
         expr: >
           sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m]))

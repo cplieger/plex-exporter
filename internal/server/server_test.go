@@ -74,6 +74,7 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	srv.mu.Lock()
 	cpu := srv.HostCPU
 	read := srv.ResourcesRead
+	errs := srv.ErrorCounts["resources"]
 	srv.mu.Unlock()
 
 	if cpu != 0.99 {
@@ -81,6 +82,9 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	}
 	if read {
 		t.Error("ResourcesRead = true after an empty answer, want false: no value was applied")
+	}
+	if errs != 1 {
+		t.Errorf("resources errors = %v, want 1: an answer carrying no rows could not tell what the host is doing", errs)
 	}
 }
 
@@ -102,6 +106,7 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 	cpu := srv.HostCPU
 	mem := srv.HostMem
 	read := srv.ResourcesRead
+	errs := srv.ErrorCounts["resources"]
 	srv.mu.Unlock()
 
 	if cpu != 0.11 {
@@ -113,6 +118,47 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 	if read {
 		t.Error("ResourcesRead = true after a 404, want false")
 	}
+	if errs != 0 {
+		t.Errorf("resources errors = %v, want 0: a 404 Plex wrote on the route is a server without Plex Pass, not a failed read", errs)
+	}
+}
+
+// A 404 reaching the exporter without Plex's protocol header is a proxy or a
+// wrong PLEX_URL answering for Plex, which plexapi reports as a
+// configuration fault. These two reads are the only channel that names it,
+// so each records its own type while the no-Plex-Pass 404 stays silent.
+func TestRefreshStatistics_name_the_read_an_answer_no_plex_sent_broke(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fetch   string
+		refresh func(*Server, context.Context)
+		marker  bool
+		want    float64
+	}{
+		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, false, 1},
+		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, true, 0},
+		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, false, 1},
+		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.marker {
+					w.Header().Set("X-Plex-Protocol", "1.0")
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer ts.Close()
+
+			srv := New(newTestClient(t, ts))
+			tc.refresh(srv, t.Context())
+
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if n := srv.ErrorCounts[tc.fetch]; n != tc.want {
+				t.Errorf("%s errors = %v, want %v", tc.fetch, n, tc.want)
+			}
+		})
+	}
 }
 
 func TestRefreshBandwidth(t *testing.T) {
@@ -121,6 +167,7 @@ func TestRefreshBandwidth(t *testing.T) {
 		json         string
 		initAt       int
 		wantTransmit float64
+		wantErrors   float64
 		wantLastAt   int
 		wantRead     bool
 	}{
@@ -137,6 +184,7 @@ func TestRefreshBandwidth(t *testing.T) {
 			json:         "",
 			initAt:       42,
 			wantTransmit: 999,
+			wantErrors:   1,
 			wantLastAt:   42,
 			wantRead:     false,
 		},
@@ -145,8 +193,9 @@ func TestRefreshBandwidth(t *testing.T) {
 			json:         `{"MediaContainer":{"StatisticsBandwidth":[]}}`,
 			initAt:       100,
 			wantTransmit: 0,
+			wantErrors:   1,
 			wantLastAt:   100,
-			wantRead:     true,
+			wantRead:     false,
 		},
 		{
 			name:         "exact_boundary_not_counted",
@@ -215,6 +264,7 @@ func TestRefreshBandwidth(t *testing.T) {
 			transmit := srv.TransmitBytes
 			lastAt := srv.LastBandwidthAt
 			read := srv.BandwidthRead
+			errs := srv.ErrorCounts["bandwidth"]
 			srv.mu.Unlock()
 
 			if transmit != tc.wantTransmit {
@@ -225,6 +275,9 @@ func TestRefreshBandwidth(t *testing.T) {
 			}
 			if read != tc.wantRead {
 				t.Errorf("BandwidthRead = %t, want %t", read, tc.wantRead)
+			}
+			if errs != tc.wantErrors {
+				t.Errorf("bandwidth errors = %v, want %v", errs, tc.wantErrors)
 			}
 		})
 	}

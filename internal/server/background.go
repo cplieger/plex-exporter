@@ -31,9 +31,9 @@ var backgroundDeadline = 10 * time.Second
 // refreshBudget, 75s, is the worst case to a served /metrics against the
 // 105s the healthcheck calls unhealthy. It sits under the four deadlines
 // summed, so the read it cuts mid-flight records its own type; the reads the
-// pass never reached record nothing and keep their due clocks. A hang ahead
-// of the activities read spaces two activitiesAt stamps by 85.5s at worst,
-// inside activitiesStaleAfter.
+// pass never reached record nothing and keep their due clocks. A pass that
+// spends refreshBudget before this one starts can space two activitiesAt
+// stamps past activitiesStaleAfter, so a scrape can find it stale.
 var backgroundBudget = 30 * time.Second
 
 // errBackgroundBudget is the cause backgroundBudget's end carries into the

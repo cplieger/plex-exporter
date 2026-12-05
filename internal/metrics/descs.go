@@ -305,7 +305,7 @@ var ErrorTypes = []string{
 	"refresh", "sessions_fetch", "metadata_fetch",
 	"invalid_rating_key", "library_items",
 	"library_walk", "history_fetch", "activities_fetch", "sections_fetch", "updater_fetch",
-	"prefs_fetch",
+	"prefs_fetch", "resources", "bandwidth",
 }
 
 // LabelAllowlist defines a bounded set of valid Prometheus label values.

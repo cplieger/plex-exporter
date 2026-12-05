@@ -11,7 +11,7 @@ These eight carry no server labels and appear from the first scrape.
 | `plex_http_reachable` | Gauge | _none_ | `1` when the last refresh of the Plex API succeeded, `0` when it failed |
 | `plex_session_poll_reachable` | Gauge | _none_ | `1` when the last `/status/sessions` poll succeeded, `0` when it failed |
 | `plex_http_retries_total` | Counter | _none_ | HTTP retries the exporter's Plex client made, across all requests |
-| `plex_exporter_errors_total` | Counter | `type` | Exporter errors by type: `refresh`, `sessions_fetch`, `metadata_fetch`, `invalid_rating_key`, `library_items`, `library_walk`, `history_fetch`, `activities_fetch`, `sections_fetch`, `updater_fetch` or `prefs_fetch` |
+| `plex_exporter_errors_total` | Counter | `type` | Exporter errors by type: `refresh`, `sessions_fetch`, `metadata_fetch`, `invalid_rating_key`, `library_items`, `library_walk`, `history_fetch`, `activities_fetch`, `sections_fetch`, `updater_fetch`, `prefs_fetch`, `resources` or `bandwidth` |
 | `plex_exporter_build_info` | Gauge | `version` | Always `1`. `version` is the plex-exporter release the process runs, `dev` for a build without a release tag. A query joins it `on (job, instance)` to scope a Go or process metric to the exporter |
 | `plex_sessions_tracked` | Gauge | _none_ | Plex sessions the exporter tracks, at most 256 |
 | `plex_sessions_dropped_total` | Counter | _none_ | New Plex sessions the exporter refused because it already tracked 256. A session refused on several polls counts on each |

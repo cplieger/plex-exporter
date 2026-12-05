@@ -172,10 +172,9 @@ func run() int {
 // operatorFixable reports whether an initial Plex Refresh error will not
 // resolve without operator action: plexapi.IsConfigError (a missing or wrong
 // token, a 404 Plex did not write), an unserved route, an answer no Plex
-// server sent that plexapi reports permanent, a *json.SyntaxError or
-// *json.UnmarshalTypeError body, one over the read cap, or a TLS failure
-// httpclient.CauseOf names. Transient connectivity (dial/DNS/timeout, a 5xx)
-// is not.
+// server sent, a *json.SyntaxError or *json.UnmarshalTypeError body, one over
+// the read cap, or a TLS failure httpclient.CauseOf names. Transient
+// connectivity (dial/DNS/timeout, a 5xx) is not.
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
@@ -184,10 +183,8 @@ func operatorFixable(err error) bool {
 	if errors.Is(err, plexapi.ErrRouteNotServed) {
 		return true
 	}
-	// Refresh's two reads cannot produce a transient unknown answer at this tag,
-	// so this arm follows plexapi's verdict rather than restating one.
-	if ua, ok := errors.AsType[*plexapi.UnknownAnswerError](err); ok {
-		return !ua.IsTransient()
+	if plexapi.IsUnknownAnswer(err) {
+		return true
 	}
 	_, badSyntax := errors.AsType[*json.SyntaxError](err)
 	_, badType := errors.AsType[*json.UnmarshalTypeError](err)
