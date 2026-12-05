@@ -70,9 +70,11 @@ groups:
       # is not here: it runs every 15m too, and records once per failing
       # library and once per item-count query, so one failed pass could reach
       # this threshold by itself. A section id Plex's rating-key rule refuses
-      # records it once a minute as well, which only brings that sooner. The grouping keeps job and instance, so one
-      # error at each of two exporters is not two at either.
-      - alert: PlexExporterCollectionErrors
+      # records it twice a minute as well, once per refused directory on the
+      # 1m providers refresh and once per refused section on the 1m sections
+      # read, which only brings that sooner. The grouping keeps job and
+      # instance, so one error at each of two exporters is not two at either.
+      - alert: PlexExporterRouteReadErrors
         expr: >
           sum by (job, instance, type) (
             increase(plex_exporter_errors_total{type=~"updater_fetch|prefs_fetch"}[45m])
@@ -98,9 +100,10 @@ groups:
       # on, which is library_items' 15m item-count pass: a window as long as
       # that cadence reads zero once per pass, which restarts the `for` every
       # time and never pages. At 20m a read failing on every 15m pass holds
-      # the rate up with no break. That type's other writers, a section id
-      # refused on the 1m sections read included, record faster and so hold it
-      # up more steadily, never less.
+      # the rate up with no break. That type's other writers record faster and
+      # so hold it up more steadily, never less: a section id Plex's
+      # rating-key rule refuses records twice a minute, once on the 1m
+      # providers refresh and once on the 1m sections read.
       # library_walk errors once an hour at most, and
       # PlexExporterLibraryWalkStale covers a walk that stops completing.
       # history_fetch records on a bootstrap backoff that doubles from 5m to
@@ -108,7 +111,7 @@ groups:
       # attempts, at 0, 5m, 15m and 35m, do not: they hold the rate up with no
       # break, so a failing bootstrap pages here at 31m, which
       # promql_test.yaml pins.
-      - alert: PlexExporterCollectionErrorsSustained
+      - alert: PlexExporterCollectionErrors
         expr: >
           sum by (job, instance, type) (
             rate(plex_exporter_errors_total{type!~"updater_fetch|prefs_fetch"}[20m])

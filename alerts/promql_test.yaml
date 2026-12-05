@@ -116,7 +116,7 @@ tests:
         values: '0x60'
     alert_rule_test:
       - eval_time: 35m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts:
           - exp_labels:
               severity: warning
@@ -140,13 +140,13 @@ tests:
         values: '0+0x9 1+0x60'
     alert_rule_test:
       - eval_time: 20m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
       - eval_time: 41m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
       - eval_time: 55m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
 
   # The rule counts per exporter, so one error at each of two exporters is not
@@ -160,13 +160,13 @@ tests:
         values: '0x50 1x60'
     alert_rule_test:
       - eval_time: 80m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
 
   # The two 15m reads, the updater check and the preferences read, step their
   # counter once per 15m, so a permanent fault on either puts three errors in
-  # the window. This is the case the counting rule exists for, and the only
-  # one of the two rules it belongs to: the sustained rule's matcher excludes
+  # the window. This is the case the route-read rule exists for, and the only
+  # one of the two rules it belongs to: the collection rule's matcher excludes
   # both types.
   - name: an error once every 15m fires the rule
     interval: 1m
@@ -175,7 +175,7 @@ tests:
         values: '0x14 1x14 2x14 3x14 4x14 5x14 6x14'
     alert_rule_test:
       - eval_time: 50m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: &prefs_fetch_firing
           - exp_labels:
               severity: warning
@@ -190,21 +190,21 @@ tests:
                 causes are a Plex API change after a server upgrade or an auth
                 issue.
       - eval_time: 75m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: *prefs_fetch_firing
       - eval_time: 100m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: *prefs_fetch_firing
       - eval_time: 50m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 100m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
   # The fast end of the split. sessions_fetch records once per 5-second poll,
   # so two errors are ten seconds of fault. Neither rule may page for it: the
-  # counting rule does not hold the type, and the sustained rule's rate falls
+  # route-read rule does not hold the type, and the collection rule's rate falls
   # back to zero 15m after the last error, well short of its 30m `for`.
   - name: two errors ten seconds apart on a fast read fire neither rule
     interval: 5s
@@ -213,38 +213,38 @@ tests:
         values: '0 1 2x900'
     alert_rule_test:
       - eval_time: 11m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
       - eval_time: 35m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
       - eval_time: 50m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
       - eval_time: 11m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 35m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 50m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
 
-  # A fast read that keeps failing is the case the sustained rule exists for.
+  # A fast read that keeps failing is the case the collection rule exists for.
   # The watch-history read runs every 5m, so a permanent fault on it holds the
   # 15m rate above zero without a break and pages after the 30m `for`.
-  - name: a five-minute read failing without a break fires the sustained rule
+  - name: a five-minute read failing without a break fires the collection rule
     interval: 1m
     input_series:
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="history_fetch"}'
         values: '0+0x4 1+0x4 2+0x4 3+0x4 4+0x4 5+0x4 6+0x4 7+0x4 8+0x4 9+0x4 10+0x4 11+0x4 12+0x4 13+0x4 14+0x4'
     alert_rule_test:
       - eval_time: 25m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 45m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts:
           - exp_labels:
               severity: warning
@@ -259,7 +259,7 @@ tests:
                 usual causes are a Plex API change after a server upgrade or an
                 auth issue.
       - eval_time: 45m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
 
   # A read erroring once an hour cannot hold the 15m rate up for 30m, so the
@@ -272,32 +272,32 @@ tests:
         values: '0+0x59 1+0x59 2+0x59 3+0x59'
     alert_rule_test:
       - eval_time: 90m
-        alertname: PlexExporterCollectionErrorsSustained
-        exp_alerts: []
-      - eval_time: 150m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 150m
         alertname: PlexExporterCollectionErrors
         exp_alerts: []
+      - eval_time: 150m
+        alertname: PlexExporterRouteReadErrors
+        exp_alerts: []
 
-  # The slowest read on the sustained rule, and the one the window is sized
+  # The slowest read on the collection rule, and the one the window is sized
   # for. The item-count read runs when 15m have passed under a 5-second tick,
   # so its errors land 15m05s apart, which the 20m window still spans: the
   # rate never reads zero between two passes, the 30m `for` runs once, and the
   # page lands about an hour after the first failure. A window as long as the
   # cadence would read zero once per pass and restart the `for` for ever.
-  - name: a count read failing on every 15m pass fires the sustained rule
+  - name: a count read failing on every 15m pass fires the collection rule
     interval: 5s
     input_series:
       - series: 'plex_exporter_errors_total{job="plex-exporter", instance="exporter:9594", type="library_items"}'
         values: '0+0x180 1+0x180 2+0x180 3+0x180 4+0x180 5+0x180 6+0x180 7+0x180'
     alert_rule_test:
       - eval_time: 45m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 60m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: &library_items_firing
           - exp_labels:
               severity: warning
@@ -312,10 +312,10 @@ tests:
                 usual causes are a Plex API change after a server upgrade or an
                 auth issue.
       - eval_time: 75m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: *library_items_firing
       - eval_time: 75m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
 
   # The history bootstrap's backoff, which this rule's comment and
@@ -333,10 +333,10 @@ tests:
         values: '0 1+0x4 2+0x9 3+0x19 4+0x39 5+0x9'
     alert_rule_test:
       - eval_time: 30m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 32m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts:
           - exp_labels:
               severity: warning
@@ -351,13 +351,13 @@ tests:
                 usual causes are a Plex API change after a server upgrade or an
                 auth issue.
       - eval_time: 60m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 85m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 32m
-        alertname: PlexExporterCollectionErrors
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
 
   # One failed pass is one error and no fault to page on, so the rate falls
@@ -369,13 +369,13 @@ tests:
         values: '0 1 1x100'
     alert_rule_test:
       - eval_time: 30m
-        alertname: PlexExporterCollectionErrorsSustained
-        exp_alerts: []
-      - eval_time: 60m
-        alertname: PlexExporterCollectionErrorsSustained
+        alertname: PlexExporterCollectionErrors
         exp_alerts: []
       - eval_time: 60m
         alertname: PlexExporterCollectionErrors
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: PlexExporterRouteReadErrors
         exp_alerts: []
 
   - name: dropped sessions fire the session map rule until 15m pass without a drop

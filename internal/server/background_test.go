@@ -66,7 +66,8 @@ func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
 
 // What ended a read decides whether it counts, not when the check ran: a
 // fault that answers as the caller's context ends must still reach
-// PlexExporterCollectionErrors, or an operator sees no sign of it.
+// PlexExporterRouteReadErrors or PlexExporterCollectionErrors, or an operator
+// sees no sign of it.
 func TestCallerEnded(t *testing.T) {
 	live, liveCancel := context.WithCancel(t.Context())
 	t.Cleanup(liveCancel)
@@ -74,6 +75,8 @@ func TestCallerEnded(t *testing.T) {
 	cancel()
 	expired, expiredCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	t.Cleanup(expiredCancel)
+	budget, budgetCancel := context.WithTimeoutCause(t.Context(), -time.Second, errBackgroundBudget)
+	t.Cleanup(budgetCancel)
 	read := func(cause error) error { return fmt.Errorf("plex GET /updater/status: %w", cause) }
 	for _, tc := range []struct {
 		name  string
@@ -85,6 +88,7 @@ func TestCallerEnded(t *testing.T) {
 		{"the caller cancelled the refresh", cancelled, read(context.Canceled), true},
 		{"the caller's context expired", expired, read(context.DeadlineExceeded), true},
 		{"the read missed its own deadline", live, read(context.DeadlineExceeded), false},
+		{"the background budget ended while the transport waited to retry", budget, read(context.DeadlineExceeded), false},
 		{"Plex answered 500 as the caller's context ended", expired, read(&plexapi.StatusError{Code: 500, Status: "500 Internal Server Error", Path: "/updater/status"}), false},
 		{"the body did not decode as the caller's context ended", expired, read(&json.SyntaxError{}), false},
 	} {
@@ -531,7 +535,7 @@ func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
 }
 
 // PlexExporterLibraryScanOverdue joins on the scan-interval series, so that
-// series must still publish when PlexExporterCollectionErrors reaches an
+// series must still publish when PlexExporterRouteReadErrors reaches an
 // operator for the failing preferences read that withheld it. The constant
 // and the rule file have no other link.
 func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
@@ -539,9 +543,9 @@ func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
 	}
-	rule := regexp.MustCompile(`(?s)- alert: PlexExporterCollectionErrors\n.*?\[(\d+)m\]\)\s*\)\s*>= (\d+)\s*\n\s*for: (\d+)m`).FindStringSubmatch(string(raw))
+	rule := regexp.MustCompile(`(?s)- alert: PlexExporterRouteReadErrors\n.*?\[(\d+)m\]\)\s*\)\s*>= (\d+)\s*\n\s*for: (\d+)m`).FindStringSubmatch(string(raw))
 	if rule == nil {
-		t.Fatal("Setup: no PlexExporterCollectionErrors increase window, threshold and for: in alerts/promql.yaml")
+		t.Fatal("Setup: no PlexExporterRouteReadErrors increase window, threshold and for: in alerts/promql.yaml")
 	}
 	nums := make([]int, 3)
 	for i, s := range rule[1:] {

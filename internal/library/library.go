@@ -113,8 +113,7 @@ func Build(providers *plexapi.MediaProviders, prevItems map[string]int64) (libs 
 // reached, returning the (possibly unchanged) slice and 1 when a refused id
 // is the reason it was dropped. The id reaches CountSectionItems and
 // WalkSectionItems as a plexapi.RatingKey, so its Validate is the one check.
-// The cap's own drops are counted by plex_library_walk_skipped_libraries and
-// are not a refusal.
+// A drop for the cap is not a refusal and is not counted in refused.
 func appendLibrary(libs []Library, lib *Library) (kept []Library, refused int) {
 	if !IsType(lib.Type) {
 		return libs, 0

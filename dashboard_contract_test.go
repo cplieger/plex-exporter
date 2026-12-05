@@ -1038,8 +1038,8 @@ func TestDashboard_attention_tiles_wait_out_their_rules_for(t *testing.T) {
 		}
 		ruleFor[m[1]] = minutes
 	}
-	if minutes, ok := ruleFor["PlexExporterCollectionErrors"]; !ok || minutes != 0 {
-		t.Fatalf("Setup: PlexExporterCollectionErrors for = %dm, present %v, want 0m", minutes, ok)
+	if minutes, ok := ruleFor["PlexExporterRouteReadErrors"]; !ok || minutes != 0 {
+		t.Fatalf("Setup: PlexExporterRouteReadErrors for = %dm, present %v, want 0m", minutes, ok)
 	}
 	_, panels := loadDashboard(t)
 	for _, it := range attentionTiles(t) {

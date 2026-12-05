@@ -18,19 +18,19 @@ import (
 // alerts/promql.yaml still holds it, or to why it was removed. Dropping a
 // rule is then a decision written here, never an accident of an edit.
 var releasedAlerts = map[string]string{
-	"PlexExporterTargetDown":                "",
-	"PlexExporterTargetAbsent":              "",
-	"PlexExporterAPIUnreachable":            "",
-	"PlexExporterSessionPollFailing":        "",
-	"PlexExporterCollectionErrors":          "",
-	"PlexExporterCollectionErrorsSustained": "",
-	"PlexExporterLibraryItemsCollapsed":     "",
-	"PlexExporterLibraryWalkStale":          "",
-	"PlexExporterLibraryScanOverdue":        "",
-	"PlexExporterScanScheduleUnknown":       "",
-	"PlexExporterSessionMapFull":            "",
-	"PlexExporterRefreshIncomplete":         "",
-	"PlexExporterFatalError":                "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",
+	"PlexExporterTargetDown":            "",
+	"PlexExporterTargetAbsent":          "",
+	"PlexExporterAPIUnreachable":        "",
+	"PlexExporterSessionPollFailing":    "",
+	"PlexExporterRouteReadErrors":       "",
+	"PlexExporterCollectionErrors":      "",
+	"PlexExporterLibraryItemsCollapsed": "",
+	"PlexExporterLibraryWalkStale":      "",
+	"PlexExporterLibraryScanOverdue":    "",
+	"PlexExporterScanScheduleUnknown":   "",
+	"PlexExporterSessionMapFull":        "",
+	"PlexExporterRefreshIncomplete":     "",
+	"PlexExporterFatalError":            "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",
 }
 
 var alertLine = regexp.MustCompile(`(?m)^\s*- alert: (\S+)$`)
@@ -162,9 +162,9 @@ func ruleSelectsType(t *testing.T, expr, typ string) bool {
 // no longer emits leaves its rule watching a label nothing publishes, which a
 // rename produces and nothing else here would catch.
 func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
-	const counting, sustained = "PlexExporterCollectionErrors", "PlexExporterCollectionErrorsSustained"
+	const routeRead, collection = "PlexExporterRouteReadErrors", "PlexExporterCollectionErrors"
 	exprs := ruleExprs(t, "alerts/promql.yaml")
-	for _, name := range []string{counting, sustained} {
+	for _, name := range []string{routeRead, collection} {
 		if _, ok := exprs[name]; !ok {
 			t.Fatalf("Setup: %s missing from alerts/promql.yaml", name)
 		}
@@ -174,7 +174,7 @@ func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 	}
 	for _, typ := range metrics.ErrorTypes {
 		var by []string
-		for _, name := range []string{counting, sustained} {
+		for _, name := range []string{routeRead, collection} {
 			if ruleSelectsType(t, exprs[name], typ) {
 				by = append(by, name)
 			}
@@ -183,7 +183,7 @@ func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 			t.Errorf("type %q is selected by %v, want exactly one of the two collection rules", typ, by)
 		}
 	}
-	for _, name := range []string{counting, sustained} {
+	for _, name := range []string{routeRead, collection} {
 		m := typeSelector.FindStringSubmatch(exprs[name])
 		if m == nil {
 			t.Fatalf("Setup: no type matcher in %q", exprs[name])
@@ -193,5 +193,25 @@ func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 				t.Errorf("%s names type %q, which metrics.ErrorTypes does not hold", name, listed)
 			}
 		}
+	}
+}
+
+// PlexExporterCollectionErrors is a name releases have already shipped, so an
+// Alertmanager route, inhibition or silence holding it lives in operator
+// configs this repo does not ship and cannot update. It keeps the negating
+// selector for that reason: every type it carried before the narrow rule was
+// split out still matches it, and the narrow rule takes the new name.
+func TestAlerts_the_shipped_collection_rule_keeps_the_negating_selector(t *testing.T) {
+	const released = "PlexExporterCollectionErrors"
+	expr, ok := ruleExprs(t, "alerts/promql.yaml")[released]
+	if !ok {
+		t.Fatalf("Setup: %s missing from alerts/promql.yaml", released)
+	}
+	m := typeSelector.FindStringSubmatch(expr)
+	if m == nil {
+		t.Fatalf("Setup: no type matcher in %q", expr)
+	}
+	if m[1] != "!~" {
+		t.Errorf("%s selects type%s%q, want the negating selector so every type it already carried keeps reaching it", released, m[1], m[2])
 	}
 }

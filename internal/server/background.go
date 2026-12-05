@@ -131,17 +131,24 @@ func (s *Server) refreshBackground(outer context.Context) {
 	}
 }
 
-// callerEnded reports whether err is the context the caller owns ending this
-// read rather than a fault, so a read that missed its own deadline and any
-// answer Plex sent still count. backgroundBudget's end is a fault too and
-// reads as one without an arm here: net/http reports a cancellation's
-// context.Cause, so errBackgroundBudget reaches err in place of
-// context.DeadlineExceeded. A site returns on it before publishing anything
-// and before stamping its due clock, or a read that reached no server
-// withdraws series and defers its own retry a cadence.
+// callerEnded reports whether the context the caller owns ended this read
+// rather than a fault, so a read that missed its own deadline and any answer
+// Plex sent still count. The verdict comes from outer's cause, not the
+// error's identity: backgroundBudget's end is a fault too, and reaches err as
+// errBackgroundBudget or, when it lands while the retrying transport waits,
+// as a bare context.DeadlineExceeded. A site returns on it before publishing
+// anything and before stamping its due clock, or a read that reached no
+// server withdraws series and defers its own retry a cadence.
 func callerEnded(outer context.Context, err error) bool {
-	return errors.Is(err, context.Canceled) ||
-		(errors.Is(err, context.DeadlineExceeded) && outer.Err() != nil)
+	if outer.Err() == nil {
+		return false
+	}
+	if !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, context.DeadlineExceeded) &&
+		!errors.Is(err, errBackgroundBudget) {
+		return false
+	}
+	return !errors.Is(context.Cause(outer), errBackgroundBudget)
 }
 
 func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc, bool) {
