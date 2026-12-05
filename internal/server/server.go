@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/textsafe"
@@ -686,16 +687,17 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 // fetchSessionMedia fetches each work item's library metadata concurrently
 // (at most 4 in flight), keyed by work index, under its own
 // sessionFetchDeadline. Every error leaves that index unset and records
-// metadata_fetch, except ctx ending, which callerEnded owns, and that
-// deadline being spent, which records once for the pass; the caller still
-// applies session state without library labels. A session already carrying
-// metadata for its current rating key is skipped (MediaMeta is immutable per
-// key), so applySessionUpdate keeps the cached MediaMeta.
+// metadata_fetch, except ctx ending, which callerEnded owns, and the reads
+// that deadline cut short, which record once for the pass and nothing when
+// it cut none. The caller still applies session state without library
+// labels. A session already carrying metadata for its current rating key is
+// skipped: MediaMeta is immutable per key.
 func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*plexapi.Item {
 	outer := ctx
 	ctx, cancel := context.WithTimeout(ctx, sessionFetchDeadline)
 	defer cancel()
 	results := make([]*plexapi.Item, len(work))
+	var deadlineHit atomic.Bool
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(min(4, len(work)))
 	for i, w := range work {
@@ -704,19 +706,24 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 		}
 		g.Go(func() error {
 			item, err := s.Client.Metadata(gctx, plexapi.RatingKey(w.sess.RatingKey))
-			if err != nil {
-				if !callerEnded(outer, err) && ctx.Err() == nil {
-					slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
-					s.recordError("metadata_fetch")
-				}
-				return nil
+			switch {
+			case err == nil:
+				results[i] = item
+			case callerEnded(outer, err):
+				// The caller leaving is not Plex failing, and callerEnded owns it.
+			case ctx.Err() != nil:
+				// One spent deadline is one fault however many reads were behind
+				// it, so the arm after Wait records for all of them at once.
+				deadlineHit.Store(true)
+			default:
+				slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
+				s.recordError("metadata_fetch")
 			}
-			results[i] = item
 			return nil
 		})
 	}
 	_ = g.Wait()
-	if ctx.Err() != nil && outer.Err() == nil {
+	if deadlineHit.Load() && outer.Err() == nil {
 		slog.Warn("session poll: metadata fetch deadline spent", "deadline", sessionFetchDeadline)
 		s.recordError("metadata_fetch")
 	}

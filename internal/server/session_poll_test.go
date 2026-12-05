@@ -914,3 +914,35 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 		t.Errorf("metadata_fetch errors = %v, want 1: three reads behind one spent deadline are one fault, not three failed reads", n)
 	}
 }
+
+// The deadline counts for the reads it cut short, so a pass it cut none of
+// owes the counter nothing: every session here already carries metadata for
+// its rating key, so no read is issued and the clock alone is left. Guarding
+// the arm on the context instead counts a fault no read suffered.
+func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("read of %s: the session's metadata is already cached", r.URL.Path)
+	}))
+	defer ts.Close()
+
+	saved := sessionFetchDeadline
+	sessionFetchDeadline = time.Nanosecond
+	t.Cleanup(func() { sessionFetchDeadline = saved })
+
+	srv := New(newTestClient(t, ts))
+	sess := &plexapi.Item{SessionKey: "s1", RatingKey: "700", Type: "movie"}
+	srv.Sessions.Update("s1", sessions.StatePlaying, sess, &plexapi.Item{RatingKey: "700", Title: "Film"})
+	srv.Sessions.UpdateLibraryLabels("s1", func(ss *sessions.Session) { ss.LibName = "Movies" })
+
+	srv.fetchSessionMedia(t.Context(), []sessionWork{{
+		sess:      sess,
+		state:     sessions.StatePlaying,
+		keyUsable: true,
+	}})
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["metadata_fetch"]; n != 0 {
+		t.Errorf("metadata_fetch errors = %v, want 0: the deadline cut no read short", n)
+	}
+}
