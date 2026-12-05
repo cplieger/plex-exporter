@@ -178,7 +178,8 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 	s.refreshBandwidth(ctx)
 	// The caller's context, not the budget: each background read classifies
 	// its own failure against it, so a budget that ends first would turn a
-	// hanging Plex into a read recorded nowhere.
+	// hanging Plex into a read recorded nowhere. backgroundBudget owns the
+	// bound the pass keeps.
 	s.refreshBackground(outerCtx)
 	return nil
 }

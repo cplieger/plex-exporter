@@ -26,6 +26,19 @@ const (
 // shorten the hang case.
 var backgroundDeadline = 10 * time.Second
 
+// backgroundBudget bounds one refreshBackground pass, a var so a test can
+// shorten it. Startup refreshes before the listener binds, so this plus
+// refreshBudget, 75s, is the worst case to a served /metrics against the
+// 105s the healthcheck calls unhealthy. It sits under the four deadlines
+// summed, so a Plex slow enough to spend it has the reads it has not reached
+// record their own types, and a hang ahead of the activities read spaces two
+// activitiesAt stamps by 85.5s at worst, inside activitiesStaleAfter.
+var backgroundBudget = 30 * time.Second
+
+// errBackgroundBudget is the cause backgroundBudget's end carries into the
+// read's error, which is what tells it from the caller's context ending.
+var errBackgroundBudget = errors.New("background read budget spent")
+
 // activitiesStaleAfter is how long the last good activities answer is
 // published as current; it outlasts one failed read.
 const activitiesStaleAfter = 3 * activitiesInterval
@@ -90,7 +103,9 @@ var backgroundReads = []backgroundRead{
 
 // refreshBackground runs whichever of the background reads are due. Each has
 // its own deadline and error type and never fails the caller's refresh.
-func (s *Server) refreshBackground(ctx context.Context) {
+func (s *Server) refreshBackground(outer context.Context) {
+	ctx, cancel := context.WithTimeoutCause(outer, backgroundBudget, errBackgroundBudget)
+	defer cancel()
 	now := time.Now()
 	s.mu.Lock()
 	due := make([]bool, len(backgroundReads))
@@ -108,9 +123,12 @@ func (s *Server) refreshBackground(ctx context.Context) {
 
 // callerEnded reports whether err is the context the caller owns ending this
 // read rather than a fault, so a read that missed its own deadline and any
-// answer Plex sent still count. A site returns on it before publishing
-// anything and before stamping its due clock, or a read that reached no
-// server withdraws series and defers its own retry a cadence.
+// answer Plex sent still count. backgroundBudget's end is a fault too and
+// reads as one without an arm here: net/http reports a cancellation's
+// context.Cause, so errBackgroundBudget reaches err in place of
+// context.DeadlineExceeded. A site returns on it before publishing anything
+// and before stamping its due clock, or a read that reached no server
+// withdraws series and defers its own retry a cadence.
 func callerEnded(outer context.Context, err error) bool {
 	return errors.Is(err, context.Canceled) ||
 		(errors.Is(err, context.DeadlineExceeded) && outer.Err() != nil)
@@ -342,6 +360,8 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		publish, unknown = true, true
 		unknownCause, unknownArgs = "server preferences route not served", []any{"error", err}
 	case err != nil:
+		// /:/prefs is a route call, so the only unknown answer it can carry is
+		// the code-200 kind the library reports permanent: no transient gate.
 		slog.Warn("server preferences unavailable", "error", err)
 		s.recordError("prefs_fetch")
 	default:

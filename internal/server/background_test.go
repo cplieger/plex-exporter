@@ -1006,6 +1006,30 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 	}
 }
 
+// Startup runs Refresh synchronously before the listener binds, so one
+// background pass is bounded whatever Plex does: a hang spends
+// backgroundBudget instead of running each read's own deadline in turn. The
+// budget's end is a fault and not the caller going away, so the read it cut
+// records its type rather than going silent.
+func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
+	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
+	backgroundBudget, backgroundDeadline = 200*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/library/sections")
+	start := time.Now()
+	srv.refreshBackground(t.Context())
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("refreshBackground() ran %v on a hanging Plex, want it inside the %v budget: the listener binds after it", elapsed, backgroundBudget)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
+		t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
+	}
+}
+
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 	fp := newFakePlex()
 	fp.sections = twoSections
