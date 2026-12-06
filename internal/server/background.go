@@ -129,11 +129,14 @@ func (s *Server) refreshBackground(outer context.Context) {
 	defer cancel()
 	now := time.Now()
 	s.mu.Lock()
-	cadences := make([]time.Duration, len(backgroundReads))
+	cadences := make([]float64, len(backgroundReads))
 	due := make([]int, 0, len(backgroundReads))
 	for i, r := range backgroundReads {
 		if since := now.Sub(r.last(&s.background)); since >= r.every {
-			cadences[i], due = since/r.every, append(due, i)
+			// Ratio, not integer quotient, which floors reads inside one
+			// cadence to one key; cross-multiplying overflows the saturated
+			// gap an unset due clock gives now.Sub.
+			cadences[i], due = float64(since)/float64(r.every), append(due, i)
 		}
 	}
 	s.mu.Unlock()

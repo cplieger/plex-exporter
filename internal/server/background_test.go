@@ -1121,41 +1121,82 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 // the scan-schedule pair or moves prefs_fetch, which docs/monitoring.md tells
 // an operator to read first.
 func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *testing.T) {
+	// How many of its own cadences each 15-minute read stands past due while
+	// the short reads stand one past. Below two, an order counted in whole
+	// cadences ties the pair with them and the table order decides.
+	for _, overdue := range []float64{3, 1.9} {
+		t.Run(fmt.Sprintf("%.1f cadences past due", overdue), func(t *testing.T) {
+			savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
+			backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
+			t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
+			fp := newFakePlex()
+			srv := newWalkServer(t, fp, movies)
+			srv.Pace = pacer.New(time.Millisecond)
+			hangs(t, fp, "/library/sections")
+			const passes = 3
+			before := time.Now()
+			for range passes {
+				// A Plex answering the two short-cadence reads slower than
+				// their own cadence: every pass finds both due again.
+				now := time.Now()
+				srv.mu.Lock()
+				srv.background.lastSections = now.Add(-sectionsInterval)
+				srv.background.lastActivities = now.Add(-activitiesInterval)
+				if srv.background.lastUpdater.IsZero() {
+					srv.background.lastUpdater = now.Add(-time.Duration(overdue * float64(updaterInterval)))
+					srv.background.lastPrefs = now.Add(-time.Duration(overdue * float64(prefsInterval)))
+				}
+				srv.mu.Unlock()
+				srv.refreshBackground(t.Context())
+			}
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if n := srv.ErrorCounts["sections_fetch"]; n == 0 {
+				t.Fatal("sections_fetch errors = 0: the hanging read never spent the budget, so no pass had to choose an order")
+			}
+			for name, at := range map[string]time.Time{
+				"lastUpdater": srv.background.lastUpdater,
+				"lastPrefs":   srv.background.lastPrefs,
+			} {
+				if !at.After(before) {
+					t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
+				}
+			}
+		})
+	}
+}
+
+// Every due clock is unset on the startup pass, so now.Sub saturates and the
+// four reads rank by inverse cadence, which puts the two 15-minute reads
+// last. The budget a hanging short read spends cuts them, and the contract is
+// that the pass after reaches both.
+func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *testing.T) {
 	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
 	backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
 	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
 	fp := newFakePlex()
 	srv := newWalkServer(t, fp, movies)
 	srv.Pace = pacer.New(time.Millisecond)
-	hangs(t, fp, "/library/sections")
-	const passes = 3
+	hangs(t, fp, "/activities")
 	before := time.Now()
-	for range passes {
-		// A Plex answering the two short-cadence reads slower than their own
-		// cadence: every pass finds both due again, one cadence over, while the
-		// 15-minute reads stand three cadences over.
-		now := time.Now()
-		srv.mu.Lock()
-		srv.background.lastSections = now.Add(-2 * sectionsInterval)
-		srv.background.lastActivities = now.Add(-2 * activitiesInterval)
-		if srv.background.lastUpdater.IsZero() {
-			srv.background.lastUpdater = now.Add(-3 * updaterInterval)
-			srv.background.lastPrefs = now.Add(-3 * prefsInterval)
+	srv.refreshBackground(t.Context())
+	srv.mu.Lock()
+	updater, prefs := srv.background.lastUpdater, srv.background.lastPrefs
+	srv.mu.Unlock()
+	for name, at := range map[string]time.Time{"lastUpdater": updater, "lastPrefs": prefs} {
+		if !at.IsZero() {
+			t.Fatalf("%s = %v after the startup pass, want the zero time: /activities hangs, so the pass spends its budget before either read", name, at)
 		}
-		srv.mu.Unlock()
-		srv.refreshBackground(t.Context())
 	}
+	srv.refreshBackground(t.Context())
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	if n := srv.ErrorCounts["sections_fetch"]; n == 0 {
-		t.Fatal("sections_fetch errors = 0: the hanging read never spent the budget, so no pass had to choose an order")
-	}
 	for name, at := range map[string]time.Time{
 		"lastUpdater": srv.background.lastUpdater,
 		"lastPrefs":   srv.background.lastPrefs,
 	} {
 		if !at.After(before) {
-			t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
+			t.Errorf("%s = %v, unstamped after the second pass: a read the startup budget cuts is delayed one pass, not retired", name, at)
 		}
 	}
 }
