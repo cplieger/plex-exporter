@@ -6904,7 +6904,7 @@
         "spec": {
           "id": 155,
           "title": "Failed reads in ${span} ${spanunit}",
-          "description": "Shows when the PlexExporterRouteReadErrors or PlexExporterCollectionErrors alert fired at any point in the selected time range, for any exporter. The first counts at least two failed updater or preferences reads in 45 minutes, the second a read of one other type that kept failing for 30 minutes without a break. The figure is every failed read in the range, and can be 0 when a short range catches only the end of an alert. Failed reads by type on Exporter health says which part of the dashboard is affected, and also lists the odd failure, such as one during a Plex restart, which does not show here. Without the alert rules from alerts/promql.yaml, the tile shows when their condition held in the range.",
+          "description": "Shows when the PlexExporterRouteReadErrors or PlexExporterCollectionErrors alert fired at any point in the selected time range, for any exporter, and checks their condition itself where the alerts/promql.yaml rules are not loaded. The first counts at least two failed updater or preferences reads in 45 minutes, the second a read of one other type that kept failing for 30 minutes without a break. The figure is every failed read in the range, and can be 0 when a short range catches only the end of an alert. Failed reads by type on Exporter health says which part of the dashboard is affected, and also lists the odd failure, such as one during a Plex restart, which does not show here.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -8405,7 +8405,7 @@
         "spec": {
           "id": 162,
           "title": "Refresh incomplete",
-          "description": "Shows while the PlexExporterRefreshIncomplete alert fires for any exporter: more than three reads ran out of the refresh deadline in the last 15 minutes. Host CPU, Host memory and plex_transmit_bytes_total then go absent until a read answers again, while a library item count holds its previous value. The Plex server tile stays clear, and Refresh deadline misses on Exporter health names the fetch. A busy Plex server is the usual cause. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
+          "description": "Shows while the PlexExporterRefreshIncomplete alert fires for any exporter: more than three reads ran out of the refresh deadline in the last 15 minutes. Host CPU, Host memory and plex_transmit_bytes_total then go absent until a read answers again, while a library item count holds its previous value. The Plex server tile stays clear, Refresh deadline misses on Exporter health names the fetch, and a busy Plex server is the usual cause. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -8587,7 +8587,7 @@
         "spec": {
           "id": 143,
           "title": "Refresh deadline misses in ${span} ${spanunit}",
-          "description": "Reads that plex-exporter skipped in the selected range because the refresh ran out of its deadline, by fetch. Host resources feeds Host CPU and Host memory, and Bandwidth feeds plex_transmit_bytes_total, so a count on either means those gauges were absent until a read answered again. Library item counts feeds plex_library_items, which holds its previous value instead. The Refresh incomplete tile shows while it keeps happening. No misses in this range means every refresh finished in time, or plex-exporter was not scraped.",
+          "description": "Reads that plex-exporter skipped in the selected range because the refresh ran out of its deadline, by fetch. Host resources feeds Host CPU and Host memory, and Bandwidth feeds plex_transmit_bytes_total, so a count on either means those gauges were absent until a read answered again. Library item counts feeds plex_library_items, which holds its previous value instead, and the Refresh incomplete tile shows while it keeps happening. No misses in this range means every refresh finished in time, or plex-exporter was not scraped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
