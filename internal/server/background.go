@@ -226,6 +226,16 @@ func (s *Server) refreshSections(ctx context.Context) {
 }
 
 func (s *Server) refreshActivities(ctx context.Context) {
+	s.mu.Lock()
+	known := s.background.sectionsRead
+	s.mu.Unlock()
+	// A library task's labels come from the section list, and a published
+	// activity carrying none reads as a server-wide task, so wait for the
+	// first sections answer rather than publish that. lastActivities stays
+	// unstamped, so the next pass runs this read.
+	if !known {
+		return
+	}
 	outer := ctx
 	ctx, cancel, ok := s.paced(ctx)
 	if !ok {
