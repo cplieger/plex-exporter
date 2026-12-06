@@ -226,16 +226,6 @@ func (s *Server) refreshSections(ctx context.Context) {
 }
 
 func (s *Server) refreshActivities(ctx context.Context) {
-	s.mu.Lock()
-	known := s.background.sectionsRead
-	s.mu.Unlock()
-	// A library task's labels come from the section list, and a published
-	// activity carrying none reads as a server-wide task, so wait for the
-	// first sections answer rather than publish that. lastActivities stays
-	// unstamped, so the next pass runs this read.
-	if !known {
-		return
-	}
 	outer := ctx
 	ctx, cancel, ok := s.paced(ctx)
 	if !ok {
@@ -264,8 +254,10 @@ func (s *Server) refreshActivities(ctx context.Context) {
 }
 
 // mergeActivities maps Plex activities onto the bounded series set: a type
-// from a closed list, and a section id only when it is a known library.
-// Two activities on one series keep the larger progress.
+// from a closed list, and the labels of the library the activity names.
+// Two activities on one series keep the larger progress. An activity naming
+// a section the list cannot resolve is dropped, because empty labels are
+// what a task naming no library carries (docs/metrics.md).
 func mergeActivities(acts []plexapi.Activity, secs []section) map[activityKey]float64 {
 	types := make(map[string]string, len(secs))
 	for _, sec := range secs {
@@ -279,7 +271,12 @@ func mergeActivities(acts []plexapi.Activity, secs []section) map[activityKey]fl
 			continue
 		}
 		key := activityKey{typ: activityType(a.Type)}
-		if typ, known := types[a.LibrarySectionID]; known {
+		if a.LibrarySectionID != "" {
+			typ, known := types[a.LibrarySectionID]
+			if !known {
+				slog.Debug("activity dropped", "reason", "library section not in the section list")
+				continue
+			}
 			key.libType, key.libID = typ, a.LibrarySectionID
 		}
 		if prev, seen := out[key]; !seen || ratio > prev {

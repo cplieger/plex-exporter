@@ -434,9 +434,9 @@ func TestCollect_every_emitted_family_is_described(t *testing.T) {
 	fp.history = []historyRow{{RatingKey: "10", ViewedAt: time.Now().Unix()}}
 	srv := newWalkServer(t, fp, library.Library{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 1, ItemsKnown: true})
 	srv.Version, srv.ResourcesRead, srv.BandwidthRead = "1", true, true
-	// refreshActivities waits for the first sections answer, so the activity
-	// family lands on the pass after it.
-	srv.refreshBackground(t.Context())
+	// refreshActivities drops an activity naming a section the list cannot
+	// resolve, so the sections read lands before the background pass.
+	srv.refreshSections(t.Context())
 	srv.refreshBackground(t.Context())
 	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)

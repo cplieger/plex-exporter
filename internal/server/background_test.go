@@ -161,22 +161,61 @@ func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {
 
 // Every due clock is unset on the startup pass, so the four reads rank by
 // inverse cadence and /activities (30s) comes before /library/sections (60s).
-// An activity published without the section labels reads as a server-wide
-// task (docs/metrics.md), so the startup pass publishes none.
-func TestRefreshBackground_cold_start_waits_for_the_section_labels(t *testing.T) {
+// An activity published without its library labels reads as a server-wide
+// task (docs/metrics.md), so one naming a section the list cannot resolve
+// yet is dropped while a task naming no library publishes.
+func TestRefreshBackground_cold_start_drops_the_unresolved_library_task(t *testing.T) {
 	fp := newFakePlex()
 	fp.sections = twoSections
 	fp.activities = `{"MediaContainer":{"Activity":[
-		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`
+		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}},
+		{"uuid":"b","type":"butler.optimize","progress":10}]}}`
 	srv := newWalkServer(t, fp, movies, shows)
 	srv.refreshBackground(t.Context())
-	if got := series(t, srv, metrics.DescActivityProgress); len(got) != 0 {
-		t.Errorf("activity series on the startup pass = %+v, want none: the section labels are unread", got)
-	}
-	srv.refreshBackground(t.Context())
 	got := series(t, srv, metrics.DescActivityProgress)
-	if len(got) != 1 || got[0].labels["library_type"] != "movie" || got[0].labels["library_id"] != "1" {
-		t.Errorf("activity series on the pass after = %+v, want one task labelled movie/1", got)
+	if len(got) != 1 || got[0].labels["activity_type"] != "maintenance" || got[0].labels["library_id"] != "" {
+		t.Errorf("activity series on the startup pass = %+v, want only the task that names no library", got)
+	}
+	// The activities read answered, so its own clock is stamped and the scan
+	// publishes on the next due read, which has the sections answer.
+	srv.mu.Lock()
+	srv.background.lastActivities = time.Now().Add(-activitiesInterval)
+	srv.mu.Unlock()
+	srv.refreshBackground(t.Context())
+	if n := len(series(t, srv, metrics.DescActivityProgress)); n != 2 {
+		t.Errorf("activity series on the next due read = %d, want 2: the scan is labelled once the sections answer arrives", n)
+	}
+	scan, ok := valueOf(t, srv, metrics.DescActivityProgress, map[string]string{"activity_type": "scan", "library_type": "movie", "library_id": "1"})
+	if !ok || scan != 0.4 {
+		t.Errorf("scan progress labelled movie/1 on the next due read = %v (found %v), want 0.4", scan, ok)
+	}
+}
+
+// A sections read that succeeds carrying no usable row leaves the list
+// empty, so an activity naming a section has nothing to resolve against and
+// the labels it would publish read as a server-wide task.
+func TestRefreshBackground_publishes_no_task_the_section_list_cannot_resolve(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sections string
+	}{
+		{"a 200 carrying no rows", `{"MediaContainer":{}}`},
+		{"a 200 whose section key is not canonical", `{"MediaContainer":{"Directory":[
+			{"key":"/library/sections/1","title":"Movies","type":"movie"}]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newFakePlex()
+			fp.sections = tc.sections
+			fp.activities = `{"MediaContainer":{"Activity":[
+				{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`
+			srv := newWalkServer(t, fp, movies, shows)
+			for pass := 1; pass <= 2; pass++ {
+				srv.refreshBackground(t.Context())
+				if got := series(t, srv, metrics.DescActivityProgress); len(got) != 0 {
+					t.Errorf("activity series on pass %d = %+v, want none: an unresolved section publishes no task", pass, got)
+				}
+			}
+		})
 	}
 }
 
@@ -215,11 +254,6 @@ func TestRefreshActivities_failed_reads_stop_publishing_the_last_answer(t *testi
 // holds the other half, that a hang past the read's own deadline counts.
 func TestRefreshActivities_ended_context_records_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
-	// Without a sections answer refreshActivities returns before the read,
-	// so the guard this test pins would never run.
-	srv.mu.Lock()
-	srv.background.sectionsRead = true
-	srv.mu.Unlock()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	srv.refreshActivities(ctx)
@@ -287,12 +321,8 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 			defer close(release)
 			srv := New(newTestClient(t, ts))
 			srv.Pace = nil
-			// refreshActivities waits for the first sections answer, so
-			// /activities is read on the pass after it.
-			for range 2 {
-				if err := srv.Refresh(t.Context()); err != nil {
-					t.Fatalf("Refresh() error = %v, want nil", err)
-				}
+			if err := srv.Refresh(t.Context()); err != nil {
+				t.Fatalf("Refresh() error = %v, want nil", err)
 			}
 			srv.mu.Lock()
 			n := srv.ErrorCounts["activities_fetch"]
@@ -1015,12 +1045,6 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	defer close(release)
 	srv := New(newTestClient(t, ts))
 	srv.Pace = nil
-	// refreshActivities waits for the first sections answer, which a running
-	// process has and a fresh Server does not; without it the activities read
-	// this enumerates never runs.
-	srv.mu.Lock()
-	srv.background.sectionsRead = true
-	srv.mu.Unlock()
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 	}
@@ -1115,13 +1139,14 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 // budget's end is a fault and not the caller going away, so the read it cut
 // records its type, while the reads it never reached record nothing and keep
 // their due clocks. The pacer carries that second half, so this runs the
-// configuration Server.New builds. /library/sections is the hog: every due
-// clock is unset and refreshActivities waits for its first answer.
+// configuration Server.New builds: /activities (30s) takes the first slot,
+// /library/sections (60s) hangs on the next, and the 15-minute reads wait.
 func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
 	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
-	backgroundBudget, backgroundDeadline = 200*time.Millisecond, 2*time.Second
+	backgroundBudget, backgroundDeadline = pacer.DefaultInterval+200*time.Millisecond, 2*time.Second
 	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
 	fp := newFakePlex()
+	fp.activities = `{"MediaContainer":{}}`
 	srv := newWalkServer(t, fp, movies)
 	srv.Pace = pacer.New(pacer.DefaultInterval)
 	hangs(t, fp, "/library/sections")
@@ -1135,15 +1160,20 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
 		t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
 	}
-	for _, typ := range []string{"activities_fetch", "updater_fetch", "prefs_fetch"} {
+	if n := srv.ErrorCounts["activities_fetch"]; n != 0 {
+		t.Errorf("activities_fetch errors = %v, want 0: the read that took the first slot answered", n)
+	}
+	if srv.background.lastActivities.IsZero() {
+		t.Error("lastActivities = the zero time, want it stamped: the pass reached that read before the budget went")
+	}
+	for _, typ := range []string{"updater_fetch", "prefs_fetch"} {
 		if n := srv.ErrorCounts[typ]; n != 0 {
 			t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
 		}
 	}
 	for name, at := range map[string]time.Time{
-		"lastActivities": srv.background.lastActivities,
-		"lastUpdater":    srv.background.lastUpdater,
-		"lastPrefs":      srv.background.lastPrefs,
+		"lastUpdater": srv.background.lastUpdater,
+		"lastPrefs":   srv.background.lastPrefs,
 	} {
 		if !at.IsZero() {
 			t.Errorf("%s = %v, want the zero time: a read the pass never reached is due on the next one", name, at)
@@ -1260,7 +1290,7 @@ func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 // an ErrRouteNotServed out of Refresh as an operator fault on that basis, so a
 // markered 404 on any optional read must leave the refresh healthy.
 func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
-	optional := []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections"}
+	optional := []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"}
 	var mu sync.Mutex
 	asked := map[string]bool{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1289,11 +1319,5 @@ func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
 		if !asked[path] {
 			t.Errorf("Refresh never read %s, so its 404 is unpinned here", path)
 		}
-	}
-	// /activities carries its library labels out of the sections answer, so a
-	// 404 there holds it back; its own 404 is pinned by
-	// TestRefresh_survives_a_failing_or_hanging_activities_read.
-	if asked["/activities"] {
-		t.Error("Refresh read /activities with /library/sections answering 404, so an activity would publish with no library labels")
 	}
 }

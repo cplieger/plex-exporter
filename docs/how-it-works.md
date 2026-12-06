@@ -13,7 +13,7 @@ The exporter polls Plex on four schedules:
 
 It also reads four background endpoints inside that 5-second refresh, whenever each is due. Each read has its own 10-second limit, and the background pass as a whole has 30 seconds. A pass reads whichever endpoints are due, the one furthest past its own schedule first, so a read it does not reach is left for the next pass. A failure never fails the refresh, but a slow answer holds the refresh up until it arrives or the limit passes:
 
-- Every 30 seconds, `/activities`, for the scans and analysis Plex is running. The first of these waits for `/library/sections` below, because a task's library labels come from that answer, so no task appears while that read keeps failing.
+- Every 30 seconds, `/activities`, for the scans and analysis Plex is running. A task's library labels come from `/library/sections` below, so a task naming a library that answer does not list stays unpublished rather than appearing as a server-wide one, while a task that names no library is published either way.
 - Every 60 seconds, `/library/sections`, for each library's last scan time.
 - Every 15 minutes, `/updater/status`, for whether a Plex update is out.
 - Every 15 minutes, `/:/prefs`, for how often Plex scans your libraries on its own.
