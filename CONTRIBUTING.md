@@ -13,6 +13,10 @@ The [shared rules](https://github.com/cplieger/.github/blob/main/CONTRIBUTING.md
 
 ## Releases
 
-Renaming or removing a metric or a label, or changing when a series appears, breaks the dashboards and alerts users built on it. Mark such a commit as breaking with `!`.
+Renaming or removing a metric or a label is breaking. Mark such a commit with `!`, because a consumer's query returns nothing where it returned data and no release note repairs a query that no longer matches.
+
+Changing when a series appears, changing a shipped alert expression or changing a dashboard variable is not breaking and takes no `!`, because the query still matches and a user who reloads the shipped `alerts/` and `grafana-dashboard.json` files is whole. Each of those changes owes a release-note line saying what to check after upgrading.
+
+This exporter has known deployments outside this repository, so a change in either group owes that line whether or not it owes a `!`.
 
 A change to `grafana-dashboard.json` takes `fix:` or `feat:`. Under `chore:` or `docs:` it replaces the dashboard's OCI artifact at the current version tags, and the GitHub Release keeps the old file.
