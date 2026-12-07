@@ -4,6 +4,8 @@ github.com/cplieger/go/health/v2 v2.0.0 h1:WHZiSYIyvmaFvkohJopPptEg9oW4QxRSV5HUx
 github.com/cplieger/go/health/v2 v2.0.0/go.mod h1:Dmp78r+0ZHF2xMfOQqZ7c5pBiZF1el3QhLHA1y9um2A=
 github.com/cplieger/go/httpclient v1.2.0 h1:E+lbIpiNkUkcq3fxdMDYn116cwx6tU1XWmn4mDdBGU0=
 github.com/cplieger/go/httpclient v1.2.0/go.mod h1:couTQSCNdgNwOotbaQREGcM4CjUKZJ4Bdb7FSkNwL8U=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.1 h1:EDGGnO5IHNnCQfVi5R/Sue4XNDYLgxc5Fn8ORCgrtGY=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.1/go.mod h1:BLnDE4CemSlSeaqH/cgRoEeK528ubwe4due7pWMHb9s=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.15 h1:Xg9kMenyDyMYYhLpO9g8nBSfImrxmLlX5WsO5HYC8/A=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.15/go.mod h1:9hLy9zR2SLEC/2SNIjcJNbqDFlS54THthyUQ5gIB3rk=
 github.com/cplieger/go/masked v1.0.0 h1:CwTyrN8Vwak5nrHPAT65WNVOZw/PwrwT8VPFlclOgoA=
