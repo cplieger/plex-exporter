@@ -16,7 +16,7 @@ import (
 
 	"github.com/cplieger/go/envx/v2"
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/measure/v2"
 	"github.com/cplieger/go/slogx"
