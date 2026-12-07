@@ -28,6 +28,6 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: cplieger/ci/.github/workflows/security-scan.yaml@ad7103ab6838f6acf7b6018f538052e60b98759d # v3
+    uses: cplieger/ci/.github/workflows/security-scan.yaml@afa1aeaec5cf0f04749dc0c9c1c211fe350ae940 # v3
     with:
       runner: ${{ vars.CI_RUNNER }}
