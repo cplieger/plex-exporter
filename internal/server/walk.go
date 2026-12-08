@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"iter"
 	"log/slog"
 	"slices"
@@ -19,7 +20,6 @@ import (
 // Bounds of the catalog walk.
 const (
 	maxWalkedLibraries = 32
-	maxWalkPages       = 1000
 	walkPageSize       = 500
 	walkDeadline       = 10 * time.Minute
 	walkInterval       = time.Hour
@@ -270,7 +270,7 @@ func (s *Server) showYear(ctx context.Context, key uint64) int {
 	it, err := s.Client.Metadata(ctx, plexapi.RatingKey(strconv.FormatUint(key, 10)))
 	if err != nil {
 		if ctx.Err() == nil {
-			s.RecordError("metadata_fetch")
+			s.recordError("metadata_fetch")
 		}
 		return 0
 	}
@@ -288,23 +288,22 @@ func walkType(libType string) int {
 	}
 }
 
-// pagedItems walks one library under the shared pace and the item budget.
+// pagedItems walks one library under the shared pace. The item limit is the
+// client's row cap (plex.NewClient); its stop is reported as errWalkLimit.
 func (s *Server) pagedItems(ctx context.Context, lib *library.Library) iter.Seq2[plexapi.Item, error] {
 	seq := s.Client.WalkSectionItems(ctx, plexapi.RatingKey(lib.ID), walkType(lib.Type), plexapi.Page{Size: walkPageSize}, s.wait)
 	return func(yield func(plexapi.Item, error) bool) {
-		n := 0
 		for it, err := range seq {
-			switch {
-			case err != nil:
+			if err != nil {
+				if ire, ok := errors.AsType[*plexapi.IncompleteReadError](err); ok && ire.Stop == plexapi.StopRowLimit {
+					err = fmt.Errorf("%w: %w", errWalkLimit, err)
+				}
 				yield(plexapi.Item{}, err)
 				return
-			case n == maxWalkPages*walkPageSize:
-				yield(plexapi.Item{}, errWalkLimit)
-				return
-			case !yield(it, nil):
+			}
+			if !yield(it, nil) {
 				return
 			}
-			n++
 		}
 	}
 }

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/plex-exporter/internal/history"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
@@ -78,19 +81,19 @@ func (s *Server) RunHistoryLoop(ctx context.Context) {
 	if s.History == nil {
 		return
 	}
-	s.History.Run(ctx, s.signalWalk, func() { s.RecordError("history_fetch") })
+	s.History.Run(ctx, s.signalWalk, func() { s.recordError("history_fetch") })
 }
 
-// RecordError increments the error counter for the given type. The type
+// recordError increments the error counter for the given type. The type
 // must be a member of metrics.ErrorTypes; unknown types are silently
 // dropped to preserve the Prometheus cardinality bound.
-func (s *Server) RecordError(typ string) {
+func (s *Server) recordError(typ string) {
 	s.mu.Lock()
 	s.recordErrorLocked(typ)
 	s.mu.Unlock()
 }
 
-// recordErrorLocked is RecordError for a caller already holding s.mu.
+// recordErrorLocked is recordError for a caller already holding s.mu.
 func (s *Server) recordErrorLocked(typ string) {
 	if !slices.Contains(metrics.ErrorTypes, typ) {
 		return
@@ -106,12 +109,19 @@ func (s *Server) recordErrorLocked(typ string) {
 // it on every 5s tick like identity/resources/bandwidth bought nothing.
 const providersRefreshInterval = time.Minute
 
-// Refresh polls Plex for server identity, library list, host resources,
-// and bandwidth. Called from startup and from RunRefreshLoop on a ticker.
-// The zero LastProvidersRefresh on the first call always fetches providers,
-// so startup's error classification still keys on that endpoint.
+// refreshBudget bounds the reads Refresh fails on; a var so a test can
+// shorten it.
+var refreshBudget = 45 * time.Second
+
+// Refresh polls Plex for server identity, library list, host resources and
+// bandwidth, from startup and from RunRefreshLoop on a ticker. The zero
+// LastProvidersRefresh on the first call always fetches providers, so
+// startup's error classification still keys on that endpoint. Only the
+// providers and identity reads fail the call; every other read degrades in
+// place. refreshBudget bounds those two, the statistics reads and the item
+// counts; refreshBackground owns the background reads' context and deadline.
 func (s *Server) Refresh(outerCtx context.Context) error {
-	ctx, cancel := context.WithTimeout(outerCtx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(outerCtx, refreshBudget)
 	defer cancel()
 
 	s.mu.Lock()
@@ -138,9 +148,16 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 			}
 		}
 
-		s.Libraries = library.Build(providers, prevItems)
+		libs, refused := library.Build(providers, prevItems)
+		s.Libraries = libs
 		s.LastProvidersRefresh = time.Now()
+		for range refused {
+			s.recordErrorLocked("library_items")
+		}
 		s.mu.Unlock()
+		if refused > 0 {
+			slog.Warn("media providers: library id plexapi refuses, section dropped", "count", refused)
+		}
 	}
 
 	s.mu.Lock()
@@ -168,7 +185,11 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 	// Resources + bandwidth are Plex Pass features and may 404.
 	s.refreshResources(ctx)
 	s.refreshBandwidth(ctx)
-	s.refreshBackground(ctx)
+	// The caller's context, not the budget: each background read classifies
+	// its own failure against it, so a budget that ends first would turn a
+	// hanging Plex into a read recorded nowhere. backgroundBudget owns the
+	// bound the pass keeps.
+	s.refreshBackground(outerCtx)
 	return nil
 }
 
@@ -202,7 +223,7 @@ func (o *refreshOutage) recovered(now time.Time) {
 // logged, so RunRefreshLoop logs only its recovery or a different error.
 // Call it before RunRefreshLoop starts.
 func (s *Server) StartDegraded(err error) {
-	s.RecordError("refresh")
+	s.recordError("refresh")
 	s.SetHTTPReachable(false)
 	s.outage = refreshOutage{since: time.Now(), lastErr: err.Error()}
 }
@@ -227,7 +248,7 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 func (s *Server) refreshTick(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil {
 		s.SetHTTPReachable(false)
-		s.RecordError("refresh")
+		s.recordError("refresh")
 		s.outage.failed(time.Now(), err)
 		return
 	}
@@ -260,35 +281,37 @@ func (s *Server) snapshotLibraries() []library.Library {
 // snapshot is the metric-visible state of Server at one instant. PlexPass
 // is a string so it is emitted directly as a Prometheus label value.
 type snapshot struct {
-	walks             map[string]libWalk
-	activities        map[activityKey]float64
-	ErrorCounts       map[string]float64
-	deadlineMisses    map[string]float64
-	PlatformVersion   string
-	Name              string
-	ID                string
-	Version           string
-	Platform          string
-	PlexPass          string
-	Libraries         []library.Library
-	sections          []section
-	update            updateState
-	history           history.View
-	passDuration      time.Duration
-	scanInterval      time.Duration
-	HostCPU           float64
-	HostMem           float64
-	TransmitBytes     float64
-	ActiveTranscodes  int
-	HTTPReachable     float64
-	SessionsReachable float64
-	Retries           float64
-	sessionsDropped   float64
-	sessionsTracked   int
-	ResourcesRead     bool
-	BandwidthRead     bool
-	passDone          bool
-	historyEnabled    bool
+	walks               map[string]libWalk
+	activities          map[activityKey]float64
+	ErrorCounts         map[string]float64
+	deadlineMisses      map[string]float64
+	PlatformVersion     string
+	Name                string
+	ID                  string
+	Version             string
+	Platform            string
+	PlexPass            string
+	Libraries           []library.Library
+	sections            []section
+	update              updateState
+	history             history.View
+	passDuration        time.Duration
+	scanInterval        time.Duration
+	HostCPU             float64
+	HostMem             float64
+	TransmitBytes       float64
+	ActiveTranscodes    int
+	HTTPReachable       float64
+	SessionsReachable   float64
+	Retries             float64
+	sessionsDropped     float64
+	sessionsTracked     int
+	ResourcesRead       bool
+	BandwidthRead       bool
+	passDone            bool
+	historyEnabled      bool
+	scanScheduleRead    bool
+	scanScheduleUnknown bool
 }
 
 // snapshot returns a consistent point-in-time copy of the server's
@@ -331,6 +354,8 @@ func (s *Server) snapshot() snapshot {
 	snap.update = s.background.update
 	if time.Since(s.background.prefsAt) <= prefsStaleAfter {
 		snap.scanInterval = s.background.scanInterval
+		snap.scanScheduleUnknown = s.background.scheduleUnknown
+		snap.scanScheduleRead = true
 	}
 	if s.History != nil {
 		snap.historyEnabled = true
@@ -389,12 +414,6 @@ func (s *Server) refreshLibraryItems(ctx context.Context) {
 // emptied to zero must publish 0. If no query answered, the previous count
 // is left untouched so a fetch outage never reads as a collapse.
 func (s *Server) fillItemCount(ctx context.Context, lb *library.Library) {
-	if _, err := strconv.Atoi(lb.ID); err != nil {
-		slog.Warn("library item count: non-numeric section id, skipping",
-			"id", lb.ID, "library", lb.Name)
-		s.RecordError("library_items")
-		return
-	}
 	var (
 		count    int64
 		answered bool
@@ -402,6 +421,11 @@ func (s *Server) fillItemCount(ctx context.Context, lb *library.Library) {
 	for _, typ := range library.ItemCountTypes(lb.Type) {
 		c, ok := s.tryItemCount(ctx, lb.ID, typ)
 		if !ok {
+			// A spent context fails each remaining type with no request
+			// leaving the process, counting one skipped read several times.
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
 		answered = true
@@ -439,22 +463,26 @@ func (s *Server) writeBackItemCounts(libs []library.Library) {
 func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType int) (count int64, answered bool) {
 	count, err := s.Client.CountSectionItems(ctx, plexapi.RatingKey(libID), metadataType)
 	if err != nil {
-		slog.Warn("library item count fetch failed",
-			"library_id", libID, "type_param", metadataType, "error", err)
-		s.RecordError("library_items")
+		if ctx.Err() == nil {
+			slog.Warn("library item count fetch failed",
+				"library_id", libID, "type_param", metadataType, "error", err)
+			s.recordError("library_items")
+		} else {
+			s.recordDeadlineMiss(ctx, "library_items")
+		}
 		return 0, false
 	}
 	if count < 0 {
 		slog.Warn("library item count: negative total reported, ignoring",
 			"library_id", libID, "type_param", metadataType, "count", count)
-		s.RecordError("library_items")
+		s.recordError("library_items")
 		return 0, false
 	}
 	return count, true
 }
 
-// recordDeadlineMiss counts a Plex Pass fetch that failed because the
-// refresh deadline ran out, and not because Plex answered or shut down.
+// recordDeadlineMiss counts a read that failed because the refresh deadline
+// ran out, and not because Plex answered or shut down.
 func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return
@@ -467,18 +495,46 @@ func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 	s.deadlineMisses[fetch]++
 }
 
+// statisticsUnread reports a Plex Pass statistics read that answered
+// nothing. Two 404s stay quiet: Plex's own on a route it does not serve,
+// which is how a server without Plex Pass says so, and the markerless one of
+// a proxy or a wrong base URL, which refreshUpdater and refreshPrefs raise on
+// their 15-minute cadence rather than this read's 5 seconds. Every other
+// cause names the read, so the 401 of a wrong token reaches an operator.
+func (s *Server) statisticsUnread(ctx context.Context, fetch string, err error) {
+	var se *plexapi.StatusError
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		s.recordDeadlineMiss(ctx, fetch)
+		slog.Warn("plex pass statistics skipped, deadline passed", "fetch", fetch, "error", err)
+	case ctx.Err() != nil:
+		slog.Debug("plex pass statistics skipped, context ended", "fetch", fetch, "error", err)
+	case errors.Is(err, plexapi.ErrRouteNotServed),
+		errors.As(err, &se) && se.Code == http.StatusNotFound:
+		slog.Debug("plex pass statistics unavailable", "fetch", fetch, "error", err)
+	default:
+		slog.Warn("plex pass statistics read failed", "fetch", fetch, "error", err)
+		s.recordError(fetch)
+	}
+}
+
 func (s *Server) refreshResources(ctx context.Context) {
 	stats, err := s.Client.StatisticsResources(ctx, 6)
 	if err != nil {
-		if ctx.Err() != nil {
-			s.recordDeadlineMiss(ctx, "resources")
-			slog.Warn("resources fetch skipped, context deadline exceeded", "error", err)
-		} else {
-			slog.Debug("resources unavailable", "error", err)
-		}
+		s.statisticsUnread(ctx, "resources", err)
+		s.mu.Lock()
+		s.ResourcesRead = false
+		s.mu.Unlock()
 		return
 	}
+	// A Plex holding no sample in the window and something trimming the rows
+	// in transit send the same empty answer, so no error type may be recorded
+	// on it: withdrawing the gauges is all it supports.
 	if len(stats) == 0 {
+		slog.Debug("plex pass statistics carried no rows", "fetch", "resources")
+		s.mu.Lock()
+		s.ResourcesRead = false
+		s.mu.Unlock()
 		return
 	}
 	latest := stats[len(stats)-1]
@@ -492,12 +548,18 @@ func (s *Server) refreshResources(ctx context.Context) {
 func (s *Server) refreshBandwidth(ctx context.Context) {
 	samples, err := s.Client.StatisticsBandwidth(ctx, 6)
 	if err != nil {
-		if ctx.Err() != nil {
-			s.recordDeadlineMiss(ctx, "bandwidth")
-			slog.Warn("bandwidth fetch skipped, context deadline exceeded", "error", err)
-		} else {
-			slog.Debug("bandwidth unavailable", "error", err)
-		}
+		s.statisticsUnread(ctx, "bandwidth", err)
+		s.mu.Lock()
+		s.BandwidthRead = false
+		s.mu.Unlock()
+		return
+	}
+	// refreshResources owns why a zero-row answer records no error type.
+	if len(samples) == 0 {
+		slog.Debug("plex pass statistics carried no rows", "fetch", "bandwidth")
+		s.mu.Lock()
+		s.BandwidthRead = false
+		s.mu.Unlock()
 		return
 	}
 	updates := samples
@@ -528,6 +590,17 @@ func (s *Server) refreshBandwidth(ctx context.Context) {
 // sessions between scrapes.
 const sessionPollInterval = 5 * time.Second
 
+// sessionFetchDeadline bounds the sessions read and, separately, the
+// metadata reads one poll fans out; a var so a test can shorten it.
+var sessionFetchDeadline = 30 * time.Second
+
+// SessionPollBudget is the longest one session poll may take: the session
+// list read and the metadata fan-out after it each get their own
+// sessionFetchDeadline.
+//
+//deadset:ignore DS1102 -- read by docs_contract_test.go, which prices docs/how-it-works.md against it
+func SessionPollBudget() time.Duration { return 2 * sessionFetchDeadline }
+
 // RunSessionPollLoop polls Plex's active sessions every 5 seconds, feeding
 // the tracker with session state, transcode classification and library
 // labels, until ctx is cancelled.
@@ -544,21 +617,25 @@ func (s *Server) RunSessionPollLoop(ctx context.Context) {
 	}
 }
 
-// sessionWork pairs a validated active session with its parsed playback
-// state.
+// sessionWork pairs an active session with its parsed playback state.
+// keyUsable is false when the library refuses its rating key, which gates
+// the metadata read only: the session is still tracked.
 type sessionWork struct {
-	sess  *plexapi.Item
-	state sessions.State
+	sess      *plexapi.Item
+	state     sessions.State
+	keyUsable bool
 }
 
 func (s *Server) refreshSessions(ctx context.Context) {
-	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	fetchCtx, cancel := context.WithTimeout(ctx, sessionFetchDeadline)
 	defer cancel()
 
 	activeSessions, err := s.Client.Sessions(fetchCtx)
 	if err != nil {
-		slog.Warn("session poll: failed to fetch sessions", "error", err)
-		s.RecordError("sessions_fetch")
+		if !callerEnded(ctx, err) {
+			slog.Warn("session poll: failed to fetch sessions", "error", err)
+			s.recordError("sessions_fetch")
+		}
 		s.SetSessionsReachable(false)
 		return
 	}
@@ -583,7 +660,7 @@ func (s *Server) refreshSessions(ctx context.Context) {
 		return
 	}
 
-	mediaResults := s.fetchSessionMedia(fetchCtx, work)
+	mediaResults := s.fetchSessionMedia(ctx, work)
 
 	libs := s.snapshotLibraries()
 	for i := range work {
@@ -591,9 +668,11 @@ func (s *Server) refreshSessions(ctx context.Context) {
 	}
 }
 
-// buildSessionWork skips sessions with an empty key and drops (recording)
-// a non-numeric rating key, so the later /library/metadata/<key> fetch is
-// never built from unvalidated input.
+// buildSessionWork skips sessions with an empty key, which cannot be
+// tracked, and marks (recording) a rating key the library refuses so the
+// later /library/metadata/<key> fetch is never built from unvalidated input.
+// Such a session is still played by someone, so it stays in the play
+// metrics and only its library labels are lost.
 func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 	work := make([]sessionWork, 0, len(activeSessions))
 	for i := range activeSessions {
@@ -601,47 +680,65 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 		if m.SessionKey == "" {
 			continue
 		}
-		if _, err := strconv.Atoi(m.RatingKey); err != nil {
-			slog.Warn("session poll: invalid rating key", "key", m.RatingKey)
-			s.RecordError("invalid_rating_key")
-			continue
+		keyUsable := true
+		if err := plexapi.RatingKey(m.RatingKey).Validate(); err != nil {
+			key, _ := textsafe.SanitizeSingleLineCapped(m.RatingKey, maxLabelLen, "...")
+			slog.Warn("session poll: invalid rating key", "key", key)
+			s.recordError("invalid_rating_key")
+			keyUsable = false
 		}
 		playerState := ""
 		if m.Player != nil {
 			playerState = m.Player.State
 		}
-		work = append(work, sessionWork{sess: m, state: sessions.ParseState(playerState)})
+		work = append(work, sessionWork{sess: m, state: sessions.ParseState(playerState), keyUsable: keyUsable})
 	}
 	return work
 }
 
 // fetchSessionMedia fetches each work item's library metadata concurrently
-// (at most 4 in flight), keyed by work index. Every error, ErrNotFound
-// included, leaves that index unset and records metadata_fetch; the caller
-// still applies session state without library labels. A session whose
-// tracked state already carries metadata for its current rating key is
-// skipped (MediaMeta is immutable per key), so applySessionUpdate keeps the
-// cached MediaMeta and one /library/metadata round-trip is saved per poll.
+// (at most 4 in flight), keyed by work index, under its own
+// sessionFetchDeadline. Every error leaves that index unset and records
+// metadata_fetch, except ctx ending, which callerEnded owns, and the reads
+// that deadline cut short, which record once for the pass and nothing when
+// it cut none. The caller still applies session state without library
+// labels. A session already carrying metadata for its current rating key is
+// skipped: MediaMeta is immutable per key.
 func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*plexapi.Item {
+	outer := ctx
+	ctx, cancel := context.WithTimeout(ctx, sessionFetchDeadline)
+	defer cancel()
 	results := make([]*plexapi.Item, len(work))
+	var deadlineHit atomic.Bool
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(min(4, len(work)))
 	for i, w := range work {
-		if s.Sessions.MediaResolved(w.sess.SessionKey, w.sess.RatingKey) {
+		if !w.keyUsable || s.Sessions.MediaResolved(w.sess.SessionKey, w.sess.RatingKey) {
 			continue
 		}
 		g.Go(func() error {
 			item, err := s.Client.Metadata(gctx, plexapi.RatingKey(w.sess.RatingKey))
-			if err != nil {
+			switch {
+			case err == nil:
+				results[i] = item
+			case callerEnded(outer, err):
+				// The caller leaving is not Plex failing, and callerEnded owns it.
+			case ctx.Err() != nil:
+				// One spent deadline is one fault however many reads were behind
+				// it, so the arm after Wait records for all of them at once.
+				deadlineHit.Store(true)
+			default:
 				slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
-				s.RecordError("metadata_fetch")
-				return nil
+				s.recordError("metadata_fetch")
 			}
-			results[i] = item
 			return nil
 		})
 	}
 	_ = g.Wait()
+	if deadlineHit.Load() && outer.Err() == nil {
+		slog.Warn("session poll: metadata fetch deadline spent", "deadline", sessionFetchDeadline)
+		s.recordError("metadata_fetch")
+	}
 	return results
 }
 

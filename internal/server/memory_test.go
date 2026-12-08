@@ -25,6 +25,8 @@ const (
 	memShowLibLeaves = 500_000
 )
 
+// syntheticHistory serves memHistoryRows rows and ends as plexapi's
+// WalkHistory does after rows.
 type syntheticHistory struct{}
 
 func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page, _ func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
@@ -35,6 +37,7 @@ func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page, 
 				return
 			}
 		}
+		yield(plexapi.HistoryEntry{}, &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed, Read: memHistoryRows})
 	}
 }
 
@@ -60,7 +63,7 @@ func TestMemoryChild(t *testing.T) {
 		t.Skip("runs only as the child of TestMemory_large_library_and_history_stay_bounded")
 	}
 	h := history.New(syntheticHistory{}, noPace{})
-	if st := h.Bootstrap(t.Context()); st != history.StatusComplete {
+	if st := h.Bootstrap(t.Context()); st != history.StatusUnconfirmed {
 		t.Fatalf("Bootstrap() = %q", st)
 	}
 	keys := 0

@@ -55,6 +55,55 @@ func TestRefreshResources_updates_host_metrics(t *testing.T) {
 	}
 }
 
+// The log follows recordDeadlineMiss's own predicate: a deadline that passed
+// is a fault, counted and warned about, and a cancelled refresh is the
+// shutdown every other read in this package logs at Debug.
+func TestRefreshResources_ended_context_logs_the_end_it_had(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, expiredCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	t.Cleanup(expiredCancel)
+	for _, tc := range []struct {
+		ctx        context.Context
+		name       string
+		message    string
+		level      slog.Level
+		wantMisses float64
+		wantWarns  int
+	}{
+		{cancelled, "the caller cancelled the refresh", "plex pass statistics skipped, context ended", slog.LevelDebug, 0, 0},
+		{expired, "the refresh deadline passed", "plex pass statistics skipped, deadline passed", slog.LevelWarn, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := capture.Default(t)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42,"hostMemoryUtilization":65}]}}`)
+			}))
+			defer ts.Close()
+			srv := New(newTestClient(t, ts))
+
+			srv.refreshResources(tc.ctx)
+
+			srv.mu.Lock()
+			misses := srv.deadlineMisses["resources"]
+			errs := srv.ErrorCounts["resources"]
+			srv.mu.Unlock()
+			if got := logs.CountLevel(tc.level, tc.message); got != 1 {
+				t.Errorf("%q at %v logged %d times, want 1", tc.message, tc.level, got)
+			}
+			if got := logs.CountLevel(slog.LevelWarn, "plex pass statistics skipped"); got != tc.wantWarns {
+				t.Errorf("WARN records naming the skipped read = %d, want %d: a shutdown is no operator's to act on", got, tc.wantWarns)
+			}
+			if misses != tc.wantMisses {
+				t.Errorf("resources deadline misses = %v, want %v", misses, tc.wantMisses)
+			}
+			if errs != 0 {
+				t.Errorf("resources errors = %v, want 0: a read the caller ended failed nothing", errs)
+			}
+		})
+	}
+}
+
 func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/statistics/resources" {
@@ -74,6 +123,7 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	srv.mu.Lock()
 	cpu := srv.HostCPU
 	read := srv.ResourcesRead
+	errs := srv.ErrorCounts["resources"]
 	srv.mu.Unlock()
 
 	if cpu != 0.99 {
@@ -82,10 +132,14 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 	if read {
 		t.Error("ResourcesRead = true after an empty answer, want false: no value was applied")
 	}
+	if errs != 0 {
+		t.Errorf("resources errors = %v, want 0: an empty answer and a no-sample window are the same answer, so neither records a type", errs)
+	}
 }
 
 func TestRefreshResources_404_no_update(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Plex-Protocol", "1.0")
 		w.WriteHeader(http.StatusNotFound)
 	})
 	ts := httptest.NewServer(handler)
@@ -101,6 +155,7 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 	cpu := srv.HostCPU
 	mem := srv.HostMem
 	read := srv.ResourcesRead
+	errs := srv.ErrorCounts["resources"]
 	srv.mu.Unlock()
 
 	if cpu != 0.11 {
@@ -112,6 +167,51 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 	if read {
 		t.Error("ResourcesRead = true after a 404, want false")
 	}
+	if errs != 0 {
+		t.Errorf("resources errors = %v, want 0: a 404 Plex wrote on the route is a server without Plex Pass, not a failed read", errs)
+	}
+}
+
+// A 404 records no type on these two reads whichever way it arrives: Plex's
+// own says the server has no Plex Pass, and the markerless one of a proxy or
+// a wrong PLEX_URL reaches an operator through updater_fetch and prefs_fetch,
+// whose cadence is 15 minutes rather than this read's 5 seconds. A refused
+// token still names the read, which is its only channel.
+func TestRefreshStatistics_quiet_on_a_404_and_name_a_refused_token(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fetch   string
+		refresh func(*Server, context.Context)
+		status  int
+		marker  bool
+		want    float64
+	}{
+		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, http.StatusNotFound, false, 0},
+		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, http.StatusNotFound, true, 0},
+		{"resources, a token Plex refused", "resources", (*Server).refreshResources, http.StatusUnauthorized, true, 1},
+		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, http.StatusNotFound, false, 0},
+		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, http.StatusNotFound, true, 0},
+		{"bandwidth, a token Plex refused", "bandwidth", (*Server).refreshBandwidth, http.StatusUnauthorized, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.marker {
+					w.Header().Set("X-Plex-Protocol", "1.0")
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer ts.Close()
+
+			srv := New(newTestClient(t, ts))
+			tc.refresh(srv, t.Context())
+
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if n := srv.ErrorCounts[tc.fetch]; n != tc.want {
+				t.Errorf("%s errors = %v, want %v", tc.fetch, n, tc.want)
+			}
+		})
+	}
 }
 
 func TestRefreshBandwidth(t *testing.T) {
@@ -120,6 +220,7 @@ func TestRefreshBandwidth(t *testing.T) {
 		json         string
 		initAt       int
 		wantTransmit float64
+		wantErrors   float64
 		wantLastAt   int
 		wantRead     bool
 	}{
@@ -136,6 +237,7 @@ func TestRefreshBandwidth(t *testing.T) {
 			json:         "",
 			initAt:       42,
 			wantTransmit: 999,
+			wantErrors:   0,
 			wantLastAt:   42,
 			wantRead:     false,
 		},
@@ -144,8 +246,9 @@ func TestRefreshBandwidth(t *testing.T) {
 			json:         `{"MediaContainer":{"StatisticsBandwidth":[]}}`,
 			initAt:       100,
 			wantTransmit: 0,
+			wantErrors:   0,
 			wantLastAt:   100,
-			wantRead:     true,
+			wantRead:     false,
 		},
 		{
 			name:         "exact_boundary_not_counted",
@@ -214,6 +317,7 @@ func TestRefreshBandwidth(t *testing.T) {
 			transmit := srv.TransmitBytes
 			lastAt := srv.LastBandwidthAt
 			read := srv.BandwidthRead
+			errs := srv.ErrorCounts["bandwidth"]
 			srv.mu.Unlock()
 
 			if transmit != tc.wantTransmit {
@@ -224,6 +328,9 @@ func TestRefreshBandwidth(t *testing.T) {
 			}
 			if read != tc.wantRead {
 				t.Errorf("BandwidthRead = %t, want %t", read, tc.wantRead)
+			}
+			if errs != tc.wantErrors {
+				t.Errorf("bandwidth errors = %v, want %v", errs, tc.wantErrors)
 			}
 		})
 	}
@@ -451,8 +558,7 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 	// won. httptest.NewTestServer is what makes the bubble legal: it serves
 	// over an in-memory net, where httptest.NewServer's accept goroutine
 	// parks indefinitely on a real socket, never becomes durably blocked, and
-	// so would freeze the bubble's clock. hits is atomic because the handler
-	// writes it from a different goroutine than the assertion reads it.
+	// so would freeze the bubble's clock.
 	synctest.Test(t, func(t *testing.T) {
 		var hits atomic.Int64
 		ts := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -487,9 +593,9 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 
 func TestRecordError_known_type_increments(t *testing.T) {
 	srv := New(&plex.Client{})
-	srv.RecordError("refresh")
-	srv.RecordError("refresh")
-	srv.RecordError("sessions_fetch")
+	srv.recordError("refresh")
+	srv.recordError("refresh")
+	srv.recordError("sessions_fetch")
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -504,7 +610,7 @@ func TestRecordError_known_type_increments(t *testing.T) {
 
 func TestRecordError_unknown_type_dropped(t *testing.T) {
 	srv := New(&plex.Client{})
-	srv.RecordError("totally_unknown_type")
+	srv.recordError("totally_unknown_type")
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -516,7 +622,7 @@ func TestRecordError_unknown_type_dropped(t *testing.T) {
 
 func TestRecordError_nil_map_initialized(t *testing.T) {
 	srv := &Server{Sessions: sessions.NewTracker()}
-	srv.RecordError("refresh")
+	srv.recordError("refresh")
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -810,13 +916,14 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 		name          string
 		slowPath      string
 		status        int
+		marker        bool
 		cancel        bool
 		wantResources float64
 		wantBandwidth float64
 	}{
 		{name: "resources past the deadline", slowPath: "/statistics/resources", wantResources: 1, wantBandwidth: 1},
 		{name: "bandwidth past the deadline", slowPath: "/statistics/bandwidth", wantBandwidth: 1},
-		{name: "no Plex Pass", status: http.StatusNotFound},
+		{name: "no Plex Pass", status: http.StatusNotFound, marker: true},
 		{name: "a server error", status: http.StatusInternalServerError},
 		{name: "a shutdown is no deadline miss", slowPath: "/statistics/resources", cancel: true},
 	}
@@ -828,6 +935,9 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 					return
 				}
 				if tc.status != 0 {
+					if tc.marker {
+						w.Header().Set("X-Plex-Protocol", "1.0")
+					}
 					w.WriteHeader(tc.status)
 					return
 				}

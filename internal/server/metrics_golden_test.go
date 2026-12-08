@@ -20,7 +20,9 @@ import (
 
 const metricsGolden = "testdata/metrics.golden"
 
-// fixedHistory serves the same watch-history rows on every read.
+// fixedHistory serves the same watch-history rows on every read and ends
+// with no error, as a walk whose end a count confirmed does, so a full read
+// of it completes.
 type fixedHistory []plexapi.HistoryEntry
 
 func (h fixedHistory) WalkHistory(context.Context, int64, plexapi.Page, func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {

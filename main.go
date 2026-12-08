@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 	"github.com/cplieger/go/envx/v2"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpclient/v2"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/measure/v2"
 	"github.com/cplieger/go/slogx"
 	"github.com/cplieger/plex-exporter/internal/plex"
@@ -163,22 +164,34 @@ func run() int {
 	})
 	if srvErr := httpserver.RunWithOps(ctx, ops); srvErr != nil {
 		slog.Error("metrics server failed", "error", srvErr)
-		ps.RecordError("metrics_server")
 		return 1
 	}
 	return 0
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not
-// resolve without operator action (bad token/URL, a 404, or a TLS failure
-// httpclient.CauseOf names: a certificate, a fatal alert or a plain-HTTP
-// answer) versus a transient connectivity failure (dial/DNS/timeout, or a
-// 5xx).
+// resolve without operator action: plexapi.IsConfigError (a missing or wrong
+// token, a 404 Plex did not write), an unserved route, an answer no Plex
+// server sent, a *json.SyntaxError or *json.UnmarshalTypeError body, one over
+// the read cap, or a TLS failure httpclient.CauseOf names. Transient
+// connectivity (dial/DNS/timeout, a 5xx) is not.
 func operatorFixable(err error) bool {
 	if plexapi.IsConfigError(err) {
 		return true
 	}
-	if errors.Is(err, plex.ErrNotFound) {
+	// Server.Refresh owns which reads fail it: an unserved route means a proxy or an old Plex.
+	if errors.Is(err, plexapi.ErrRouteNotServed) {
+		return true
+	}
+	// Both reads that can fail Server.Refresh are route calls, so the only unknown
+	// answer this arm can see is the permanent code-200 kind.
+	if plexapi.IsUnknownAnswer(err) {
+		return true
+	}
+	_, badSyntax := errors.AsType[*json.SyntaxError](err)
+	_, badType := errors.AsType[*json.UnmarshalTypeError](err)
+	_, tooLarge := errors.AsType[*plexapi.ResponseTooLargeError](err)
+	if badSyntax || badType || tooLarge {
 		return true
 	}
 	return httpclient.CauseOf(err) == httpclient.CauseTLS

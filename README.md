@@ -131,7 +131,7 @@ Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout o
 
 ## Monitoring
 
-plex-exporter serves 49 metrics on `/metrics`, for the exporter itself, the server, its libraries, their contents and each stream. Each stream adds at most five series, and it tracks 256 streams at most. The page also carries the Go runtime and process metrics that stock Go dashboards read. Ten Prometheus alert rules ship in [`alerts/promql.yaml`](alerts/promql.yaml), and the bundled dashboard needs Grafana 13.2 or newer. [Metrics reference](docs/metrics.md) lists every metric, and [Monitoring and alerts](docs/monitoring.md) every rule and how to load it.
+plex-exporter serves 50 metrics on `/metrics`, for the exporter itself, the server, its libraries, their contents and each stream. Each stream adds at most five series, and it tracks 256 streams at most. The page also carries the Go runtime and process metrics that stock Go dashboards read. Twelve Prometheus alert rules ship in [`alerts/promql.yaml`](alerts/promql.yaml), and the bundled dashboard needs Grafana 13.2 or newer. [Metrics reference](docs/metrics.md) lists every metric, and [Monitoring and alerts](docs/monitoring.md) every rule and how to load it.
 
 ## Documentation
 

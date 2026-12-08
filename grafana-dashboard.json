@@ -5847,7 +5847,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "sort_desc(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace((sum by (type) (increase(plex_exporter_errors_total[$__range])) > 0), \"type\", \"Server refresh\", \"type\", \"refresh\"), \"type\", \"Sessions\", \"type\", \"sessions_fetch\"), \"type\", \"Item details\", \"type\", \"metadata_fetch\"), \"type\", \"Invalid item key\", \"type\", \"invalid_rating_key\"), \"type\", \"Metrics server\", \"type\", \"metrics_server\"), \"type\", \"Item counts\", \"type\", \"library_items\"), \"type\", \"Catalog read\", \"type\", \"library_walk\"), \"type\", \"Watch history\", \"type\", \"history_fetch\"), \"type\", \"Background tasks\", \"type\", \"activities_fetch\"), \"type\", \"Library list\", \"type\", \"sections_fetch\"), \"type\", \"Update check\", \"type\", \"updater_fetch\"))",
+                        "expr": "sort_desc(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace((sum by (type) (increase(plex_exporter_errors_total[$__range])) > 0), \"type\", \"Server refresh\", \"type\", \"refresh\"), \"type\", \"Sessions\", \"type\", \"sessions_fetch\"), \"type\", \"Item details\", \"type\", \"metadata_fetch\"), \"type\", \"Invalid item key\", \"type\", \"invalid_rating_key\"), \"type\", \"Item counts\", \"type\", \"library_items\"), \"type\", \"Catalog read\", \"type\", \"library_walk\"), \"type\", \"Watch history\", \"type\", \"history_fetch\"), \"type\", \"Background tasks\", \"type\", \"activities_fetch\"), \"type\", \"Library list\", \"type\", \"sections_fetch\"), \"type\", \"Update check\", \"type\", \"updater_fetch\"), \"type\", \"Server settings\", \"type\", \"prefs_fetch\"), \"type\", \"Host statistics\", \"type\", \"resources\"), \"type\", \"Bandwidth statistics\", \"type\", \"bandwidth\"))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -6904,7 +6904,7 @@
         "spec": {
           "id": 155,
           "title": "Failed reads in ${span} ${spanunit}",
-          "description": "Shows when the PlexExporterCollectionErrors alert fired at any point in the selected time range, for any exporter: plex-exporter kept failing to read part of Plex for 30 minutes. The figure is every failed read in the range, and can be 0 when a short range catches only the end of an alert. Failed reads by type on Exporter health says which part of the dashboard is affected, and also lists the odd failure, such as one during a Plex restart, which does not show here. Without the alert rules from alerts/promql.yaml, the tile shows when their condition held for those 30 minutes in the range.",
+          "description": "Shows when the PlexExporterRouteReadErrors or PlexExporterCollectionErrors alert fired at any point in the selected time range, for any exporter, and checks their condition itself where the alerts/promql.yaml rules are not loaded. The first counts at least two failed updater or preferences reads in 45 minutes, the second a read of one other type that kept failing for 30 minutes without a break. The figure is every failed read in the range, and can be 0 when a short range catches only the end of an alert. Failed reads by type on Exporter health says which part of the dashboard is affected, and also lists the odd failure, such as one during a Plex restart, which does not show here.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -6921,7 +6921,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "(round(sum(increase(plex_exporter_errors_total[$__range]))) or vector(0)) and on () ((count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\", alertstate=\"firing\"}[$__range])) or count(ALERTS{alertname=\"PlexExporterCollectionErrors\", alertstate=\"firing\"} offset $__range)) or (count(max_over_time(((count_over_time((sum by (type) (rate(plex_exporter_errors_total[15m])) > 0)[32m:1m]) >= 32))[$__range:1m])) unless on () (count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\"}[$__range])) or count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\"}[32m] offset $__range)))))",
+                        "expr": "(round(sum(increase(plex_exporter_errors_total[$__range]))) or vector(0)) and on () ((count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\", alertstate=\"firing\"}[$__range])) or count(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\", alertstate=\"firing\"} offset $__range)) or ((count(max_over_time(((count_over_time((sum by (job, instance, type) (increase(plex_exporter_errors_total{type=~\"updater_fetch|prefs_fetch\"}[45m])) >= 2)[2m:1m]) >= 2))[$__range:1m])) or count(max_over_time(((count_over_time((sum by (job, instance, type) (rate(plex_exporter_errors_total{type!~\"updater_fetch|prefs_fetch\"}[15m])) > 0)[32m:1m]) >= 32))[$__range:1m]))) unless on () (count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\"}[$__range])) or count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\"}[32m] offset $__range)))))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -7088,7 +7088,7 @@
         "spec": {
           "id": 157,
           "title": "Watch figures hidden",
-          "description": "Shows only when the never-played and last-played figures on Storage cleanup are hidden for a reason that does not clear by itself. Unmatched means Plex sent watch-history rows plex-exporter cannot tie to an item, so a watched item could read as never played, until a restart reads the history again without them. Over limit means the server has more than 250,000 plays or the first read took over 20 minutes, and plex-exporter tries again once a day. No alert rule covers this.",
+          "description": "No alert rule covers this tile, which shows only when the never-played and last-played figures on Storage cleanup are hidden for a reason that does not clear by itself. Unmatched means Plex sent watch-history rows plex-exporter cannot tie to an item, so a watched item could read as never played, until a restart reads the history again without them. Over limit means the server has more than 250,000 plays or the first read took over 20 minutes, and plex-exporter tries again once a day. Unconfirmed, the lasting state of every server with plays, means Plex sent plays but no count, so plex-exporter cannot tell a full read from a server that stopped answering.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -7105,7 +7105,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max(label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"over_limit\"}) == 1) + 2, \"reason\", \"limit\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_unmatched_rows{server=~\"$server\"}) > 0) + 1, \"reason\", \"unmatched\", \"\", \"\"))",
+                        "expr": "max(label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"unconfirmed\"}) == 1) + 3, \"reason\", \"unconfirmed\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"over_limit\"}) == 1) + 2, \"reason\", \"limit\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_unmatched_rows{server=~\"$server\"}) > 0) + 1, \"reason\", \"unmatched\", \"\", \"\"))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -7172,6 +7172,11 @@
                         "1": {
                           "index": 1,
                           "text": "Unmatched",
+                          "color": "yellow"
+                        },
+                        "3": {
+                          "index": 2,
+                          "text": "Unconfirmed",
                           "color": "yellow"
                         }
                       }
@@ -7722,6 +7727,102 @@
                       }
                     ]
                   }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-163": {
+        "kind": "Panel",
+        "spec": {
+          "id": 163,
+          "title": "Scan schedule unknown",
+          "description": "Shows while the PlexExporterScanScheduleUnknown alert fires: plex-exporter has published no Plex library scan interval for an hour, so the library scan overdue rule has no threshold to join on, which stops it evaluating. Either Plex stopped naming the schedule, something in front of Plex trimmed the settings list, or this Plex offers no such setting, which is a case to silence rather than repair. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "${datasource}"
+                      },
+                      "spec": {
+                        "expr": "(0 * max(ALERTS{alertname=\"PlexExporterScanScheduleUnknown\", alertstate=\"firing\", server=~\"$server\"})) or ((max((plex_server_scan_schedule_unknown{server=~\"$server\"} == 1) and (count_over_time((plex_server_scan_schedule_unknown{server=~\"$server\"} == 1)[62m:1m]) >= 62))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterScanScheduleUnknown\"}[62m])))",
+                        "legendFormat": "",
+                        "instant": true,
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {
+                "maxDataPoints": 500
+              }
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "stat",
+            "version": "",
+            "spec": {
+              "options": {
+                "colorMode": "background",
+                "graphMode": "none",
+                "justifyMode": "center",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "values": false
+                },
+                "textMode": "auto",
+                "text": {
+                  "titleSize": 14,
+                  "valueSize": 28
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "none",
+                  "decimals": 0,
+                  "noValue": "Nothing to report",
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "yellow"
+                      }
+                    ]
+                  },
+                  "mappings": [
+                    {
+                      "type": "value",
+                      "options": {
+                        "0": {
+                          "index": 0,
+                          "text": "Unknown",
+                          "color": "yellow"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "overrides": []
               }
@@ -8308,8 +8409,8 @@
         "kind": "Panel",
         "spec": {
           "id": 162,
-          "title": "Plex Pass data stale",
-          "description": "Shows while the PlexExporterRefreshIncomplete alert fires for any exporter: more than three Plex Pass fetches ran out of the refresh deadline in the last 15 minutes. Host CPU, Host memory and plex_transmit_bytes_total then hold old values while the Plex server tile stays clear, and Refresh deadline misses on Exporter health names the fetch. A busy Plex server is the usual cause. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
+          "title": "Refresh incomplete",
+          "description": "Shows while the PlexExporterRefreshIncomplete alert fires for any exporter: more than three reads ran out of the refresh deadline in the last 15 minutes. Host CPU, Host memory and plex_transmit_bytes_total then go absent until a read answers again, while a library item count holds its previous value. The Plex server tile stays clear, Refresh deadline misses on Exporter health names the fetch, and a busy Plex server is the usual cause. Without the alert rules from alerts/promql.yaml, the tile checks the same condition itself.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -8326,7 +8427,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "(0 * max(ALERTS{alertname=\"PlexExporterRefreshIncomplete\", alertstate=\"firing\"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterRefreshIncomplete\"}[2m])))",
+                        "expr": "(0 * max(ALERTS{alertname=\"PlexExporterRefreshIncomplete\", alertstate=\"firing\"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterRefreshIncomplete\"}[2m])))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -8387,7 +8488,7 @@
                       "options": {
                         "0": {
                           "index": 0,
-                          "text": "Stale",
+                          "text": "Incomplete",
                           "color": "yellow"
                         }
                       }
@@ -8491,7 +8592,7 @@
         "spec": {
           "id": 143,
           "title": "Refresh deadline misses in ${span} ${spanunit}",
-          "description": "Plex Pass fetches that plex-exporter skipped in the selected range because the refresh ran out of its deadline, by fetch. Host resources feeds Host CPU and Host memory, and Bandwidth feeds plex_transmit_bytes_total, so a count here means those held old values for a while. The Plex Pass data stale tile shows while it keeps happening. No misses in this range means every refresh finished in time, or plex-exporter was not scraped.",
+          "description": "Reads that plex-exporter skipped in the selected range because the refresh ran out of its deadline, by fetch. Host resources feeds Host CPU and Host memory, and Bandwidth feeds plex_transmit_bytes_total, so a count on either means those gauges were absent until a read answered again. Library item counts feeds plex_library_items, which holds its previous value instead, and the Refresh incomplete tile shows while it keeps happening. No misses in this range means every refresh finished in time, or plex-exporter was not scraped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -8508,7 +8609,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "sort_desc(label_replace(label_replace((sum by (fetch) (increase(plex_refresh_deadline_exceeded_total[$__range])) > 0), \"fetch\", \"Host resources\", \"fetch\", \"resources\"), \"fetch\", \"Bandwidth\", \"fetch\", \"bandwidth\"))",
+                        "expr": "sort_desc(label_replace(label_replace(label_replace((sum by (fetch) (increase(plex_refresh_deadline_exceeded_total[$__range])) > 0), \"fetch\", \"Host resources\", \"fetch\", \"resources\"), \"fetch\", \"Bandwidth\", \"fetch\", \"bandwidth\"), \"fetch\", \"Library item counts\", \"fetch\", \"library_items\"))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -8938,6 +9039,36 @@
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-160"
+                                  },
+                                  "conditionalRendering": {
+                                    "kind": "ConditionalRenderingGroup",
+                                    "spec": {
+                                      "visibility": "show",
+                                      "condition": "or",
+                                      "items": [
+                                        {
+                                          "kind": "ConditionalRenderingData",
+                                          "spec": {
+                                            "value": true
+                                          }
+                                        },
+                                        {
+                                          "kind": "ConditionalRenderingTimeRangeSize",
+                                          "spec": {
+                                            "value": "0s"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "AutoGridLayoutItem",
+                                "spec": {
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-163"
                                   },
                                   "conditionalRendering": {
                                     "kind": "ConditionalRenderingGroup",
@@ -10319,10 +10450,10 @@
               "name": "${datasource}"
             },
             "spec": {
-              "query": "query_result(count(label_replace(count((count(ALERTS{alertname=\"PlexExporterTargetDown\", alertstate=\"firing\"}) or -max(ALERTS{alertname=\"PlexExporterTargetAbsent\", alertstate=\"firing\"})) or ((count((count_over_time((up == 0)[17m:1m]) >= 17) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w]))) or -absent(count_over_time((up)[17m:1m]) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w])))) unless on () count(max_over_time(ALERTS{alertname=~\"PlexExporterTargetDown|PlexExporterTargetAbsent\"}[17m])))), \"tile\", \"150\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterAPIUnreachable\", alertstate=\"firing\"})) or ((max((plex_http_reachable == 0) and (count_over_time((plex_http_reachable == 0)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterAPIUnreachable\"}[12m])))), \"tile\", \"151\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionPollFailing\", alertstate=\"firing\"})) or ((max((plex_session_poll_reachable == 0) and (count_over_time((plex_session_poll_reachable == 0 and plex_http_reachable == 1)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionPollFailing\"}[12m])))), \"tile\", \"152\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionMapFull\", alertstate=\"firing\"})) or ((0 * max((increase(plex_sessions_dropped_total[15m]) > 0) and (count_over_time((increase(plex_sessions_dropped_total[15m]) > 0)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionMapFull\"}[2m])))), \"tile\", \"161\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterRefreshIncomplete\", alertstate=\"firing\"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterRefreshIncomplete\"}[2m])))), \"tile\", \"162\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\", alertstate=\"firing\", server=~\"$server\"})) or ((count(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50) and (count_over_time(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50)[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\"}[32m])))), \"tile\", \"153\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryWalkStale\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time((((time() - plex_library_walk_last_success_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (14400 + 2 * plex_library_walk_pass_duration_seconds) or on (server, server_id, library_id) (plex_library_walkable{server=~\"$server\"} unless on (server, server_id, library_id) plex_library_walk_last_success_timestamp_seconds)) and on (job, instance) (time() - process_start_time_seconds > 21600))[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryWalkStale\"}[32m])))), \"tile\", \"154\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time(((time() - plex_library_last_scan_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (2 * plex_server_scheduled_scan_interval_seconds{server=~\"$server\"} + 3600))[17m:1m]) >= 17))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\"}[17m])))), \"tile\", \"160\", \"\", \"\") or label_replace(count((round(sum(increase(plex_exporter_errors_total[$__range]))) or vector(0)) and on () ((count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\", alertstate=\"firing\"}[$__range])) or count(ALERTS{alertname=\"PlexExporterCollectionErrors\", alertstate=\"firing\"} offset $__range)) or (count(max_over_time(((count_over_time((sum by (type) (rate(plex_exporter_errors_total[15m])) > 0)[32m:1m]) >= 32))[$__range:1m])) unless on () (count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\"}[$__range])) or count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\"}[32m] offset $__range)))))), \"tile\", \"155\", \"\", \"\") or label_replace(count(max((time() - max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"}) > 1800) or on (server, server_id) (-1 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"failed\"}) == 1) unless on (server, server_id) max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"})))), \"tile\", \"156\", \"\", \"\") or label_replace(count(max(label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"over_limit\"}) == 1) + 2, \"reason\", \"limit\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_unmatched_rows{server=~\"$server\"}) > 0) + 1, \"reason\", \"unmatched\", \"\", \"\"))), \"tile\", \"157\", \"\", \"\") or label_replace(count(sum(max by (server, server_id) (plex_library_walk_skipped_libraries{server=~\"$server\"})) > 0), \"tile\", \"158\", \"\", \"\") or label_replace(count(sum(plex_library_unsized_items{server=~\"$server\"}) > 0), \"tile\", \"159\", \"\", \"\") or label_replace(count(max(plex_server_update_available{server=~\"$server\"} and on (server, server_id) (time() - plex_server_update_checked_timestamp_seconds < 604800)) == 1), \"tile\", \"100\", \"\", \"\")) or vector(0))"
+              "query": "query_result(count(label_replace(count((count(ALERTS{alertname=\"PlexExporterTargetDown\", alertstate=\"firing\"}) or -max(ALERTS{alertname=\"PlexExporterTargetAbsent\", alertstate=\"firing\"})) or ((count((count_over_time((up == 0)[17m:1m]) >= 17) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w]))) or -absent(count_over_time((up)[17m:1m]) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w])))) unless on () count(max_over_time(ALERTS{alertname=~\"PlexExporterTargetDown|PlexExporterTargetAbsent\"}[17m])))), \"tile\", \"150\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterAPIUnreachable\", alertstate=\"firing\"})) or ((max((plex_http_reachable == 0) and (count_over_time((plex_http_reachable == 0)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterAPIUnreachable\"}[12m])))), \"tile\", \"151\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionPollFailing\", alertstate=\"firing\"})) or ((max((plex_session_poll_reachable == 0) and (count_over_time((plex_session_poll_reachable == 0 and plex_http_reachable == 1)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionPollFailing\"}[12m])))), \"tile\", \"152\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionMapFull\", alertstate=\"firing\"})) or ((0 * max((increase(plex_sessions_dropped_total[15m]) > 0) and (count_over_time((increase(plex_sessions_dropped_total[15m]) > 0)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionMapFull\"}[2m])))), \"tile\", \"161\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterRefreshIncomplete\", alertstate=\"firing\"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterRefreshIncomplete\"}[2m])))), \"tile\", \"162\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\", alertstate=\"firing\", server=~\"$server\"})) or ((count(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50) and (count_over_time(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50)[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\"}[32m])))), \"tile\", \"153\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryWalkStale\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time((((time() - plex_library_walk_last_success_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (14400 + 2 * plex_library_walk_pass_duration_seconds) or on (server, server_id, library_id) (plex_library_walkable{server=~\"$server\"} unless on (server, server_id, library_id) plex_library_walk_last_success_timestamp_seconds)) and on (job, instance) (time() - process_start_time_seconds > 21600))[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryWalkStale\"}[32m])))), \"tile\", \"154\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time(((time() - plex_library_last_scan_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (2 * plex_server_scheduled_scan_interval_seconds{server=~\"$server\"} + 3600))[17m:1m]) >= 17))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\"}[17m])))), \"tile\", \"160\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterScanScheduleUnknown\", alertstate=\"firing\", server=~\"$server\"})) or ((max((plex_server_scan_schedule_unknown{server=~\"$server\"} == 1) and (count_over_time((plex_server_scan_schedule_unknown{server=~\"$server\"} == 1)[62m:1m]) >= 62))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterScanScheduleUnknown\"}[62m])))), \"tile\", \"163\", \"\", \"\") or label_replace(count((round(sum(increase(plex_exporter_errors_total[$__range]))) or vector(0)) and on () ((count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\", alertstate=\"firing\"}[$__range])) or count(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\", alertstate=\"firing\"} offset $__range)) or ((count(max_over_time(((count_over_time((sum by (job, instance, type) (increase(plex_exporter_errors_total{type=~\"updater_fetch|prefs_fetch\"}[45m])) >= 2)[2m:1m]) >= 2))[$__range:1m])) or count(max_over_time(((count_over_time((sum by (job, instance, type) (rate(plex_exporter_errors_total{type!~\"updater_fetch|prefs_fetch\"}[15m])) > 0)[32m:1m]) >= 32))[$__range:1m]))) unless on () (count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\"}[$__range])) or count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\"}[32m] offset $__range)))))), \"tile\", \"155\", \"\", \"\") or label_replace(count(max((time() - max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"}) > 1800) or on (server, server_id) (-1 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"failed\"}) == 1) unless on (server, server_id) max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"})))), \"tile\", \"156\", \"\", \"\") or label_replace(count(max(label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"unconfirmed\"}) == 1) + 3, \"reason\", \"unconfirmed\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"over_limit\"}) == 1) + 2, \"reason\", \"limit\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_unmatched_rows{server=~\"$server\"}) > 0) + 1, \"reason\", \"unmatched\", \"\", \"\"))), \"tile\", \"157\", \"\", \"\") or label_replace(count(sum(max by (server, server_id) (plex_library_walk_skipped_libraries{server=~\"$server\"})) > 0), \"tile\", \"158\", \"\", \"\") or label_replace(count(sum(plex_library_unsized_items{server=~\"$server\"}) > 0), \"tile\", \"159\", \"\", \"\") or label_replace(count(max(plex_server_update_available{server=~\"$server\"} and on (server, server_id) (time() - plex_server_update_checked_timestamp_seconds < 604800)) == 1), \"tile\", \"100\", \"\", \"\")) or vector(0))"
             }
           },
-          "definition": "query_result(count(label_replace(count((count(ALERTS{alertname=\"PlexExporterTargetDown\", alertstate=\"firing\"}) or -max(ALERTS{alertname=\"PlexExporterTargetAbsent\", alertstate=\"firing\"})) or ((count((count_over_time((up == 0)[17m:1m]) >= 17) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w]))) or -absent(count_over_time((up)[17m:1m]) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w])))) unless on () count(max_over_time(ALERTS{alertname=~\"PlexExporterTargetDown|PlexExporterTargetAbsent\"}[17m])))), \"tile\", \"150\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterAPIUnreachable\", alertstate=\"firing\"})) or ((max((plex_http_reachable == 0) and (count_over_time((plex_http_reachable == 0)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterAPIUnreachable\"}[12m])))), \"tile\", \"151\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionPollFailing\", alertstate=\"firing\"})) or ((max((plex_session_poll_reachable == 0) and (count_over_time((plex_session_poll_reachable == 0 and plex_http_reachable == 1)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionPollFailing\"}[12m])))), \"tile\", \"152\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionMapFull\", alertstate=\"firing\"})) or ((0 * max((increase(plex_sessions_dropped_total[15m]) > 0) and (count_over_time((increase(plex_sessions_dropped_total[15m]) > 0)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionMapFull\"}[2m])))), \"tile\", \"161\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterRefreshIncomplete\", alertstate=\"firing\"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) > 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterRefreshIncomplete\"}[2m])))), \"tile\", \"162\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\", alertstate=\"firing\", server=~\"$server\"})) or ((count(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50) and (count_over_time(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50)[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\"}[32m])))), \"tile\", \"153\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryWalkStale\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time((((time() - plex_library_walk_last_success_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (14400 + 2 * plex_library_walk_pass_duration_seconds) or on (server, server_id, library_id) (plex_library_walkable{server=~\"$server\"} unless on (server, server_id, library_id) plex_library_walk_last_success_timestamp_seconds)) and on (job, instance) (time() - process_start_time_seconds > 21600))[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryWalkStale\"}[32m])))), \"tile\", \"154\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time(((time() - plex_library_last_scan_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (2 * plex_server_scheduled_scan_interval_seconds{server=~\"$server\"} + 3600))[17m:1m]) >= 17))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\"}[17m])))), \"tile\", \"160\", \"\", \"\") or label_replace(count((round(sum(increase(plex_exporter_errors_total[$__range]))) or vector(0)) and on () ((count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\", alertstate=\"firing\"}[$__range])) or count(ALERTS{alertname=\"PlexExporterCollectionErrors\", alertstate=\"firing\"} offset $__range)) or (count(max_over_time(((count_over_time((sum by (type) (rate(plex_exporter_errors_total[15m])) > 0)[32m:1m]) >= 32))[$__range:1m])) unless on () (count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\"}[$__range])) or count(max_over_time(ALERTS{alertname=\"PlexExporterCollectionErrors\"}[32m] offset $__range)))))), \"tile\", \"155\", \"\", \"\") or label_replace(count(max((time() - max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"}) > 1800) or on (server, server_id) (-1 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"failed\"}) == 1) unless on (server, server_id) max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"})))), \"tile\", \"156\", \"\", \"\") or label_replace(count(max(label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"over_limit\"}) == 1) + 2, \"reason\", \"limit\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_unmatched_rows{server=~\"$server\"}) > 0) + 1, \"reason\", \"unmatched\", \"\", \"\"))), \"tile\", \"157\", \"\", \"\") or label_replace(count(sum(max by (server, server_id) (plex_library_walk_skipped_libraries{server=~\"$server\"})) > 0), \"tile\", \"158\", \"\", \"\") or label_replace(count(sum(plex_library_unsized_items{server=~\"$server\"}) > 0), \"tile\", \"159\", \"\", \"\") or label_replace(count(max(plex_server_update_available{server=~\"$server\"} and on (server, server_id) (time() - plex_server_update_checked_timestamp_seconds < 604800)) == 1), \"tile\", \"100\", \"\", \"\")) or vector(0))",
+          "definition": "query_result(count(label_replace(count((count(ALERTS{alertname=\"PlexExporterTargetDown\", alertstate=\"firing\"}) or -max(ALERTS{alertname=\"PlexExporterTargetAbsent\", alertstate=\"firing\"})) or ((count((count_over_time((up == 0)[17m:1m]) >= 17) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w]))) or -absent(count_over_time((up)[17m:1m]) and on (job, instance) (max_over_time(plex_http_reachable[$__range]) or max_over_time(plex_http_reachable[1w])))) unless on () count(max_over_time(ALERTS{alertname=~\"PlexExporterTargetDown|PlexExporterTargetAbsent\"}[17m])))), \"tile\", \"150\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterAPIUnreachable\", alertstate=\"firing\"})) or ((max((plex_http_reachable == 0) and (count_over_time((plex_http_reachable == 0)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterAPIUnreachable\"}[12m])))), \"tile\", \"151\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionPollFailing\", alertstate=\"firing\"})) or ((max((plex_session_poll_reachable == 0) and (count_over_time((plex_session_poll_reachable == 0 and plex_http_reachable == 1)[12m:1m]) >= 12))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionPollFailing\"}[12m])))), \"tile\", \"152\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterSessionMapFull\", alertstate=\"firing\"})) or ((0 * max((increase(plex_sessions_dropped_total[15m]) > 0) and (count_over_time((increase(plex_sessions_dropped_total[15m]) > 0)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterSessionMapFull\"}[2m])))), \"tile\", \"161\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterRefreshIncomplete\", alertstate=\"firing\"})) or ((0 * max((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3) and (count_over_time((sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m])) >= 3)[2m:1m]) >= 2))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterRefreshIncomplete\"}[2m])))), \"tile\", \"162\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\", alertstate=\"firing\", server=~\"$server\"})) or ((count(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50) and (count_over_time(((max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) - plex_library_items{server=~\"$server\"}) / clamp_min(max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m), 1) > 0.5 and max_over_time(plex_library_items{server=~\"$server\"}[2h] offset 30m) > 50)[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryItemsCollapsed\"}[32m])))), \"tile\", \"153\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryWalkStale\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time((((time() - plex_library_walk_last_success_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (14400 + 2 * plex_library_walk_pass_duration_seconds) or on (server, server_id, library_id) (plex_library_walkable{server=~\"$server\"} unless on (server, server_id, library_id) plex_library_walk_last_success_timestamp_seconds)) and on (job, instance) (time() - process_start_time_seconds > 21600))[32m:1m]) >= 32))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryWalkStale\"}[32m])))), \"tile\", \"154\", \"\", \"\") or label_replace(count((count(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\", alertstate=\"firing\", server=~\"$server\"})) or ((count((count_over_time(((time() - plex_library_last_scan_timestamp_seconds{server=~\"$server\"}) > on (server, server_id) group_left () (2 * plex_server_scheduled_scan_interval_seconds{server=~\"$server\"} + 3600))[17m:1m]) >= 17))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterLibraryScanOverdue\"}[17m])))), \"tile\", \"160\", \"\", \"\") or label_replace(count((0 * max(ALERTS{alertname=\"PlexExporterScanScheduleUnknown\", alertstate=\"firing\", server=~\"$server\"})) or ((max((plex_server_scan_schedule_unknown{server=~\"$server\"} == 1) and (count_over_time((plex_server_scan_schedule_unknown{server=~\"$server\"} == 1)[62m:1m]) >= 62))) unless on () count(max_over_time(ALERTS{alertname=\"PlexExporterScanScheduleUnknown\"}[62m])))), \"tile\", \"163\", \"\", \"\") or label_replace(count((round(sum(increase(plex_exporter_errors_total[$__range]))) or vector(0)) and on () ((count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\", alertstate=\"firing\"}[$__range])) or count(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\", alertstate=\"firing\"} offset $__range)) or ((count(max_over_time(((count_over_time((sum by (job, instance, type) (increase(plex_exporter_errors_total{type=~\"updater_fetch|prefs_fetch\"}[45m])) >= 2)[2m:1m]) >= 2))[$__range:1m])) or count(max_over_time(((count_over_time((sum by (job, instance, type) (rate(plex_exporter_errors_total{type!~\"updater_fetch|prefs_fetch\"}[15m])) > 0)[32m:1m]) >= 32))[$__range:1m]))) unless on () (count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\"}[$__range])) or count(max_over_time(ALERTS{alertname=~\"PlexExporterRouteReadErrors|PlexExporterCollectionErrors\"}[32m] offset $__range)))))), \"tile\", \"155\", \"\", \"\") or label_replace(count(max((time() - max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"}) > 1800) or on (server, server_id) (-1 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"failed\"}) == 1) unless on (server, server_id) max by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~\"$server\"})))), \"tile\", \"156\", \"\", \"\") or label_replace(count(max(label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"unconfirmed\"}) == 1) + 3, \"reason\", \"unconfirmed\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_read_status{server=~\"$server\", status=\"over_limit\"}) == 1) + 2, \"reason\", \"limit\", \"\", \"\") or label_replace(0 * (max by (server, server_id) (plex_history_unmatched_rows{server=~\"$server\"}) > 0) + 1, \"reason\", \"unmatched\", \"\", \"\"))), \"tile\", \"157\", \"\", \"\") or label_replace(count(sum(max by (server, server_id) (plex_library_walk_skipped_libraries{server=~\"$server\"})) > 0), \"tile\", \"158\", \"\", \"\") or label_replace(count(sum(plex_library_unsized_items{server=~\"$server\"}) > 0), \"tile\", \"159\", \"\", \"\") or label_replace(count(max(plex_server_update_available{server=~\"$server\"} and on (server, server_id) (time() - plex_server_update_checked_timestamp_seconds < 604800)) == 1), \"tile\", \"100\", \"\", \"\")) or vector(0))",
           "regex": "/^\\{\\} ([0-9]+) /",
           "sort": "disabled",
           "options": [],

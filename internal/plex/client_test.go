@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,18 +132,6 @@ func TestGet_populates_StatusError(t *testing.T) {
 	}
 }
 
-func TestGet_not_found_is_ErrNotFound(t *testing.T) {
-	ts := httptest.NewServer(http.NotFoundHandler())
-	defer ts.Close()
-	c, err := newTestClient(ts.URL, "tok", ts.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := c.Get(t.Context(), "/x", nil); !errors.Is(got, ErrNotFound) {
-		t.Errorf("err = %v, want ErrNotFound (Plex Pass degradation contract)", got)
-	}
-}
-
 func TestCountSectionItems(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -205,5 +194,31 @@ func TestGet_timeout_bounds_stalled_request(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("stalled Get took %v, deadline not honored", elapsed)
+	}
+}
+
+// A section advertising more rows than plexapi's default cap but fewer than
+// the walk's own bound is paged on rather than refused at the first answer.
+func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
+	const advertised = plexapi.DefaultMaxListRows + 1
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("X-Plex-Container-Start") != "0" {
+			fmt.Fprintf(w, `{"MediaContainer":{"totalSize":%d,"Metadata":[]}}`, advertised)
+			return
+		}
+		fmt.Fprintf(w, `{"MediaContainer":{"totalSize":%d,"Metadata":[{"ratingKey":"1"}]}}`, advertised)
+	}))
+	defer ts.Close()
+	c, err := NewClient(Options{ServerURL: ts.URL, Token: masked.NewSecret("tok")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end error
+	for _, err := range c.WalkSectionItems(t.Context(), "1", 0, plexapi.Page{Size: 1}, nil) {
+		end = err
+	}
+	ire, ok := errors.AsType[*plexapi.IncompleteReadError](end)
+	if !ok || ire.Stop != plexapi.StopBelowTotal {
+		t.Errorf("walk end = %v, want StopBelowTotal from the second page, not the row cap", end)
 	}
 }

@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
@@ -289,7 +291,10 @@ func TestRefreshLibraryItems_artist_both_fail_uses_default_path(t *testing.T) {
 	}
 }
 
-func TestFillItemCount_non_numeric_id_records_error(t *testing.T) {
+// library.Build keeps a section id plexapi refuses off this path, so this
+// pins tryItemCount's error arm rather than the library's refusal, which
+// TestBuild_skips_a_section_id_plexapi_refuses owns.
+func TestFillItemCount_a_key_plexapi_refuses_counts_one_error_and_no_fetch(t *testing.T) {
 	var hit bool
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hit = true
@@ -304,19 +309,69 @@ func TestFillItemCount_non_numeric_id_records_error(t *testing.T) {
 	srv.fillItemCount(t.Context(), &lb)
 
 	if hit {
-		t.Error("fillItemCount issued an HTTP fetch for a non-numeric section ID; the strconv.Atoi guard must short-circuit first")
+		t.Error("fillItemCount issued an HTTP fetch for a section id plexapi.RatingKey.Validate refuses; the read must fail before a request is built")
 	}
 	if lb.ItemsCount != 0 {
-		t.Errorf("ItemsCount = %d, want 0 (non-numeric ID rejected)", lb.ItemsCount)
+		t.Errorf("ItemsCount = %d, want 0 (a refused section id was never read)", lb.ItemsCount)
 	}
 	if lb.ItemsKnown {
-		t.Error("ItemsKnown = true, want false: a rejected section id was never read")
+		t.Error("ItemsKnown = true, want false: a refused section id was never read")
 	}
 	srv.mu.Lock()
 	got := srv.ErrorCounts["library_items"]
 	srv.mu.Unlock()
 	if got != 1 {
 		t.Errorf("ErrorCounts[library_items] = %v, want 1", got)
+	}
+}
+
+// A library directory plexapi refuses publishes no plex_library_* series at
+// all, so Refresh's counter is the only sign it was dropped; the refusal
+// itself is TestBuild_skips_a_section_id_plexapi_refuses's subject.
+func TestRefresh_a_refused_library_id_counts_one_library_items_error(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{
+				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
+				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
+					{"type":"content","Directory":[
+						{"title":"Movies","id":"1","type":"movie"},
+						{"title":"Zero","id":"0","type":"movie"}
+					]}
+				]}]
+			}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{
+				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
+				"platform":"Linux","platformVersion":"6.1"
+			}}`)
+		case "/library/sections/1/all":
+			fmt.Fprint(w, `{"MediaContainer":{"totalSize":150}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	client := newTestClient(t, ts)
+	srv := New(client)
+
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh() error: %v", err)
+	}
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(srv.Libraries) != 1 {
+		t.Fatalf("libraries = %d, want 1: an id plexapi.RatingKey.Validate refuses must not be published", len(srv.Libraries))
+	}
+	if srv.Libraries[0].ID != "1" {
+		t.Errorf("published library ID = %q, want the canonical id 1", srv.Libraries[0].ID)
+	}
+	if got := srv.ErrorCounts["library_items"]; got != 1 {
+		t.Errorf("ErrorCounts[library_items] = %v, want 1: the dropped directory reaches an operator through this counter alone", got)
 	}
 }
 
@@ -424,6 +479,39 @@ func TestRefreshLibraryItems_unread_library_publishes_nothing(t *testing.T) {
 
 	if val, published := libItemsGauge(t, srv, "Movies"); published {
 		t.Errorf("plex_library_items{library=Movies} = %v, want absent for a count never read", val)
+	}
+}
+
+func TestRefreshLibraryItems_a_spent_deadline_skips_one_read_per_library(t *testing.T) {
+	// plex_refresh_deadline_exceeded_total counts reads skipped, and
+	// PlexExporterRefreshIncomplete's threshold is built on one item count per
+	// library (docs/monitoring.md, alerts/promql.yaml). An artist library has
+	// three metadata types to try, each of which fails without reaching Plex
+	// once the deadline is spent.
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("type") == "10" {
+			<-release
+			return
+		}
+		fmt.Fprint(w, `{"MediaContainer":{"totalSize":1}}`)
+	}))
+	defer ts.Close()
+	defer close(release)
+
+	srv := New(newTestClient(t, ts))
+	srv.Libraries = []library.Library{
+		{ID: "1", Name: "Music", Type: library.TypeArtist},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	srv.refreshLibraryItems(ctx)
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.deadlineMisses["library_items"]; n != 1 {
+		t.Errorf("library_items deadline misses = %v, want 1 for one library whose count read ran out of time", n)
 	}
 }
 

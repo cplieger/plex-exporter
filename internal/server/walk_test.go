@@ -2,7 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
+	"github.com/cplieger/plexapi/v3"
 )
 
 var (
@@ -45,8 +49,8 @@ func TestWalkPass_publishes_largest_items_with_last_played(t *testing.T) {
 	fp := newFakePlex()
 	played := time.Now().Add(-time.Hour).Unix()
 	fp.libs["1"] = []string{movieRow(10, 500), movieRow(11, 900)}
-	fp.history = []historyRow{{RatingKey: "10", ViewedAt: played}}
 	srv := newWalkServer(t, fp, movies)
+	srv.History = history.New(fixedHistory{{RatingKey: "10", ViewedAt: played}}, noPace{})
 	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)
 
@@ -67,6 +71,41 @@ func TestWalkPass_publishes_largest_items_with_last_played(t *testing.T) {
 	}
 }
 
+// A history read that hands rows over ends on plexapi's StopEndUnconfirmed,
+// which a finished history and a server that stopped answering reach alike,
+// so the watch figures stay hidden while the item sizes publish.
+func TestWalkPass_unconfirmed_history_withholds_watch_figures(t *testing.T) {
+	fp := newFakePlex()
+	fp.libs["1"] = []string{movieRow(10, 500), movieRow(11, 900)}
+	fp.history = []historyRow{{RatingKey: "10", ViewedAt: time.Now().Add(-time.Hour).Unix()}}
+	srv := newWalkServer(t, fp, movies)
+	bootstrap(t, srv, history.StatusUnconfirmed)
+	srv.walkPass(t.Context(), false)
+
+	for st, want := range map[string]float64{"complete": 0, "unconfirmed": 1} {
+		if v, _ := valueOf(t, srv, metrics.DescHistoryReadStatus, map[string]string{"status": st}); v != want {
+			t.Errorf("history_read_status{status=%q} = %v, want %v", st, v, want)
+		}
+	}
+	if got := series(t, srv, metrics.DescHistoryLastSuccess); len(got) != 0 {
+		t.Errorf("history last-success series after an unconfirmed full read = %v, want none", got)
+	}
+	for _, d := range []*metrics.Desc{metrics.DescTopItemLastPlayed, metrics.DescWatchAgeBytes, metrics.DescWatchAgeItems} {
+		if got := series(t, srv, d); len(got) != 0 {
+			t.Errorf("%s after an unconfirmed history read = %v, want none", d.Name, got)
+		}
+	}
+	if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != 0 {
+		t.Errorf("watch_age_complete = %v, want 0", v)
+	}
+	if v, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("1", "rating_key", "11")); !ok || v != 900 {
+		t.Errorf("top item 11 bytes = %v (present %v), want 900", v, ok)
+	}
+	if got := srv.History.Visit(10, 0); got == 0 {
+		t.Error("Visit(10, 0) = 0, want the play kept from the unconfirmed read")
+	}
+}
+
 // A failed library keeps its previous figures and its watched keys, and an
 // item added and played while a pass runs keeps its play.
 func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
@@ -78,14 +117,14 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	fp.history = []historyRow{{RatingKey: "602", ViewedAt: now.Add(-48 * time.Hour).Unix()}, {RatingKey: "900", ViewedAt: now.Add(-time.Hour).Unix()}}
 	other := library.Library{ID: "2", Name: "Other", Type: library.TypeMovie}
 	srv := newWalkServer(t, fp, movies, other)
-	bootstrap(t, srv, history.StatusComplete)
+	bootstrap(t, srv, history.StatusUnconfirmed)
 	srv.walkPass(t.Context(), false)
-	before, _ := neverBytes(t, srv, "1")
+	before, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080"))
 
 	fp.do(func(f *fakePlex) { f.failLib["1"] = true })
 	srv.walkPass(t.Context(), false)
-	if got, _ := neverBytes(t, srv, "1"); got != before {
-		t.Errorf("never bytes after a failed walk = %v, want the previous %v", got, before)
+	if got, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); got != before {
+		t.Errorf("1080 bytes after a failed walk = %v, want the previous %v", got, before)
 	}
 	if srv.History.Visit(602, 0) == 0 {
 		t.Error("Visit(602, 0) = 0 after a pass where its library failed, want its play kept")
@@ -112,8 +151,8 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 		}
 	})
 	srv.walkPass(t.Context(), false)
-	if got, _ := neverBytes(t, srv, "1"); got != before {
-		t.Errorf("never bytes after the recovered walk = %v, want %v", got, before)
+	if got, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); got != before {
+		t.Errorf("1080 bytes after the recovered walk = %v, want %v", got, before)
 	}
 	if srv.History.Visit(901, 0) == 0 {
 		t.Error("Visit(901, 0) = 0, want the play made during the pass kept")
@@ -121,12 +160,12 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 }
 
 // Watch figures publish only from a walk stamped with the history
-// generation that is current now.
+// generation that is current now. The history is empty, the one full read
+// plexapi ends with no error.
 func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *testing.T) {
 	setup := func(t *testing.T) (*fakePlex, *Server) {
 		fp := newFakePlex()
 		fp.libs["1"] = []string{movieRow(10, 500)}
-		fp.history = []historyRow{{RatingKey: "10", ViewedAt: time.Now().Add(-time.Hour).Unix()}}
 		return fp, newWalkServer(t, fp, movies)
 	}
 	absent := func(t *testing.T, srv *Server, when string) {
@@ -198,18 +237,17 @@ func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *tes
 func TestWalkPass_unmatched_history_rows_without_libraries_read_incomplete(t *testing.T) {
 	cases := []struct {
 		name    string
-		history []historyRow
+		history fixedHistory
 		want    float64
 	}{
-		{name: "all_rows_matched", history: []historyRow{{RatingKey: "10", ViewedAt: 100}}, want: 1},
-		{name: "one_row_unmatched", history: []historyRow{{RatingKey: "10", ViewedAt: 100}, {RatingKey: "x5", ViewedAt: 5}}, want: 0},
-		{name: "one_deleted_item_row", history: []historyRow{{RatingKey: "10", ViewedAt: 100}, {ViewedAt: 5}}, want: 1},
+		{name: "all_rows_matched", history: fixedHistory{{RatingKey: "10", ViewedAt: 100}}, want: 1},
+		{name: "one_row_unmatched", history: fixedHistory{{RatingKey: "10", ViewedAt: 100}, {RatingKey: "x5", ViewedAt: 5}}, want: 0},
+		{name: "one_deleted_item_row", history: fixedHistory{{RatingKey: "10", ViewedAt: 100}, {ViewedAt: 5}}, want: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fp := newFakePlex()
-			fp.history = tc.history
-			srv := newWalkServer(t, fp)
+			srv := newWalkServer(t, newFakePlex())
+			srv.History = history.New(tc.history, noPace{})
 			bootstrap(t, srv, history.StatusComplete)
 			srv.walkPass(t.Context(), false)
 			if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != tc.want {
@@ -222,8 +260,8 @@ func TestWalkPass_unmatched_history_rows_without_libraries_read_incomplete(t *te
 func TestWalkPass_unmatched_history_rows_hide_watch_completeness(t *testing.T) {
 	fp := newFakePlex()
 	fp.libs["1"] = []string{movieRow(10, 500)}
-	fp.history = []historyRow{{RatingKey: "10", ViewedAt: time.Now().Unix()}, {RatingKey: "-1", ViewedAt: 5}, {RatingKey: "11"}}
 	srv := newWalkServer(t, fp, movies)
+	srv.History = history.New(fixedHistory{{RatingKey: "10", ViewedAt: time.Now().Unix()}, {RatingKey: "-1", ViewedAt: 5}, {RatingKey: "11"}}, noPace{})
 	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)
 	if v, _ := valueOf(t, srv, metrics.DescHistoryUnmatched, nil); v != 2 {
@@ -249,13 +287,14 @@ func TestWalkPass_unmatched_history_rows_hide_watch_completeness(t *testing.T) {
 
 // A fixture with the live history shape: plays of deleted items carry no
 // ratingKey and some rows share one viewedAt second. Deleted-item rows are
-// counted apart and never hide the watch figures.
-func TestWalkPass_deleted_item_history_rows_keep_watch_figures(t *testing.T) {
+// counted apart from unmatched ones, and both plays of the shared second
+// are kept.
+func TestWalkPass_deleted_item_history_rows_are_counted_apart(t *testing.T) {
 	fp := newFakePlex()
 	fp.libs["1"] = []string{movieRow(10, 500), movieRow(11, 900)}
 	fp.history = loadHistory(t, "history-live-shape.json")
 	srv := newWalkServer(t, fp, movies)
-	bootstrap(t, srv, history.StatusComplete)
+	bootstrap(t, srv, history.StatusUnconfirmed)
 	srv.walkPass(t.Context(), false)
 	if v, _ := valueOf(t, srv, metrics.DescHistoryUnmatched, nil); v != 0 {
 		t.Errorf("history_unmatched_rows = %v, want 0: a row without an item key is a deleted item", v)
@@ -263,16 +302,10 @@ func TestWalkPass_deleted_item_history_rows_keep_watch_figures(t *testing.T) {
 	if v, _ := valueOf(t, srv, metrics.DescHistoryDeleted, nil); v != 4 {
 		t.Errorf("history_deleted_item_rows = %v, want 4", v)
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != 1 {
-		t.Errorf("watch_age_complete = %v with only deleted-item rows unusable, want 1", v)
-	}
-	for _, key := range []string{"10", "11"} {
-		if v, ok := valueOf(t, srv, metrics.DescTopItemLastPlayed, libMatch("1", "rating_key", key)); v != 1700000200 {
-			t.Errorf("top item %s last played = %v (present %v), want 1700000200 from the shared second", key, v, ok)
+	for _, key := range []uint64{10, 11} {
+		if got := srv.History.Visit(key, 0); got != 1700000200 {
+			t.Errorf("Visit(%d, 0) = %d, want 1700000200 from the shared second", key, got)
 		}
-	}
-	if got := series(t, srv, metrics.DescWatchAgeItems); len(got) == 0 {
-		t.Error("watch-age item series absent, want published")
 	}
 }
 
@@ -431,9 +464,11 @@ func TestCollect_every_emitted_family_is_described(t *testing.T) {
 	fp.updater = `{"MediaContainer":{"checkedAt":1700000000,"status":0,"Release":[{"version":"2","state":"available"}]}}`
 	fp.prefs = prefsBody("true", "3600")
 	fp.libs["1"] = []string{movieRow(10, 500)}
-	fp.history = []historyRow{{RatingKey: "10", ViewedAt: time.Now().Unix()}}
 	srv := newWalkServer(t, fp, library.Library{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 1, ItemsKnown: true})
 	srv.Version, srv.ResourcesRead, srv.BandwidthRead = "1", true, true
+	// refreshActivities drops an activity naming a section the list cannot
+	// resolve, so the sections read lands before the background pass.
+	srv.refreshSections(t.Context())
 	srv.refreshBackground(t.Context())
 	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)
@@ -452,25 +487,91 @@ func TestCollect_every_emitted_family_is_described(t *testing.T) {
 }
 
 // An item added before the read offset shifts the next page, so the last
-// row of the first page is served again; the gather must still succeed.
-func TestWalkPass_row_repeated_across_pages_is_emitted_once(t *testing.T) {
+// row of the first page is served again and the added item never arrives:
+// plexapi ends that walk incomplete, so the library keeps its last complete
+// figures instead of publishing ones missing an item.
+func TestWalkPass_row_repeated_across_pages_fails_the_walk(t *testing.T) {
 	fp := newFakePlex()
 	fp.libs["1"] = manyMovies(100, walkPageSize+5)
-	fp.onPage = func(lib string, start int) {
-		if start == 0 {
-			fp.do(func(f *fakePlex) { f.libs[lib] = append([]string{movieRow(99, 1)}, f.libs[lib]...) })
-		}
-	}
 	srv := newWalkServer(t, fp, movies)
 	srv.walkPass(t.Context(), false)
-
-	gatherSamples(t, srv.collect)
 	// The 505 movies are sized 1000 to 1504 bytes.
 	if v, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); v != 632260 {
-		t.Errorf("1080 bytes = %v, want 632260 with each item once", v)
+		t.Fatalf("Setup: 1080 bytes = %v, want 632260", v)
+	}
+
+	fp.do(func(f *fakePlex) {
+		f.onPage = func(lib string, start int) {
+			if start == 0 {
+				fp.do(func(f *fakePlex) { f.libs[lib] = append([]string{movieRow(99, 1)}, f.libs[lib]...) })
+			}
+		}
+	})
+	srv.walkPass(t.Context(), false)
+	if v, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); v != 632260 {
+		t.Errorf("1080 bytes after the repeated row = %v, want the previous 632260", v)
+	}
+	if v, _ := valueOf(t, srv, metrics.DescWalkComplete, nil); v != 0 {
+		t.Errorf("walk_complete = %v after the repeated row, want 0", v)
+	}
+	if n := srv.ErrorCounts["library_walk"]; n != 1 {
+		t.Errorf("library_walk errors = %v, want 1", n)
+	}
+}
+
+// A later page sent with no totalSize whose rows reach the first page's
+// count ends the walk with no error even when it repeats a row (plexapi
+// paging.go advanceUncounted), so the repeated item counts once.
+func TestWalkPass_row_repeated_on_an_uncounted_page_counts_once(t *testing.T) {
+	rows := manyMovies(1000, walkPageSize+5)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/library/sections/1/all" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("X-Plex-Container-Start") == "0" {
+			fmt.Fprintf(w, `{"MediaContainer":{"offset":0,"totalSize":%d,"Metadata":[%s]}}`, len(rows), strings.Join(rows[:walkPageSize], ","))
+			return
+		}
+		fmt.Fprintf(w, `{"MediaContainer":{"offset":%d,"Metadata":[%s]}}`, walkPageSize, strings.Join(rows[walkPageSize-1:], ","))
+	}))
+	t.Cleanup(ts.Close)
+	client := newTestClient(t, ts)
+	srv := New(client)
+	srv.Pace = nil
+	srv.History = history.New(client, noPace{})
+	srv.Name, srv.ID = "srv", "mid"
+	srv.Libraries = []library.Library{movies}
+	srv.walkPass(t.Context(), false)
+	// The 505 distinct movies are sized 1000 to 1504 bytes.
+	if v, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); v != 632260 {
+		t.Errorf("1080 bytes = %v, want 632260", v)
 	}
 	if n := len(series(t, srv, metrics.DescTopItemBytes)); n != 10 {
 		t.Errorf("top item series = %d, want 10", n)
+	}
+}
+
+// A library advertising more items than the client's row cap ends on the
+// first answer as errWalkLimit.
+func TestPagedItems_library_over_the_row_cap_is_the_walk_limit(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"MediaContainer":{"totalSize":%d,"Metadata":[%s]}}`, plexapi.DefaultMaxListRows+1, movieRow(1, 10))
+	}))
+	t.Cleanup(ts.Close)
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	var err error
+	rows := 0
+	for _, e := range srv.pagedItems(t.Context(), &movies) {
+		if e != nil {
+			err = e
+			break
+		}
+		rows++
+	}
+	if !errors.Is(err, errWalkLimit) {
+		t.Errorf("walk error = %v after %d rows, want errWalkLimit", err, rows)
 	}
 }
 

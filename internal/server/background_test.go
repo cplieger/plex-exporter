@@ -1,16 +1,27 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/metrics"
+	"github.com/cplieger/plex-exporter/internal/pacer"
 	"github.com/cplieger/plexapi/v3"
 )
 
@@ -26,6 +37,99 @@ func TestRefreshSections_scan_time_absent_leaves_no_series(t *testing.T) {
 	got := series(t, srv, metrics.DescLastScan)
 	if len(got) != 1 || got[0].labels["library_id"] != "1" || got[0].value != 1700000000 {
 		t.Errorf("last_scan series = %+v, want only library 1 at 1700000000", got)
+	}
+}
+
+// One process holds one answer to "is this a valid rating key": a section key
+// library.Build refuses publishes no section series either, or a library_id
+// appears on the scan and activity series and never on plex_library_items.
+func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
+	fp := newFakePlex()
+	fp.sections = `{"MediaContainer":{"Directory":[
+		{"key":"0","title":"Zero","type":"movie","scannedAt":1700000001},
+		{"key":"007","title":"Padded","type":"movie","scannedAt":1700000002},
+		{"key":"abc","title":"Words","type":"show","scannedAt":1700000003},
+		{"key":"1","title":"Movies","type":"movie","scannedAt":1700000000}]}}`
+	srv := newWalkServer(t, fp, movies, shows)
+	srv.refreshSections(t.Context())
+	got := series(t, srv, metrics.DescLastScan)
+	if len(got) != 1 || got[0].labels["library_id"] != "1" {
+		t.Errorf("last_scan series = %+v, want only library 1: 0, 007 and abc are keys plexapi refuses", got)
+	}
+	srv.mu.Lock()
+	n := srv.ErrorCounts["library_items"]
+	srv.mu.Unlock()
+	if n != 3 {
+		t.Errorf("library_items errors = %v, want one per refused section: a dropped library has no series to alert on", n)
+	}
+}
+
+// What ended a read decides whether it counts, not when the check ran: a
+// fault that answers as the caller's context ends must still reach
+// PlexExporterRouteReadErrors or PlexExporterCollectionErrors, or an operator
+// sees no sign of it.
+func TestCallerEnded(t *testing.T) {
+	live, liveCancel := context.WithCancel(t.Context())
+	t.Cleanup(liveCancel)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, expiredCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	t.Cleanup(expiredCancel)
+	budget, budgetCancel := context.WithTimeoutCause(t.Context(), -time.Second, errBackgroundBudget)
+	t.Cleanup(budgetCancel)
+	read := func(cause error) error { return fmt.Errorf("plex GET /updater/status: %w", cause) }
+	for _, tc := range []struct {
+		name  string
+		outer context.Context
+		err   error
+		want  bool
+	}{
+		{"the read succeeded", expired, nil, false},
+		{"the caller cancelled the refresh", cancelled, read(context.Canceled), true},
+		{"the caller's context expired", expired, read(context.DeadlineExceeded), true},
+		{"the read missed its own deadline", live, read(context.DeadlineExceeded), false},
+		{"the background budget ended while the transport waited to retry", budget, read(context.DeadlineExceeded), false},
+		{"Plex answered 500 as the caller's context ended", expired, read(&plexapi.StatusError{Code: 500, Path: "/updater/status"}), false},
+		{"the body did not decode as the caller's context ended", expired, read(&json.SyntaxError{}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := callerEnded(tc.outer, tc.err); got != tc.want {
+				t.Errorf("callerEnded(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// The caller's context ending mid-read is not a failed Plex read, so the
+// by-type panel must not show a fault that did not happen.
+func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
+	srv := newWalkServer(t, newFakePlex(), movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshSections(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["sections_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("sections_fetch errors = %v, want 0 on a context that ended", n)
+	}
+}
+
+// A sections read that missed its own deadline still counts, so the guard
+// above cannot be read as silencing a hanging Plex.
+func TestRefreshSections_own_deadline_records_an_error(t *testing.T) {
+	saved := backgroundDeadline
+	backgroundDeadline = 100 * time.Millisecond
+	t.Cleanup(func() { backgroundDeadline = saved })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/library/sections")
+	srv.refreshSections(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["sections_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("sections_fetch errors = %v, want 1 on a read that missed its own deadline", n)
 	}
 }
 
@@ -52,6 +156,66 @@ func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("activity series = %v, want %v (absent progress and 7000%% dropped)", got, want)
+	}
+}
+
+// Every due clock is unset on the startup pass, so the four reads rank by
+// inverse cadence and /activities (30s) comes before /library/sections (60s).
+// An activity published without its library labels reads as a server-wide
+// task (docs/metrics.md), so one naming a section the list cannot resolve
+// yet is dropped while a task naming no library publishes.
+func TestRefreshBackground_cold_start_drops_the_unresolved_library_task(t *testing.T) {
+	fp := newFakePlex()
+	fp.sections = twoSections
+	fp.activities = `{"MediaContainer":{"Activity":[
+		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}},
+		{"uuid":"b","type":"butler.optimize","progress":10}]}}`
+	srv := newWalkServer(t, fp, movies, shows)
+	srv.refreshBackground(t.Context())
+	got := series(t, srv, metrics.DescActivityProgress)
+	if len(got) != 1 || got[0].labels["activity_type"] != "maintenance" || got[0].labels["library_id"] != "" {
+		t.Errorf("activity series on the startup pass = %+v, want only the task that names no library", got)
+	}
+	// The activities read answered, so its own clock is stamped and the scan
+	// publishes on the next due read, which has the sections answer.
+	srv.mu.Lock()
+	srv.background.lastActivities = time.Now().Add(-activitiesInterval)
+	srv.mu.Unlock()
+	srv.refreshBackground(t.Context())
+	if n := len(series(t, srv, metrics.DescActivityProgress)); n != 2 {
+		t.Errorf("activity series on the next due read = %d, want 2: the scan is labelled once the sections answer arrives", n)
+	}
+	scan, ok := valueOf(t, srv, metrics.DescActivityProgress, map[string]string{"activity_type": "scan", "library_type": "movie", "library_id": "1"})
+	if !ok || scan != 0.4 {
+		t.Errorf("scan progress labelled movie/1 on the next due read = %v (found %v), want 0.4", scan, ok)
+	}
+}
+
+// A sections read that succeeds carrying no usable row leaves the list
+// empty, so an activity naming a section has nothing to resolve against and
+// the labels it would publish read as a server-wide task.
+func TestRefreshBackground_publishes_no_task_the_section_list_cannot_resolve(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sections string
+	}{
+		{"a 200 carrying no rows", `{"MediaContainer":{}}`},
+		{"a 200 whose section key is not canonical", `{"MediaContainer":{"Directory":[
+			{"key":"/library/sections/1","title":"Movies","type":"movie"}]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newFakePlex()
+			fp.sections = tc.sections
+			fp.activities = `{"MediaContainer":{"Activity":[
+				{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`
+			srv := newWalkServer(t, fp, movies, shows)
+			for pass := 1; pass <= 2; pass++ {
+				srv.refreshBackground(t.Context())
+				if got := series(t, srv, metrics.DescActivityProgress); len(got) != 0 {
+					t.Errorf("activity series on pass %d = %+v, want none: an unresolved section publishes no task", pass, got)
+				}
+			}
+		})
 	}
 }
 
@@ -82,6 +246,22 @@ func TestRefreshActivities_failed_reads_stop_publishing_the_last_answer(t *testi
 	}
 	if n := srv.ErrorCounts["activities_fetch"]; n != 2 {
 		t.Errorf("activities_fetch errors = %v, want 2", n)
+	}
+}
+
+// The same guard as the other three reads: a context the caller ended is not
+// a failed read. TestRefresh_survives_a_failing_or_hanging_activities_read
+// holds the other half, that a hang past the read's own deadline counts.
+func TestRefreshActivities_ended_context_records_no_error(t *testing.T) {
+	srv := newWalkServer(t, newFakePlex(), movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshActivities(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["activities_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("activities_fetch errors = %v, want 0 on a context that ended", n)
 	}
 }
 
@@ -131,6 +311,8 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 						<-release
 					}
 					w.WriteHeader(http.StatusNotFound)
+				case "/library/sections":
+					fmt.Fprint(w, `{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"}]}}`)
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
@@ -189,7 +371,7 @@ func TestDecideUpdate(t *testing.T) {
 	}
 }
 
-func TestRefreshUpdater_not_found_counts_no_error(t *testing.T) {
+func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
 	srv.refreshUpdater(t.Context())
 	srv.mu.Lock()
@@ -197,6 +379,102 @@ func TestRefreshUpdater_not_found_counts_no_error(t *testing.T) {
 	srv.mu.Unlock()
 	if n != 0 || len(series(t, srv, metrics.DescUpdateAvailable)) != 0 {
 		t.Errorf("updater 404: errors=%v series=%d, want 0 and 0", n, len(series(t, srv, metrics.DescUpdateAvailable)))
+	}
+}
+
+// A 404 carrying no marker header is something other than Plex answering, so
+// it is an operator fault the error counter must show, not a feature this
+// server lacks.
+func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.stripMarker = true
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshUpdater(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("updater_fetch errors = %v, want 1", n)
+	}
+	if got := series(t, srv, metrics.DescUpdateAvailable); len(got) != 0 {
+		t.Errorf("update_available series = %+v, want none", got)
+	}
+}
+
+// A read the caller's context ended never reached Plex, so it is not a
+// failed read: counting it pages an operator for a server that answered
+// nothing wrong.
+func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
+	logs := capture.Default(t)
+	srv := newWalkServer(t, newFakePlex(), movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshUpdater(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("updater_fetch errors = %v, want 0 on a context that ended", n)
+	}
+	if got := logs.CountExact("update status unavailable"); got != 0 {
+		t.Errorf("read-failed records = %d, want 0 on a context that ended", got)
+	}
+}
+
+// A caller's context that ends during the update read must not withdraw the
+// published update series: nothing failed, nothing newer was read, and the
+// next read is updaterInterval away.
+func TestRefreshUpdater_ended_context_keeps_the_published_state(t *testing.T) {
+	srv := newWalkServer(t, newFakePlex(), movies)
+	srv.mu.Lock()
+	srv.background.update = updateState{state: "available", checkedAt: 1700000000, available: 1, known: true}
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescUpdateAvailable); len(got) != 1 {
+		t.Fatalf("Setup: update_available series = %d, want 1 published", len(got))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshUpdater(ctx)
+	if got := series(t, srv, metrics.DescUpdateAvailable); len(got) != 1 || got[0].value != 1 {
+		t.Errorf("update_available series = %+v after a read the caller ended, want the published 1 kept", got)
+	}
+	if got := series(t, srv, metrics.DescUpdateChecked); len(got) != 1 {
+		t.Errorf("update_checked series = %d after a read the caller ended, want 1 kept", len(got))
+	}
+}
+
+// A read still in flight when its own deadline fires is a failed read the
+// counter must show: callerEnded reads the caller's context, which is live
+// here, not the paced one this read's deadline ended.
+func TestRefreshUpdater_own_deadline_records_an_error(t *testing.T) {
+	saved := backgroundDeadline
+	backgroundDeadline = 100 * time.Millisecond
+	t.Cleanup(func() { backgroundDeadline = saved })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/updater/status")
+	srv.refreshUpdater(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("updater_fetch errors = %v, want 1 on a read that missed its own deadline", n)
+	}
+}
+
+// Same operator fault as the markerless 404: an answer with no MediaContainer
+// is a non-Plex origin or a wrong base URL, and decoding it yields the same
+// empty update status as a Plex answer holding none, so GetInto refuses it.
+func TestRefreshUpdater_envelopeless_answer_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.updater = `{}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshUpdater(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["updater_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescUpdateAvailable); n != 1 || len(got) != 0 {
+		t.Errorf("envelopeless updater answer: errors=%v series=%d, want 1 and 0", n, len(got))
 	}
 }
 
@@ -299,6 +577,75 @@ func TestRefreshPrefs_failed_reads_stop_publishing_the_last_schedule(t *testing.
 	}
 }
 
+// FlexBool accepts a JSON null and reads it as a valid false, so a null
+// ScheduledLibraryUpdatesEnabled is periodic scanning off rather than an
+// answer this cannot act on.
+func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = prefsBody("null", "3600")
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if got := series(t, srv, metrics.DescScanInterval); len(got) != 0 {
+		t.Errorf("scan interval series = %+v, want none", got)
+	}
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if n != 0 {
+		t.Errorf("prefs_fetch errors = %v, want 0", n)
+	}
+}
+
+// PlexExporterLibraryScanOverdue joins on the scan-interval series, so that
+// series must still publish when PlexExporterRouteReadErrors reaches an
+// operator for the failing preferences read that withheld it. The constant
+// and the rule file have no other link.
+func TestPrefsStaleAfter_outlives_the_collection_errors_alert(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "alerts", "promql.yaml"))
+	if err != nil {
+		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
+	}
+	rule := regexp.MustCompile(`(?s)- alert: PlexExporterRouteReadErrors\n.*?\[(\d+)m\]\)\s*\)\s*>= (\d+)\s*\n\s*for: (\d+)m`).FindStringSubmatch(string(raw))
+	if rule == nil {
+		t.Fatal("Setup: no PlexExporterRouteReadErrors increase window, threshold and for: in alerts/promql.yaml")
+	}
+	nums := make([]int, 3)
+	for i, s := range rule[1:] {
+		if nums[i], err = strconv.Atoi(s); err != nil {
+			t.Fatalf("Setup: %q: %v", s, err)
+		}
+	}
+	window, threshold, hold := time.Duration(nums[0])*time.Minute, nums[1], time.Duration(nums[2])*time.Minute
+	if span := time.Duration(threshold-1) * prefsInterval; span > window {
+		t.Fatalf("%d failed reads %v apart span %v, more than the rule's %v window", threshold, prefsInterval, span, window)
+	}
+	fire := time.Duration(threshold)*prefsInterval + hold
+	if fire >= prefsStaleAfter {
+		t.Errorf("the alert fires %v into a permanent fault and the schedule stops publishing after %v; want the schedule to outlive the alert", fire, prefsStaleAfter)
+	}
+}
+
+// A settings read that keeps failing withdraws the scan-schedule pair and
+// raises prefs_fetch, so PlexExporterScanScheduleUnknown must not be able to
+// page for that fault: its wait outlasts the series.
+func TestPrefsStaleAfter_withdraws_the_pair_before_the_schedule_rule_pages(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "alerts", "promql.yaml"))
+	if err != nil {
+		t.Fatalf("Setup: read alerts/promql.yaml: %v", err)
+	}
+	rule := regexp.MustCompile(`(?s)- alert: PlexExporterScanScheduleUnknown\n.*?\n\s*for: (\d+[mh])`).FindStringSubmatch(string(raw))
+	if rule == nil {
+		t.Fatal("Setup: no PlexExporterScanScheduleUnknown for: in alerts/promql.yaml")
+	}
+	pages, err := time.ParseDuration(rule[1])
+	if err != nil {
+		t.Fatalf("Setup: %q: %v", rule[1], err)
+	}
+	if pages <= prefsStaleAfter {
+		t.Errorf("the schedule rule pages after %v and a failing read withdraws the pair after %v; want the series gone first, so prefs_fetch is what reports a failing read", pages, prefsStaleAfter)
+	}
+}
+
 func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
 	fp := newFakePlex()
 	fp.prefs = prefsBody("true", "21600")
@@ -309,7 +656,7 @@ func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
 	}
 }
 
-func TestRefreshPrefs_not_found_counts_no_error(t *testing.T) {
+func TestRefreshPrefs_route_not_served_counts_no_error(t *testing.T) {
 	srv := newWalkServer(t, newFakePlex(), movies)
 	srv.refreshPrefs(t.Context())
 	srv.mu.Lock()
@@ -317,6 +664,608 @@ func TestRefreshPrefs_not_found_counts_no_error(t *testing.T) {
 	srv.mu.Unlock()
 	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
 		t.Errorf("prefs 404: errors=%v series=%d, want 0 and 0", n, len(got))
+	}
+}
+
+// An unserved settings route is the third way the scan schedule becomes
+// unknown and the only one that moves no error counter, so the condition
+// gauge is the whole of what an operator can alert on for it.
+func TestRefreshPrefs_unserved_route_reports_an_unknown_schedule(t *testing.T) {
+	srv := newWalkServer(t, newFakePlex(), movies)
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
+		t.Errorf("scan schedule unknown after an unserved /:/prefs = %v (present %v), want 1", v, ok)
+	}
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
+		t.Errorf("unserved /:/prefs: errors=%v interval series=%d, want 0 and 0", n, len(got))
+	}
+}
+
+// Same operator fault as on the updater route: a markerless 404 on /:/prefs
+// did not come from Plex.
+func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
+	fp := newFakePlex()
+	fp.stripMarker = true
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+		t.Errorf("markerless prefs 404: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+}
+
+// The same ended context on the preferences read, whose type sits on the
+// same fast counting rule as the updater's.
+func TestRefreshPrefs_ended_context_records_no_error(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = prefsBody("true", "21600")
+	srv := newWalkServer(t, fp, movies)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.refreshPrefs(ctx)
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
+		t.Errorf("prefs read on a context that ended: errors=%v series=%d, want 0 and 0", n, len(got))
+	}
+	if got := logs.CountExact("server preferences unavailable"); got != 0 {
+		t.Errorf("read-failed records = %d, want 0 on a context that ended", got)
+	}
+}
+
+// The same own-deadline read on the preferences route: the caller's context
+// is live, so the read that missed its own deadline counts.
+func TestRefreshPrefs_own_deadline_records_an_error(t *testing.T) {
+	saved := backgroundDeadline
+	backgroundDeadline = 100 * time.Millisecond
+	t.Cleanup(func() { backgroundDeadline = saved })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	hangs(t, fp, "/:/prefs")
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if n != 1 {
+		t.Errorf("prefs_fetch errors = %v, want 1 on a read that missed its own deadline", n)
+	}
+}
+
+// An answer carrying no MediaContainer is what a wrong base URL or a non-Plex
+// origin sends; decoding it yields the same zero settings as a Plex answer
+// holding nothing, so GetInto refuses it and the read counts as failed.
+func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
+	// The count alone reaches 1 through either arm, so the read's failure is
+	// asserted by the arm that only GetInto's envelope refusal can take.
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = `{}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+		t.Errorf("envelopeless prefs answer: errors=%v series=%d, want 1 and 0", n, len(got))
+	}
+	if got := logs.CountExact("server preferences unavailable"); got != 1 {
+		t.Errorf("read-failed records = %d, want 1 on an answer carrying no envelope", got)
+	}
+	if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
+		t.Errorf("schedule-unusable records = %d, want 0: the answer never reached the schedule check", got)
+	}
+}
+
+// An envelope with rows is a complete answer to GetInto, so an answer whose
+// settings do not include ScheduledLibraryUpdatesEnabled reaches here. Nothing
+// distinguishes a Plex omitting the row from a proxy serving a trimmed settings
+// list, so the read is stamped with no interval: the series goes on the next
+// scrape with no earlier interval carried, and no error label moves.
+func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	// A live earlier read, inside prefsStaleAfter, is what the series would be
+	// published from if this answer did not stamp one of its own.
+	seeded := time.Now().Add(-prefsInterval)
+	srv.mu.Lock()
+	srv.background.scanInterval, srv.background.prefsAt = time.Hour, seeded
+	srv.mu.Unlock()
+	srv.refreshPrefs(t.Context())
+	srv.mu.Lock()
+	n := srv.ErrorCounts["prefs_fetch"]
+	interval, at := srv.background.scanInterval, srv.background.prefsAt
+	srv.mu.Unlock()
+	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
+		t.Errorf("prefs answer naming no schedule: errors=%v series=%d, want 0 and 0", n, len(got))
+	}
+	if interval != 0 {
+		t.Errorf("scanInterval = %v, want 0: this answer carries no earlier interval", interval)
+	}
+	if !at.After(seeded) {
+		t.Error("prefsAt did not advance, so the earlier interval keeps publishing for prefsStaleAfter")
+	}
+	if got := logs.CountExact("server preferences named no usable scan schedule"); got != 0 {
+		t.Errorf("schedule-unusable records = %d, want 0: an absent setting is not an unusable one", got)
+	}
+	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at warn = %d, want 1: the earlier answer named a schedule this one lost", got)
+	}
+}
+
+// A schedule this exporter has never read is Plex's own configuration, and a
+// warning every 15m about it names nothing an operator can change.
+// PlexExporterScanScheduleUnknown fires on the same transition.
+func TestRefreshPrefs_a_schedule_never_named_is_not_warned_about(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
+		t.Fatalf("Setup: scan schedule unknown = %v (present %v), want 1", v, ok)
+	}
+	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 0 {
+		t.Errorf("records at warn = %d, want 0: no earlier answer named a schedule to lose", got)
+	}
+	if got := logs.CountLevel(slog.LevelDebug, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at debug = %d, want the state recorded once", got)
+	}
+}
+
+// The settings read runs every 15m, so an unknown schedule that keeps being
+// unknown would log forever; only its loss is the fault.
+func TestRefreshPrefs_a_lost_schedule_is_warned_about_once(t *testing.T) {
+	logs := capture.Default(t)
+	fp := newFakePlex()
+	fp.prefs = prefsBody("true", "3600")
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
+		t.Fatalf("Setup: scan schedule unknown = %v (present %v), want 0", v, ok)
+	}
+	fp.do(func(f *fakePlex) {
+		f.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	})
+	srv.refreshPrefs(t.Context())
+	srv.refreshPrefs(t.Context())
+	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 1 {
+		t.Errorf("records at warn = %d over two unknown reads, want 1 for the read that lost the schedule", got)
+	}
+}
+
+// The unknown-schedule state is its own series because the two causes read
+// identically: a Plex omitting the row and a proxy serving a trimmed settings
+// list. Neither publishes an interval, so without this series the overdue
+// rule is disarmed with nothing an operator can alert on.
+func TestRefreshPrefs_publishes_whether_the_scan_schedule_is_unknown(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	if _, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); ok {
+		t.Error("scan schedule unknown is published before any settings answer, want it absent as the interval is")
+	}
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
+		t.Errorf("after an answer naming no schedule = %v (present %v), want 1", v, ok)
+	}
+	fp.do(func(f *fakePlex) { f.prefs = prefsBody("true", "3600") })
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
+		t.Errorf("after a read naming a schedule = %v (present %v), want 0", v, ok)
+	}
+}
+
+// The gauge and the interval are one settings answer's two halves, so an
+// answer too old to publish an interval must not keep publishing a verdict
+// either: the rule would name a lost schedule while prefs_fetch names the
+// read that is actually failing.
+func TestRefreshPrefs_an_aged_out_answer_withdraws_the_unknown_verdict(t *testing.T) {
+	fp := newFakePlex()
+	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.refreshPrefs(t.Context())
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
+		t.Fatalf("Setup: scan schedule unknown = %v (present %v), want 1", v, ok)
+	}
+	srv.mu.Lock()
+	srv.background.prefsAt = time.Now().Add(-prefsStaleAfter - time.Second)
+	srv.mu.Unlock()
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); ok {
+		t.Errorf("scan schedule unknown = %v once the last settings answer is older than %v, want it withdrawn with its interval", v, prefsStaleAfter)
+	}
+}
+
+// An answer that names the schedule setting and no usable interval is one this
+// cannot act on: publishing 0 for it would drop the series
+// PlexExporterLibraryScanOverdue joins on, and publishing an interval the
+// rule's threshold cannot be crossed at disables that rule silently.
+// FlexInt reads null, "" and "0" into 0 and the whole int64 range without an
+// error, so none of these may pass as the quiet "scanning is off" answer.
+func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testing.T) {
+	const on = `{"id":"ScheduledLibraryUpdatesEnabled","value":true}`
+	prefs := func(rows ...string) string {
+		return `{"MediaContainer":{"Setting":[` + strings.Join(rows, ",") + `]}}`
+	}
+	for _, tc := range []struct {
+		name  string
+		prefs string
+	}{
+		{"no settings at all", `{"MediaContainer":{}}`},
+		{"no interval row", prefs(on)},
+		{"interval null", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":null}`)},
+		{"interval empty string", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":""}`)},
+		{"interval zero", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":0}`)},
+		{"interval quoted zero", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":"0"}`)},
+		{"interval negative", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":-1}`)},
+		{"interval unparseable", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":"soon"}`)},
+		{"interval above the ceiling", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":604801}`)},
+		{"interval overflowing a duration", prefs(on, `{"id":"ScheduledLibraryUpdateInterval","value":9300000000}`)},
+		{"enabled flag in no accepted form", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newFakePlex()
+			fp.prefs = tc.prefs
+			srv := newWalkServer(t, fp, movies)
+			srv.refreshPrefs(t.Context())
+			srv.mu.Lock()
+			n := srv.ErrorCounts["prefs_fetch"]
+			at := srv.background.prefsAt
+			srv.mu.Unlock()
+			if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
+				t.Errorf("prefs answer with no usable schedule: errors=%v series=%d, want 1 and 0", n, len(got))
+			}
+			if !at.IsZero() {
+				t.Error("prefsAt moved on an answer with no usable schedule, want the last good read to age out")
+			}
+		})
+	}
+}
+
+// prefs_fetch is selected by PlexExporterRouteReadErrors, which pages on two
+// errors in 45m against a 15m read, so an unusable schedule pages an operator
+// within three reads. The warning beside it has to name the setting, the value
+// Plex sent for it and the ceiling it failed, or the page arrives with nothing
+// to act on. An answer naming no row at all has no setting to name, so it says
+// that instead of carrying two empty attributes.
+func TestRefreshPrefs_unusable_schedule_warns_with_the_setting_and_its_value(t *testing.T) {
+	const on = `{"id":"ScheduledLibraryUpdatesEnabled","value":true}`
+	const named = "server preferences named no usable scan schedule"
+	const noRows = "server preferences carried no settings at all"
+	for _, tc := range []struct {
+		name, prefs, message, setting, value, maxInterval string
+	}{
+		{
+			"interval above the ceiling",
+			`{"MediaContainer":{"Setting":[` + on + `,{"id":"ScheduledLibraryUpdateInterval","value":604801}]}}`,
+			named, "ScheduledLibraryUpdateInterval", "604801", maxScanInterval.String(),
+		},
+		{
+			"enabled flag in no accepted form",
+			`{"MediaContainer":{"Setting":[{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}]}}`,
+			named, "ScheduledLibraryUpdatesEnabled", `"yes"`, maxScanInterval.String(),
+		},
+		{
+			// What a wrong base URL and a proxy trimming the rows both answer.
+			"an answer carrying no settings at all",
+			`{"MediaContainer":{}}`,
+			noRows, "", "", "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := capture.Default(t)
+			fp := newFakePlex()
+			fp.prefs = tc.prefs
+			srv := newWalkServer(t, fp, movies)
+			srv.refreshPrefs(t.Context())
+			if got := logs.CountLevel(slog.LevelWarn, tc.message); got != 1 {
+				t.Errorf("WARN %q logged %d times, want 1", tc.message, got)
+			}
+			for _, attr := range []struct{ name, want string }{
+				{"setting", tc.setting},
+				{"value", tc.value},
+				{"max_interval", tc.maxInterval},
+			} {
+				got, present := logs.AttrValueExact(capture.Message(tc.message), capture.AttrName(attr.name))
+				if got != attr.want || present != (attr.want != "") {
+					t.Errorf("the warning names %s %q (present=%v), want %q (present=%v)",
+						attr.name, got, present, attr.want, attr.want != "")
+				}
+			}
+		})
+	}
+}
+
+// A read the caller ended published nothing, so it must leave its due clock
+// alone: restamping defers the next read a whole cadence for a read that
+// reached no server.
+func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
+	for i, r := range backgroundReads {
+		t.Run(fmt.Sprintf("read %d", i), func(t *testing.T) {
+			srv := newWalkServer(t, newFakePlex(), movies)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			r.read(srv, ctx)
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if last := r.last(&srv.background); !last.IsZero() {
+				t.Errorf("the due clock was stamped at %v, want it left unset so the next tick reads again", last)
+			}
+		})
+	}
+}
+
+// backgroundErrorTypes is the error type each background read records, typed
+// from the error-type row docs/metrics.md publishes rather than read from the
+// table under test. len(backgroundReads) is asserted against it, so a read
+// added to that table fails the suite until its type is named here.
+var backgroundErrorTypes = map[string]string{
+	"sections":   "sections_fetch",
+	"activities": "activities_fetch",
+	"updater":    "updater_fetch",
+	"prefs":      "prefs_fetch",
+}
+
+// The refresh budget bounds the reads Refresh fails on and must not reach the
+// background reads: each classifies its own failure against the caller's
+// context, so a read handed a spent budget reads a hanging or wrong-answering
+// Plex as the caller going away and records nothing. The recorded types are
+// also checked as a set, so a type absent from the table below, or one new to
+// it, fails here.
+func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *testing.T) {
+	saved := refreshBudget
+	refreshBudget = 300 * time.Millisecond
+	t.Cleanup(func() { refreshBudget = saved })
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+		case "/statistics/resources":
+			// Held until the test ends, so the budget is spent before the
+			// first background read and every one of them runs without it.
+			<-release
+		default:
+			// Markerless, so each background read reads the operator fault it
+			// records and not the unserved route it degrades on.
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	defer close(release)
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(backgroundReads) != len(backgroundErrorTypes) {
+		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
+	}
+	for read, typ := range backgroundErrorTypes {
+		if n := srv.ErrorCounts[typ]; n != 1 {
+			t.Errorf("%s errors = %v, want 1 for the %s read that ran once the budget was spent", typ, n, read)
+		}
+	}
+	recorded := make([]string, 0, len(metrics.ErrorTypes))
+	for _, typ := range metrics.ErrorTypes {
+		if srv.ErrorCounts[typ] > 0 {
+			recorded = append(recorded, typ)
+		}
+	}
+	slices.Sort(recorded)
+	if want := slices.Sorted(maps.Values(backgroundErrorTypes)); !slices.Equal(recorded, want) {
+		t.Errorf("the types recorded once the budget was spent = %v, want the background reads' %v", recorded, want)
+	}
+}
+
+// A read that runs under refreshBudget classifies its own failures against
+// that budget, so one reached after it is spent records no collection error:
+// a Plex slow enough to end the budget mid-pass left the pass incomplete,
+// which plex_refresh_deadline_exceeded_total carries and
+// PlexExporterRefreshIncomplete reads. The complement is the enforcement: no
+// type outside backgroundErrorTypes may be recorded, so a classifying read
+// added under the budget needs no row here.
+func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *testing.T) {
+	saved := refreshBudget
+	refreshBudget = 300 * time.Millisecond
+	t.Cleanup(func() { refreshBudget = saved })
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1",`+
+				`"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content",`+
+				`"Directory":[{"title":"Movies","id":"1","type":"movie"}]}]}]}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+		case "/library/sections/1/all":
+			// Held until the test ends, so the item-count read runs on until
+			// the budget it shares with Refresh is spent.
+			<-release
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	defer close(release)
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	background := make(map[string]bool, len(backgroundErrorTypes))
+	for _, typ := range backgroundErrorTypes {
+		background[typ] = true
+	}
+	if len(backgroundReads) != len(backgroundErrorTypes) {
+		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
+	}
+	for _, typ := range metrics.ErrorTypes {
+		if background[typ] {
+			continue
+		}
+		if n := srv.ErrorCounts[typ]; n != 0 {
+			t.Errorf("%s errors = %v, want 0: the budget ending mid-pass is the caller going away, not a failed read", typ, n)
+		}
+	}
+	if n := srv.deadlineMisses["library_items"]; n != 1 {
+		t.Errorf("library_items deadline misses = %v, want 1: the pass the budget ended is what the refresh rule reads", n)
+	}
+	if len(srv.Libraries) != 1 {
+		t.Fatalf("libraries = %d, want 1 from the providers answer", len(srv.Libraries))
+	}
+	if srv.Libraries[0].ItemsKnown {
+		t.Error("Movies ItemsKnown = true, want false: the item count was never read")
+	}
+}
+
+// Startup runs Refresh synchronously before the listener binds, so one
+// background pass is bounded whatever Plex does: a hang spends
+// backgroundBudget instead of running each read's own deadline in turn. The
+// budget's end is a fault and not the caller going away, so the read it cut
+// records its type, while the reads it never reached record nothing and keep
+// their due clocks. The pacer carries that second half, so this runs the
+// configuration Server.New builds: /activities (30s) takes the first slot,
+// /library/sections (60s) hangs on the next, and the 15-minute reads wait.
+func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
+	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
+	backgroundBudget, backgroundDeadline = pacer.DefaultInterval+200*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
+	fp := newFakePlex()
+	fp.activities = `{"MediaContainer":{}}`
+	srv := newWalkServer(t, fp, movies)
+	srv.Pace = pacer.New(pacer.DefaultInterval)
+	hangs(t, fp, "/library/sections")
+	start := time.Now()
+	srv.refreshBackground(t.Context())
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("refreshBackground() ran %v on a hanging Plex, want it inside the %v budget: the listener binds after it", elapsed, backgroundBudget)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
+		t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
+	}
+	if n := srv.ErrorCounts["activities_fetch"]; n != 0 {
+		t.Errorf("activities_fetch errors = %v, want 0: the read that took the first slot answered", n)
+	}
+	if srv.background.lastActivities.IsZero() {
+		t.Error("lastActivities = the zero time, want it stamped: the pass reached that read before the budget went")
+	}
+	for _, typ := range []string{"updater_fetch", "prefs_fetch"} {
+		if n := srv.ErrorCounts[typ]; n != 0 {
+			t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
+		}
+	}
+	for name, at := range map[string]time.Time{
+		"lastUpdater": srv.background.lastUpdater,
+		"lastPrefs":   srv.background.lastPrefs,
+	} {
+		if !at.IsZero() {
+			t.Errorf("%s = %v, want the zero time: a read the pass never reached is due on the next one", name, at)
+		}
+	}
+}
+
+// A pass that cannot reach every due read delays the rest; it must not retire
+// them. paced returns silently without stamping a due clock, so a read the
+// pass does not reach is due again next pass, and a fixed read order starves
+// whichever read it puts last for as long as the earlier ones are slow. The
+// two 15-minute reads are the ones that order cost: nothing else publishes
+// the scan-schedule pair or moves prefs_fetch, which docs/monitoring.md tells
+// an operator to read first.
+func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *testing.T) {
+	// How many of its own cadences each 15-minute read stands past due while
+	// the short reads stand one past. Below two, an order counted in whole
+	// cadences ties the pair with them and the table order decides.
+	for _, overdue := range []float64{3, 1.9} {
+		t.Run(fmt.Sprintf("%.1f cadences past due", overdue), func(t *testing.T) {
+			savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
+			backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
+			t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
+			fp := newFakePlex()
+			srv := newWalkServer(t, fp, movies)
+			srv.Pace = pacer.New(time.Millisecond)
+			hangs(t, fp, "/library/sections")
+			const passes = 3
+			before := time.Now()
+			for range passes {
+				// A Plex answering the two short-cadence reads slower than
+				// their own cadence: every pass finds both due again.
+				now := time.Now()
+				srv.mu.Lock()
+				srv.background.lastSections = now.Add(-sectionsInterval)
+				srv.background.lastActivities = now.Add(-activitiesInterval)
+				if srv.background.lastUpdater.IsZero() {
+					srv.background.lastUpdater = now.Add(-time.Duration(overdue * float64(updaterInterval)))
+					srv.background.lastPrefs = now.Add(-time.Duration(overdue * float64(prefsInterval)))
+				}
+				srv.mu.Unlock()
+				srv.refreshBackground(t.Context())
+			}
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if n := srv.ErrorCounts["sections_fetch"]; n == 0 {
+				t.Fatal("sections_fetch errors = 0: the hanging read never spent the budget, so no pass had to choose an order")
+			}
+			for name, at := range map[string]time.Time{
+				"lastUpdater": srv.background.lastUpdater,
+				"lastPrefs":   srv.background.lastPrefs,
+			} {
+				if !at.After(before) {
+					t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
+				}
+			}
+		})
+	}
+}
+
+// Every due clock is unset on the startup pass, so the four reads rank by
+// inverse cadence, which puts the two 15-minute reads last. The budget a
+// hanging short read spends cuts them, and the contract is that the pass
+// after reaches both.
+func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *testing.T) {
+	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
+	backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
+	fp := newFakePlex()
+	srv := newWalkServer(t, fp, movies)
+	srv.Pace = pacer.New(time.Millisecond)
+	hangs(t, fp, "/library/sections")
+	before := time.Now()
+	srv.refreshBackground(t.Context())
+	srv.mu.Lock()
+	updater, prefs := srv.background.lastUpdater, srv.background.lastPrefs
+	srv.mu.Unlock()
+	for name, at := range map[string]time.Time{"lastUpdater": updater, "lastPrefs": prefs} {
+		if !at.IsZero() {
+			t.Fatalf("%s = %v after the startup pass, want the zero time: /library/sections hangs, so the pass spends its budget before either read", name, at)
+		}
+	}
+	srv.refreshBackground(t.Context())
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for name, at := range map[string]time.Time{
+		"lastUpdater": srv.background.lastUpdater,
+		"lastPrefs":   srv.background.lastPrefs,
+	} {
+		if !at.After(before) {
+			t.Errorf("%s = %v, unstamped after the second pass: a read the startup budget cuts is delayed one pass, not retired", name, at)
+		}
 	}
 }
 
@@ -334,5 +1283,41 @@ func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 	srv.mu.Unlock()
 	if first.IsZero() || !again.Equal(first) {
 		t.Errorf("sections read at %v then %v, want one read inside %v", first, again, sectionsInterval)
+	}
+}
+
+// Server.Refresh owns which reads fail the call. main's operatorFixable reads
+// an ErrRouteNotServed out of Refresh as an operator fault on that basis, so a
+// markered 404 on any optional read must leave the refresh healthy.
+func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
+	optional := []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"}
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/media/providers":
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
+		case "/":
+			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+		default:
+			mu.Lock()
+			asked[r.URL.Path] = true
+			mu.Unlock()
+			w.Header().Set("X-Plex-Protocol", "1.0")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	srv := New(newTestClient(t, ts))
+	srv.Pace = nil
+	if err := srv.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh() error = %v, want nil", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, path := range optional {
+		if !asked[path] {
+			t.Errorf("Refresh never read %s, so its 404 is unpinned here", path)
+		}
 	}
 }

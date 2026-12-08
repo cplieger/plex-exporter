@@ -104,15 +104,15 @@ func TestBootstrap_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 			fp.history = append(fp.history, historyRow{RatingKey: "10", ViewedAt: int64(1700000000 + i)})
 		}
 		srv, tr := pacedServer(t, fp)
-		if st := srv.History.Bootstrap(t.Context()); st != history.StatusComplete {
-			t.Fatalf("Bootstrap() over five %d-row pages = %q, want complete", shortPage, st)
+		if st := srv.History.Bootstrap(t.Context()); st != history.StatusUnconfirmed {
+			t.Fatalf("Bootstrap() over five %d-row pages = %q, want unconfirmed", shortPage, st)
 		}
 		if got, want := srv.History.Visit(10, 0), int64(1700000000+5*shortPage-1); got != want {
 			t.Errorf("Visit(10, 0) = %d, want %d from the last page", got, want)
 		}
 		at := tr.requests()
-		if len(at) != 5 {
-			t.Errorf("history page requests = %d, want 5", len(at))
+		if len(at) != 6 {
+			t.Errorf("history page requests = %d, want 6: five pages and the rowless answer that ends a history walk", len(at))
 		}
 		if n := busiestSecond(at); n > 2 {
 			t.Errorf("busiest second of the history read held %d requests (at %v), want at most 2", n, at)

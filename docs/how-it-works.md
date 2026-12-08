@@ -11,9 +11,9 @@ The exporter polls Plex on four schedules:
 - Every 60 seconds, it reads `/media/providers`, which holds the server's identity and its library list with each library's total length and storage.
 - Every 15 minutes, it reads the episode, track and item counts of each library, so a count can lag after a large library scan.
 
-It also reads three background endpoints inside that 5-second refresh, whenever each is due. Each read has its own 10-second limit. A failure never fails the refresh, but a slow answer holds the refresh up until it arrives or the limit passes:
+It also reads four background endpoints inside that 5-second refresh, whenever each is due. Each read has its own 10-second limit, and the background pass as a whole has 30 seconds. A pass reads whichever endpoints are due, the one furthest past its own schedule first, so a read it does not reach is left for the next pass. A failure never fails the refresh, but a slow answer holds the refresh up until it arrives or the limit passes:
 
-- Every 30 seconds, `/activities`, for the scans and analysis Plex is running.
+- Every 30 seconds, `/activities`, for the scans and analysis Plex is running. A task's library labels come from `/library/sections` below, so a task naming a library that answer does not list stays unpublished rather than appearing as a server-wide one, while a task that names no library is published either way.
 - Every 60 seconds, `/library/sections`, for each library's last scan time.
 - Every 15 minutes, `/updater/status`, for whether a Plex update is out.
 - Every 15 minutes, `/:/prefs`, for how often Plex scans your libraries on its own.
@@ -25,7 +25,7 @@ Two longer reads run on schedules of their own, so they never hold up the refres
 
 All five share one budget of 2 requests a second, so a large library takes longer to read rather than loading Plex harder. A refresh read waits for its turn inside its 10-second limit. A server with 100,000 episodes makes about 400 of these requests an hour.
 
-A refresh cycle has 45 seconds to finish, and a session poll has 30 seconds.
+A refresh cycle has 45 seconds for the reads that can fail it and 30 seconds for the background pass that follows them, 75 seconds in all. A session poll has 30 seconds for the session list and 30 seconds for the stream metadata read after it, 60 seconds in all.
 
 For each stream, the exporter reads the item's library metadata once and keeps it with the session. It reads it again when the item changes, such as when the next episode starts.
 
@@ -45,7 +45,7 @@ Host CPU and memory and the bandwidth counter come from statistics endpoints tha
 
 A library's `plex_library_items` series is absent until its count has been read once. A library read as empty reports `0`.
 
-The library content series appear after a library's first complete item-by-item read, and a library that fails a later read keeps the figures of its last complete one. The watch figures appear only once watch history has been read in full. [Metrics reference](metrics.md#watch-figures) explains when they are hidden.
+The library content series appear after a library's first complete item-by-item read, and a library that fails a later read keeps the figures of its last complete one. The watch figures appear only once watch history has been read in full, which a history holding plays never confirms, because Plex sends it with no count. [Metrics reference](metrics.md#watch-figures) explains when they are hidden.
 
 ## Why it is built this way
 

@@ -39,7 +39,7 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 			}
 			fmt.Fprint(w, sessionsFixture)
 		case "/library/metadata/1":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"type":"movie","title":"A","librarySectionID":"1"}]}}`)
+			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"movie","title":"A","librarySectionID":"1"}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
