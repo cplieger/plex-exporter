@@ -7088,7 +7088,7 @@
         "spec": {
           "id": 157,
           "title": "Watch figures hidden",
-          "description": "Shows only when the never-played and last-played figures on Storage cleanup are hidden for a reason that does not clear by itself. Unmatched means Plex sent watch-history rows plex-exporter cannot tie to an item, so a watched item could read as never played, until a restart reads the history again without them. Over limit means the server has more than 250,000 plays or the first read took over 20 minutes, and plex-exporter tries again once a day. Unconfirmed means Plex sent plays but no count of them, so plex-exporter cannot tell a read that reached the end of the history from a server that stopped answering. Unconfirmed is the lasting state of every server with plays. No alert rule covers this.",
+          "description": "No alert rule covers this tile, which shows only when the never-played and last-played figures on Storage cleanup are hidden for a reason that does not clear by itself. Unmatched means Plex sent watch-history rows plex-exporter cannot tie to an item, so a watched item could read as never played, until a restart reads the history again without them. Over limit means the server has more than 250,000 plays or the first read took over 20 minutes, and plex-exporter tries again once a day. Unconfirmed, the lasting state of every server with plays, means Plex sent plays but no count, so plex-exporter cannot tell a full read from a server that stopped answering.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
