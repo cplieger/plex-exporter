@@ -121,7 +121,7 @@ func TestBuild(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Build(&tt.providers, tt.prevItems)
+			got, _ := Build(&tt.providers, tt.prevItems)
 			var gotIDs []string
 			for _, lb := range got {
 				gotIDs = append(gotIDs, lb.ID)
@@ -158,7 +158,7 @@ func TestBuild_prevItems_preserved(t *testing.T) {
 	}
 	// "2" carries a read zero, "3" is absent (never read), "99" has no section.
 	prevItems := map[string]int64{"1": 500, "2": 0, "99": 999}
-	got := Build(&providers, prevItems)
+	got, _ := Build(&providers, prevItems)
 	if len(got) != 3 {
 		t.Fatalf("Build() returned %d libs, want 3", len(got))
 	}
@@ -203,7 +203,7 @@ func TestItemCountTypes(t *testing.T) {
 	}
 }
 
-func TestBuild_skips_non_numeric_section_id(t *testing.T) {
+func TestBuild_skips_a_section_id_plexapi_refuses(t *testing.T) {
 	providers := plexapi.MediaProviders{
 		MediaProviders: []plexapi.MediaProvider{
 			{
@@ -215,18 +215,23 @@ func TestBuild_skips_non_numeric_section_id(t *testing.T) {
 							{Title: "Movies", ID: "1", Type: "movie"},
 							{Title: "Injected", ID: "1/all?x=../../etc", Type: "movie"},
 							{Title: "Empty", ID: "", Type: "movie"},
+							{Title: "Zero", ID: "0", Type: "movie"},
+							{Title: "Padded", ID: "007", Type: "movie"},
 						},
 					},
 				},
 			},
 		},
 	}
-	got := Build(&providers, nil)
+	got, refused := Build(&providers, nil)
 	if len(got) != 1 {
-		t.Fatalf("Build emitted %d libraries, want 1 (non-numeric section IDs must be skipped before URL interpolation)", len(got))
+		t.Fatalf("Build emitted %d libraries, want 1: an id plexapi.RatingKey.Validate refuses must not be published", len(got))
 	}
 	if got[0].ID != "1" {
-		t.Errorf("kept library ID = %q, want the numeric id 1", got[0].ID)
+		t.Errorf("kept library ID = %q, want the canonical id 1", got[0].ID)
+	}
+	if refused != 4 {
+		t.Errorf("refused = %d, want 4: every dropped id is counted, or it leaves the metrics unannounced", refused)
 	}
 }
 
@@ -259,10 +264,13 @@ func TestBuild_caps_library_count_at_MaxLibraries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := buildNMovieSections(t, tt.sections)
-			got := Build(&p, nil)
+			got, refused := Build(&p, nil)
 			if len(got) != tt.want {
 				t.Errorf("Build with %d numeric sections returned %d libraries, want %d (MaxLibraries cap)",
 					tt.sections, len(got), tt.want)
+			}
+			if refused != 0 {
+				t.Errorf("refused = %d, want 0: a section dropped by the cap is counted by plex_library_walk_skipped_libraries, not as a refused id", refused)
 			}
 		})
 	}

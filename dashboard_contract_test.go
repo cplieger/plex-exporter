@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/plex-exporter/internal/metrics"
 )
 
 type dashPanel struct {
@@ -748,8 +750,8 @@ func autoGridColumns(grid *layoutNode, width float64) int {
 // below the server's facts, and each shows only while its query has data.
 func TestDashboard_attention_tiles_show_only_when_their_query_returns_data(t *testing.T) {
 	alerts := []string{
-		"plex-exporter", "Plex server", "Session poll", "Session tracker full", "Plex Pass data stale",
-		"Library lost items", "Libraries not read", "Library scans overdue",
+		"plex-exporter", "Plex server", "Session poll", "Session tracker full", "Refresh incomplete",
+		"Library lost items", "Libraries not read", "Library scans overdue", "Scan schedule unknown",
 		"Failed reads in ${span} ${spanunit}", "Watch history stale", "Watch figures hidden", "Libraries skipped",
 		"Items without a size", "Plex update",
 	}
@@ -1034,8 +1036,8 @@ func TestDashboard_attention_tiles_wait_out_their_rules_for(t *testing.T) {
 		}
 		ruleFor[m[1]] = minutes
 	}
-	if ruleFor["PlexExporterCollectionErrors"] != 30 {
-		t.Fatalf("Setup: PlexExporterCollectionErrors for = %dm, want 30m", ruleFor["PlexExporterCollectionErrors"])
+	if minutes, ok := ruleFor["PlexExporterRouteReadErrors"]; !ok || minutes != 0 {
+		t.Fatalf("Setup: PlexExporterRouteReadErrors for = %dm, present %v, want 0m", minutes, ok)
 	}
 	_, panels := loadDashboard(t)
 	for _, it := range attentionTiles(t) {
@@ -1067,8 +1069,9 @@ var fixedWindows = map[string][]string{
 	"panel-152": {"12m"},
 	"panel-153": {"2h", "30m", "32m"},
 	"panel-154": {"32m"},
-	"panel-155": {"15m", "32m"},
+	"panel-155": {"45m", "2m", "15m", "32m"},
 	"panel-160": {"17m"},
+	"panel-163": {"62m"},
 	"panel-161": {"15m", "2m"},
 	"panel-162": {"15m", "2m"},
 }
@@ -1546,7 +1549,7 @@ func TestDashboard_moved_rules_have_attention_tiles(t *testing.T) {
 	}
 	for _, c := range []struct{ title, rule string }{
 		{"Session tracker full", "PlexExporterSessionMapFull"},
-		{"Plex Pass data stale", "PlexExporterRefreshIncomplete"},
+		{"Refresh incomplete", "PlexExporterRefreshIncomplete"},
 	} {
 		t.Run(c.rule, func(t *testing.T) {
 			if _, ok := rules[c.rule]; !ok {
@@ -1587,7 +1590,7 @@ func TestDashboard_attention_tiles_render_under_the_rule_fixtures(t *testing.T) 
 	_, panels := loadDashboard(t)
 	for _, c := range []struct{ title, rule, shown string }{
 		{"Session tracker full", "PlexExporterSessionMapFull", "Full"},
-		{"Plex Pass data stale", "PlexExporterRefreshIncomplete", "Stale"},
+		{"Refresh incomplete", "PlexExporterRefreshIncomplete", "Incomplete"},
 		{"Plex server", "PlexExporterAPIUnreachable", "Unreachable"},
 	} {
 		t.Run(c.rule, func(t *testing.T) {
@@ -1638,6 +1641,59 @@ func TestDashboard_exporter_health_shows_the_session_cap_and_refresh_misses(t *t
 	p = panelByTitle(t, panels, misses)
 	if e := exprs(&p); len(e) != 1 || !strings.Contains(e[0], "sum by (fetch) (increase(plex_refresh_deadline_exceeded_total[$__range]))") {
 		t.Errorf("%q = %q, want the misses per fetch over the range", misses, e)
+	}
+}
+
+// Every plex_exporter_errors_total type gets one label_replace arm naming it,
+// and a type with no arm reaches the panel as its raw label, so the arms must
+// cover metrics.ErrorTypes exactly.
+func TestDashboard_error_breakdown_renames_every_error_type(t *testing.T) {
+	const title = "Failed reads by type in ${span} ${spanunit}"
+	// The source type is a label_replace's fifth argument, after the
+	// destination label, the replacement and the source label.
+	arm := regexp.MustCompile(`"type", "[^"]*", "type", "([^"]*)"\)`)
+	_, panels := loadDashboard(t)
+	var renamed []string
+	found := false
+	for name, p := range panels {
+		if p.Spec.Title != title {
+			continue
+		}
+		found = true
+		for _, e := range exprs(&p) {
+			if !strings.Contains(e, "plex_exporter_errors_total") {
+				t.Fatalf("%s %q reads %q, not plex_exporter_errors_total", name, title, e)
+			}
+			for _, m := range arm.FindAllStringSubmatch(e, -1) {
+				renamed = append(renamed, m[1])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no panel titled %q", title)
+	}
+	slices.Sort(renamed)
+	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(renamed, want) {
+		t.Errorf("the errors breakdown renames %v, want exactly %v", renamed, want)
+	}
+}
+
+// The misses panel renames each fetch the same way, so a value with no arm
+// reaches the operator as its raw label.
+func TestDashboard_deadline_misses_renames_every_fetch(t *testing.T) {
+	const title = "Refresh deadline misses in ${span} ${spanunit}"
+	arm := regexp.MustCompile(`"fetch", "[^"]*", "fetch", "([^"]*)"\)`)
+	_, panels := loadDashboard(t)
+	p := panelByTitle(t, panels, title)
+	var renamed []string
+	for _, e := range exprs(&p) {
+		for _, m := range arm.FindAllStringSubmatch(e, -1) {
+			renamed = append(renamed, m[1])
+		}
+	}
+	slices.Sort(renamed)
+	if want := slices.Sorted(slices.Values(metrics.RefreshFetches)); !slices.Equal(renamed, want) {
+		t.Errorf("the deadline misses panel renames %v, want exactly %v", renamed, want)
 	}
 }
 

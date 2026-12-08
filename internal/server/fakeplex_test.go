@@ -29,12 +29,15 @@ type fakePlex struct {
 	activities  string
 	updater     string
 	prefs       string
+	hangPath    string
+	release     chan struct{}
 	showYears   map[string]int
 	history     []historyRow
 	historyFail bool
 	prefsFail   bool
 	metaReads   int
 	pageCap     int
+	stripMarker bool
 	mu          sync.Mutex
 }
 
@@ -87,6 +90,29 @@ func (f *fakePlex) do(fn func(*fakePlex)) {
 	fn(f)
 }
 
+// hangs blocks path until the test ends, so a read of it outlives
+// backgroundDeadline and fails on this read's own deadline while the
+// caller's context is still live. Call it after newWalkServer: the release
+// has to be registered later than the server's Close, which waits for the
+// blocked handler.
+func hangs(t *testing.T, f *fakePlex, path string) {
+	t.Helper()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.do(func(f *fakePlex) { f.hangPath, f.release = path, release })
+}
+
+// notFound answers as Plex does, marker header included, because the error
+// a 404 becomes depends on it: with it a route call reads ErrRouteNotServed,
+// without it a *plexapi.StatusError. stripMarker is the proxy that answered
+// instead of Plex.
+func (f *fakePlex) notFound(w http.ResponseWriter) {
+	if !f.stripMarker {
+		w.Header().Set("X-Plex-Protocol", "1.0")
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
 // pageBounds is the window a request asks for, shortened to pageCap rows
 // when it is set, as a server that caps its pages answers.
 func (f *fakePlex) pageBounds(r *http.Request, n int) (start, end int) {
@@ -102,6 +128,12 @@ func (f *fakePlex) pageBounds(r *http.Request, n int) (start, end int) {
 func (f *fakePlex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == f.hangPath {
+		rel := f.release
+		f.mu.Unlock()
+		<-rel
+		f.mu.Lock()
+	}
 	switch path := r.URL.Path; {
 	case path == "/status/sessions/history/all":
 		f.serveHistory(w, r)
@@ -123,12 +155,12 @@ func (f *fakePlex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(path, "/library/metadata/")
 		year, ok := f.showYears[key]
 		if !ok {
-			w.WriteHeader(http.StatusNotFound)
+			f.notFound(w)
 			return
 		}
 		fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{"ratingKey":%q,"type":"show","title":"Show","year":%d}]}}`, key, year)
 	default:
-		w.WriteHeader(http.StatusNotFound)
+		f.notFound(w)
 	}
 }
 

@@ -167,7 +167,7 @@ var (
 	)
 	DescRefreshDeadlineExceeded = counterDesc(
 		"plex_refresh_deadline_exceeded_total",
-		"Plex Pass fetches skipped because the refresh ran out of its 45s deadline",
+		"Reads skipped because the refresh ran out of its 45s deadline",
 		measure.UnitCount,
 		[]string{"fetch"},
 	)
@@ -175,7 +175,7 @@ var (
 
 // RefreshFetches is the closed set of `fetch` label values emitted on
 // DescRefreshDeadlineExceeded.
-var RefreshFetches = []string{"resources", "bandwidth"}
+var RefreshFetches = []string{"resources", "bandwidth", "library_items"}
 
 // libIDLabels identify a library without its free-text name, which the
 // dashboard joins from plex_library_storage_bytes.
@@ -269,6 +269,8 @@ var (
 		"When Plex last checked for an update, as a Unix time", measure.UnitSeconds)
 	DescScanInterval = srvDesc("plex_server_scheduled_scan_interval_seconds",
 		"How often Plex scans every library on its own schedule, present only while that schedule is on", measure.UnitSeconds)
+	DescScanScheduleUnknown = srvDesc("plex_server_scan_schedule_unknown",
+		"1 when Plex's last settings answer named no library scan schedule, or Plex does not serve the settings route, so no interval is known and PlexExporterLibraryScanOverdue has no threshold to join on", measure.UnitNone)
 	DescSessionVideoTranscode = srvDesc("plex_session_video_transcode",
 		"1 for each session transcoding video and 0 once it has ended, by where Plex decodes and encodes it",
 		measure.UnitNone,
@@ -292,6 +294,7 @@ var AllDescs = []*Desc{
 	DescWalkPassDuration, DescWalkSkipped, DescWalkComplete, DescWatchAgeComplete,
 	DescHistoryReadStatus, DescHistoryLastSuccess, DescHistoryUnmatched, DescHistoryDeleted,
 	DescActivityProgress, DescUpdateAvailable, DescUpdateChecked, DescScanInterval,
+	DescScanScheduleUnknown,
 	DescSessionVideoTranscode,
 }
 
@@ -300,9 +303,9 @@ var AllDescs = []*Desc{
 // from a compromised Plex server returning attacker-controlled error strings.
 var ErrorTypes = []string{
 	"refresh", "sessions_fetch", "metadata_fetch",
-	"invalid_rating_key", "metrics_server", "library_items",
+	"invalid_rating_key", "library_items",
 	"library_walk", "history_fetch", "activities_fetch", "sections_fetch", "updater_fetch",
-	"prefs_fetch",
+	"prefs_fetch", "resources", "bandwidth",
 }
 
 // LabelAllowlist defines a bounded set of valid Prometheus label values.

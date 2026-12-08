@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plexapi/v3"
 )
@@ -42,14 +43,21 @@ func TestOperatorFixable(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"bad token 401", &plexapi.StatusError{Code: 401, Status: "401 Unauthorized", Path: "/media/providers"}, true},
-		{"forbidden 403", &plexapi.StatusError{Code: 403, Status: "403 Forbidden", Path: "/"}, true},
-		{"other 4xx", &plexapi.StatusError{Code: 400, Status: "400 Bad Request", Path: "/"}, true},
-		{"503 is transient", &plexapi.StatusError{Code: 503, Status: "503 Service Unavailable", Path: "/"}, false},
-		{"500 is transient", &plexapi.StatusError{Code: 500, Status: "500 Internal Server Error", Path: "/"}, false},
-		{"429 rate limited is transient", &plexapi.StatusError{Code: 429, Status: "429 Too Many Requests", Path: "/"}, false},
-		{"408 request timeout is transient", &plexapi.StatusError{Code: 408, Status: "408 Request Timeout", Path: "/"}, false},
-		{"not found", fmt.Errorf("fetching providers: %w", plex.ErrNotFound), true},
+		{"bad token 401", &plexapi.StatusError{Code: 401, Path: "/media/providers"}, true},
+		{"forbidden 403", &plexapi.StatusError{Code: 403, Path: "/"}, true},
+		{"other 4xx", &plexapi.StatusError{Code: 400, Path: "/"}, true},
+		{"503 is transient", &plexapi.StatusError{Code: 503, Path: "/"}, false},
+		{"500 is transient", &plexapi.StatusError{Code: 500, Path: "/"}, false},
+		{"429 rate limited is transient", &plexapi.StatusError{Code: 429, Path: "/"}, false},
+		{"408 request timeout is transient", &plexapi.StatusError{Code: 408, Path: "/"}, false},
+		{"a 404 no Plex server wrote", fmt.Errorf("fetching providers: %w", &plexapi.StatusError{Code: 404, Path: "/media/providers"}), true},
+		{"a route this server does not serve needs an operator", fmt.Errorf("fetching providers: %w", plexapi.ErrRouteNotServed), true},
+		{"an answer no Plex server sent", fmt.Errorf("fetching providers: %w", &plexapi.UnknownAnswerError{Method: "GET", Path: "/media/providers", Code: 200}), true},
+		{"an HTML page in place of Plex's JSON", fmt.Errorf("fetching providers: %w", answerErr(t, "<html><body>502 Bad Gateway</body></html>")), true},
+		{"a JSON answer whose envelope is the wrong type", fmt.Errorf("fetching providers: %w", answerErr(t, `{"MediaContainer":[]}`)), true},
+		{"a 200 carrying no envelope at all", fmt.Errorf("fetching providers: %w", answerErr(t, `{}`)), true},
+		{"a 200 carrying data after its JSON value", fmt.Errorf("fetching providers: %w", answerErr(t, `{"MediaContainer":{}}{"x":1}`)), true},
+		{"an answer over the read cap", fmt.Errorf("fetching providers: %w", &plexapi.ResponseTooLargeError{Method: "GET", Path: "/media/providers", Limit: 1 << 20}), true},
 		{"unknown CA", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: x509.UnknownAuthorityError{}}), true},
 		{"cert verification error", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: &tls.CertificateVerificationError{Err: errors.New("x509: certificate has expired or is not yet valid")}}), true},
 		{"a peer that does not speak TLS", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}}), true},
@@ -57,7 +65,7 @@ func TestOperatorFixable(t *testing.T) {
 		{"plain HTTP answer to https", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: http.ErrSchemeMismatch}), true},
 		{"connection refused is transient", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "http://127.0.0.1:1/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}), false},
 		{"dns failure is transient", fmt.Errorf("plex GET /: %w", &url.Error{Op: "Get", URL: "https://plex:32400/", Err: &net.DNSError{Err: "no such host", Name: "plex", IsNotFound: true}}), false},
-		{"wrapped 401", fmt.Errorf("fetching providers: %w", &plexapi.StatusError{Code: 401, Status: "401 Unauthorized", Path: "/media/providers"}), true},
+		{"wrapped 401", fmt.Errorf("fetching providers: %w", &plexapi.StatusError{Code: 401, Path: "/media/providers"}), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -66,6 +74,27 @@ func TestOperatorFixable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// answerErr returns the error the exporter's own client gives for a 200
+// answer carrying body, so each row pins what plexapi returns for a real
+// read rather than what encoding/json returns for the same bytes.
+func answerErr(t *testing.T, body string) error {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, body)
+	}))
+	t.Cleanup(ts.Close)
+	c, err := plex.NewClient(plex.Options{ServerURL: ts.URL, Token: masked.NewSecret("tok")})
+	if err != nil {
+		t.Fatalf("Setup: NewClient: %v", err)
+	}
+	_, err = c.Providers(t.Context())
+	if err == nil {
+		t.Fatalf("Setup: %q was read as a Plex answer", body)
+	}
+	return err
 }
 
 // fakeStartPlex answers every request with status until good is set, then

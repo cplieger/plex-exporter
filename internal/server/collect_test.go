@@ -492,8 +492,10 @@ func TestCollectServerMetrics(t *testing.T) {
 	// active_transcodes, cpu + mem (ResourcesRead), transmit (BandwidthRead)
 	// + len(metrics.ErrorTypes) error counters.
 	// Plus: 2x lib_duration, 2x lib_storage, 1x lib_items (only Movies has a count that was read)
-	// + walk_skipped and walk_complete + 1x walkable per video library
+	// + walk_skipped and walk_complete
+	// + 1x walkable per video library
 	// + the tracker's two series and one deadline counter per fetch.
+	// scan_schedule_unknown is absent: Plex's settings were never read.
 	want := 8 + len(metrics.ErrorTypes) + 5 + 2 + 2 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect produced %d metrics, want %d", len(ms), want)
@@ -514,9 +516,9 @@ func TestCollectWithPlexPassFalse(t *testing.T) {
 	ms := gatherSamples(t, srv.collect)
 	// Base: http_reachable, session_poll_reachable, http_retries, server_info,
 	// active_transcodes + len(metrics.ErrorTypes) error counters. The statistics
-	// endpoints were never read, so cpu, mem and transmit are absent.
-	// + walk_skipped and walk_complete + the tracker's two series and one
-	// deadline counter per fetch.
+	// endpoints were never read, so cpu, mem and transmit are absent, and so is
+	// scan_schedule_unknown. + walk_skipped and walk_complete + the tracker's
+	// two series and one deadline counter per fetch.
 	want := 5 + len(metrics.ErrorTypes) + 2 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect produced %d metrics, want %d", len(ms), want)
@@ -574,8 +576,9 @@ func TestCollectWithActiveSessions(t *testing.T) {
 	ms := gatherSamples(t, srv.collect)
 	// Base 8 (+ metrics.ErrorTypes) + 1 lib_duration + 1 lib_storage
 	// + 1 lib_items + play_count + play_seconds + session_bandwidth + session_bitrate
-	// + walk_skipped, walk_complete and 1 walkable + the tracker's two
-	// series and one deadline counter per fetch.
+	// + walk_skipped, walk_complete and 1 walkable, with
+	// scan_schedule_unknown absent while Plex's settings were never read
+	// + the tracker's two series and one deadline counter per fetch.
 	want := 8 + len(metrics.ErrorTypes) + 3 + 4 + 3 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect with sessions produced %d metrics, want %d", len(ms), want)
@@ -598,8 +601,9 @@ func TestCollectMultipleLibraries(t *testing.T) {
 	ms := gatherSamples(t, srv.collect)
 	// Base 5 (no host or bandwidth read) (+ metrics.ErrorTypes) + 3x lib_duration,
 	// 3x lib_storage, 3x lib_items + walk_skipped, walk_complete and a walkable
-	// series for each of the two video libraries + the tracker's two series
-	// and one deadline counter per fetch.
+	// series for each of the two video libraries, with scan_schedule_unknown
+	// absent while Plex's settings were never read
+	// + the tracker's two series and one deadline counter per fetch.
 	want := 5 + len(metrics.ErrorTypes) + 9 + 4 + 2 + len(metrics.RefreshFetches)
 	if len(ms) != want {
 		t.Errorf("Collect multi-lib produced %d metrics, want %d", len(ms), want)
@@ -725,7 +729,7 @@ func TestCollect_blind_start_emits_only_exporter_metrics(t *testing.T) {
 	if err := srv.Refresh(t.Context()); err == nil {
 		t.Fatal("Refresh() error = nil, want an error from a server answering 500")
 	}
-	srv.RecordError("refresh")
+	srv.recordError("refresh")
 	srv.SetHTTPReachable(false)
 
 	ms := gatherSamples(t, srv.collect)
@@ -869,6 +873,52 @@ func TestCollect_plex_pass_gauges_absent_until_read(t *testing.T) {
 	}
 	if got := byDesc[metrics.DescTransmitBytes.Name]; len(got) != 0 {
 		t.Errorf("Collect emitted %d plex_transmit_bytes_total samples while bandwidth 404s, want 0", len(got))
+	}
+}
+
+func TestCollect_host_gauges_go_absent_when_a_statistics_read_answers_nothing(t *testing.T) {
+	// The gauges carry what the last read found, so a read that answered
+	// nothing withdraws them: serving the last good value on makes a dead
+	// Plex Pass read look like a healthy host.
+	var answers atomic.Bool
+	answers.Store(true)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !answers.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.URL.Path {
+		case "/statistics/resources":
+			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}]}}`)
+		case "/statistics/bandwidth":
+			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[{"bytes":100,"at":1000}]}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	srv := New(newTestClient(t, ts))
+	srv.ID, srv.Name = "id1", "Srv"
+	hostGauges := []*metrics.Desc{metrics.DescHostCPU, metrics.DescHostMem, metrics.DescTransmitBytes}
+
+	srv.refreshResources(t.Context())
+	srv.refreshBandwidth(t.Context())
+	byDesc := byFamily(gatherSamples(t, srv.collect))
+	for _, d := range hostGauges {
+		if got := byDesc[d.Name]; len(got) != 1 {
+			t.Fatalf("Collect emitted %d %s samples after a good read, want 1", len(got), d.Name)
+		}
+	}
+
+	answers.Store(false)
+	srv.refreshResources(t.Context())
+	srv.refreshBandwidth(t.Context())
+	byDesc = byFamily(gatherSamples(t, srv.collect))
+	for _, d := range hostGauges {
+		if got := byDesc[d.Name]; len(got) != 0 {
+			t.Errorf("Collect emitted %d %s samples after a read that answered nothing, want 0", len(got), d.Name)
+		}
 	}
 }
 

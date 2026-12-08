@@ -17,7 +17,7 @@ plex_exporter_errors_total	counter	type	Exporter errors by type
 plex_exporter_build_info	gauge	version	Always 1, labelled with the plex-exporter release this process runs
 plex_sessions_tracked	gauge		Plex sessions the exporter tracks, at most 256
 plex_sessions_dropped_total	counter		Times a new Plex session was refused because the exporter already tracked 256, counted on each poll
-plex_refresh_deadline_exceeded_total	counter	fetch	Plex Pass fetches skipped because the refresh ran out of its 45s deadline
+plex_refresh_deadline_exceeded_total	counter	fetch	Reads skipped because the refresh ran out of its 45s deadline
 plex_library_top_item_bytes	gauge	server,server_id,library_type,library_id,rating_key,title,year	Size in bytes of one of the 10 largest items in a library (a show counts all its episodes)
 plex_library_top_item_last_played_timestamp_seconds	gauge	server,server_id,library_type,library_id,rating_key,title,year	Last play by any account of one of the 10 largest items, as a Unix time; 0 when no play is recorded
 plex_library_recent_item_added_timestamp_seconds	gauge	server,server_id,library_type,library_id,rating_key,title,year,episode	When one of the 10 newest items on the server was added, as a Unix time
@@ -46,4 +46,5 @@ plex_server_activity_progress_ratio	gauge	server,server_id,activity_type,library
 plex_server_update_available	gauge	server,server_id,state	1 when Plex reports a release newer than the running version
 plex_server_update_checked_timestamp_seconds	gauge	server,server_id	When Plex last checked for an update, as a Unix time
 plex_server_scheduled_scan_interval_seconds	gauge	server,server_id	How often Plex scans every library on its own schedule, present only while that schedule is on
+plex_server_scan_schedule_unknown	gauge	server,server_id	1 when Plex's last settings answer named no library scan schedule, or Plex does not serve the settings route, so no interval is known and PlexExporterLibraryScanOverdue has no threshold to join on
 plex_session_video_transcode	gauge	server,server_id,session,decode,encode,source_codec,target_codec	1 for each session transcoding video and 0 once it has ended, by where Plex decodes and encodes it

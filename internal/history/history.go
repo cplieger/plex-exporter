@@ -38,18 +38,22 @@ const (
 	maxCountedRows = maxPages * pageSize
 )
 
-// Status is the outcome of the last full history read.
+// Status is the outcome of the last full history read, StatusComplete
+// turning to StatusUnconfirmed when a later read takes a row, and an empty
+// StatusUnconfirmed map turning to StatusComplete when a later read counts
+// the whole history empty.
 type Status string
 
 // Status values published on plex_history_read_status.
 const (
-	StatusComplete  Status = "complete"
-	statusOverLimit Status = "over_limit"
-	StatusFailed    Status = "failed"
+	StatusComplete    Status = "complete"
+	StatusUnconfirmed Status = "unconfirmed"
+	statusOverLimit   Status = "over_limit"
+	StatusFailed      Status = "failed"
 )
 
 // Statuses lists every Status in display order.
-var Statuses = []Status{StatusComplete, statusOverLimit, StatusFailed}
+var Statuses = []Status{StatusComplete, StatusUnconfirmed, statusOverLimit, StatusFailed}
 
 // Source pages through watch history, calling wait before every page
 // request; *plexapi.Client satisfies it.
@@ -116,7 +120,7 @@ type View struct {
 	Current     bool
 }
 
-// View reports the state at now. Current means the last full read completed
+// View reports the state at now. Current means the status is StatusComplete
 // and some read succeeded within the last hour. Gen changes each time a full
 // read ends, so equal Gen values bracket a span in which the watched map was
 // neither rebuilt nor discarded.
@@ -166,16 +170,34 @@ func (s *Store) Prune(pass uint32, cutoff int64, gen uint64) int {
 	return n
 }
 
-var errOverLimit = errors.New("history over the read limit")
+var (
+	errOverLimit   = errors.New("history over the read limit")
+	errUnconfirmed = errors.New("history end unconfirmed")
+)
 
 // read pages from since, starting at row offset start, pacing every page
 // request, handing at most pages*pageSize rows to visit. It returns the
-// rows read and reports errOverLimit when a row past that budget arrives.
+// rows read and reports errOverLimit when a row past that budget arrives or
+// the client's row cap stops the read, and errUnconfirmed when the read
+// ended where no count says whether the history ran out or the server
+// stopped answering.
 func (s *Store) read(ctx context.Context, since int64, start, pages int, visit func(plexapi.HistoryEntry)) (int, error) {
 	rows := 0
 	for e, err := range s.src.WalkHistory(ctx, since, plexapi.Page{Start: start, Size: pageSize}, s.pace.Wait) {
 		if err != nil {
-			return rows, err
+			ire, ok := errors.AsType[*plexapi.IncompleteReadError](err)
+			switch {
+			case !ok:
+				return rows, err
+			case ire.Stop == plexapi.StopEndUnconfirmed:
+				return rows, errUnconfirmed
+			case ire.Stop == plexapi.StopWindowUnconfirmed:
+				return rows, err
+			case ire.Stop == plexapi.StopRowLimit:
+				return rows, errOverLimit
+			default:
+				return rows, err
+			}
 		}
 		if rows == pages*pageSize {
 			return rows, errOverLimit
@@ -242,7 +264,8 @@ func (s *Store) count(set map[uint64]struct{}, e *plexapi.HistoryEntry) {
 
 // Bootstrap rebuilds the watched map from the whole history. A failure or
 // a read past the limits discards the map, so nothing is built from part
-// of the history.
+// of the history. An unconfirmed end keeps the map as StatusUnconfirmed and
+// leaves the last success where it was.
 func (s *Store) Bootstrap(ctx context.Context) Status {
 	ctx, cancel := context.WithTimeout(ctx, bootstrapDeadline)
 	defer cancel()
@@ -256,6 +279,8 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 
 	status := StatusComplete
 	switch {
+	case errors.Is(err, errUnconfirmed):
+		status = StatusUnconfirmed
 	case errors.Is(err, errOverLimit) || errors.Is(err, context.DeadlineExceeded):
 		status = statusOverLimit
 	case err != nil:
@@ -267,22 +292,28 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 	s.gen++
 	s.status = status
 	s.drain = drain{}
-	if status != StatusComplete {
+	if status != StatusComplete && status != StatusUnconfirmed {
 		s.watched, s.unmatched, s.deleted, s.cursor = nil, nil, nil, 0
 		return status
 	}
 	s.watched, s.unmatched, s.deleted, s.cursor = watched, unmatched, deleted, cursor
-	s.lastSuccess = s.now()
+	if status == StatusComplete {
+		s.lastSuccess = s.now()
+	}
 	return status
 }
 
 // Incremental reads plays since the cursor, with an overlap that re-reads
 // the last few minutes. A failure keeps the map, the cursor and any open
 // drain; reaching the page cap opens or extends a drain, so the next call
-// reads on from the row after the last one read.
+// reads on from the row after the last one read. An unconfirmed end merges
+// its rows like a full end. Any row read into a complete map turns it
+// StatusUnconfirmed, whether the read then ends, fails or is capped; a
+// counted empty read of the whole history turns an empty unconfirmed map
+// StatusComplete.
 func (s *Store) Incremental(ctx context.Context) error {
 	s.mu.Lock()
-	if s.status != StatusComplete {
+	if s.watched == nil {
 		s.mu.Unlock()
 		return nil
 	}
@@ -293,10 +324,17 @@ func (s *Store) Incremental(ctx context.Context) error {
 	s.mu.Unlock()
 	cursor, rows, err := s.merge(ctx, since, start, maxIncrementalPages)
 	capped := errors.Is(err, errOverLimit)
-	if err != nil && !capped {
+	if err != nil && !capped && !errors.Is(err, errUnconfirmed) {
 		return err
 	}
 	s.mu.Lock()
+	// Only a read of the whole history, from since 0 and offset 0, that
+	// Plex counted empty confirms an empty map; a later window says
+	// nothing about the plays before it.
+	if err == nil && since == 0 && start == 0 && s.status == StatusUnconfirmed &&
+		len(s.watched) == 0 && len(s.unmatched) == 0 && len(s.deleted) == 0 {
+		s.status = StatusComplete
+	}
 	s.cursor = max(s.cursor, cursor)
 	s.drain = drain{}
 	if capped {
@@ -308,27 +346,37 @@ func (s *Store) Incremental(ctx context.Context) error {
 }
 
 // catchup re-reads the last 30 days for plays a client reported late. It
-// never discards state; a failure or the page cap is returned for logging.
+// never discards state and moves neither the last success nor the cursor;
+// a failure or the page cap is returned for logging. An unconfirmed end
+// merges its rows and returns nil; any row read turns a complete map
+// StatusUnconfirmed.
 func (s *Store) catchup(ctx context.Context) error {
 	s.mu.Lock()
-	ok := s.status == StatusComplete
+	ok := s.watched != nil
 	s.mu.Unlock()
 	if !ok {
 		return nil
 	}
 	_, _, err := s.merge(ctx, s.now().Add(-catchupWindow).Unix(), 0, maxCatchupPages)
+	if errors.Is(err, errUnconfirmed) {
+		return nil
+	}
 	return err
 }
 
 // merge folds rows into the current map; max makes a re-read idempotent.
-// It returns the newest play time of every row read, unusable ones
-// included, and the row count.
+// No count confirms rows read after a full read, so the first one turns a
+// complete map unconfirmed. It returns the newest play time of every row
+// read, unusable ones included, and the row count.
 func (s *Store) merge(ctx context.Context, since int64, start, pages int) (cursor int64, rows int, err error) {
 	rows, err = s.read(ctx, since, start, pages, func(e plexapi.HistoryEntry) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.watched == nil {
 			return
+		}
+		if s.status == StatusComplete {
+			s.status = StatusUnconfirmed
 		}
 		cursor = max(cursor, e.ViewedAt)
 		s.fold(s.watched, s.unmatched, s.deleted, &e)
@@ -337,8 +385,8 @@ func (s *Store) merge(ctx context.Context, since int64, start, pages int) (curso
 }
 
 // Run bootstraps, then reads new plays every 5 minutes and the last 30 days
-// once a day, until ctx ends. After each completed bootstrap it calls
-// onRebuilt. A failed bootstrap retries after 5 minutes, doubling to 6 hours;
+// once a day, until ctx ends. After each bootstrap that keeps its map it
+// calls onRebuilt. A failed bootstrap retries after 5 minutes, doubling to 6 hours;
 // one over the limits retries a day later.
 func (s *Store) Run(ctx context.Context, onRebuilt, onError func()) {
 	backoff := failedRetryFloor
@@ -362,7 +410,7 @@ func (s *Store) bootstrapOnce(ctx context.Context, backoff *time.Duration, onReb
 	switch st := s.Bootstrap(ctx); {
 	case ctx.Err() != nil:
 		return 0
-	case st == StatusComplete:
+	case st == StatusComplete || st == StatusUnconfirmed:
 		v := s.View()
 		if v.Unmatched > 0 {
 			slog.Warn("history rows unmatched", "rows", v.Unmatched)

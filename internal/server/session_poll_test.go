@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
+	"github.com/cplieger/plexapi/v3"
 )
 
 // TestRefreshSessions_basic_playing_session carries the live /status/sessions
@@ -34,6 +37,7 @@ func TestRefreshSessions_basic_playing_session(t *testing.T) {
 			}]}}`)
 		case "/library/metadata/100":
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
+				"ratingKey":"100",
 				"type":"movie",
 				"title":"Test Movie",
 				"librarySectionID":"1",
@@ -262,15 +266,78 @@ func TestRefreshSessions_empty_response(t *testing.T) {
 	}
 }
 
-func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
+// A rating key the library refuses gates the metadata read only. Someone is
+// watching that stream, so it stays in the play metrics and reaches the
+// stopped path when Plex drops it; only its library labels are lost.
+func TestRefreshSessions_invalid_rating_key_keeps_the_session(t *testing.T) {
+	// A key the gate passes and the library then refuses would be counted as
+	// metadata_fetch, so each form the library refuses is checked here.
+	for _, tc := range []struct {
+		name, ratingKey string
+	}{
+		{"non-numeric", "not-a-number"},
+		{"leading zero", "007"},
+		{"zero", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/status/sessions" {
+					fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{
+						"sessionKey":"s5",
+						"ratingKey":%q,
+						"type":"movie",
+						"title":"Refused Key",
+						"Player":{"device":"Chrome","product":"Plex Web","state":"playing","local":true},
+						"User":{"title":"u3"}
+					}]}}`, tc.ratingKey)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			})
+			ts := httptest.NewServer(handler)
+			defer ts.Close()
+
+			client := newTestClient(t, ts)
+			srv := New(client)
+			srv.Name, srv.ID = "srv", "mid"
+
+			srv.refreshSessions(t.Context())
+
+			snap := srv.Sessions.SnapshotSessions()
+			if len(snap) != 1 {
+				t.Fatalf("tracked sessions = %d, want 1: a refused key is not an absent stream", len(snap))
+			}
+			if got := series(t, srv, metrics.DescPlayCount); len(got) != 1 {
+				t.Errorf("plex_plays_active series = %d, want 1", len(got))
+			}
+			srv.mu.Lock()
+			errCount := srv.ErrorCounts["invalid_rating_key"]
+			fetchCount := srv.ErrorCounts["metadata_fetch"]
+			srv.mu.Unlock()
+			if errCount != 1 {
+				t.Errorf("errorCounts[invalid_rating_key] = %v, want 1", errCount)
+			}
+			if fetchCount != 0 {
+				t.Errorf("errorCounts[metadata_fetch] = %v, want 0: the key never reached a read", fetchCount)
+			}
+		})
+	}
+}
+
+// Plex owns the rating key's bytes, so the key the library refuses reaches the
+// log as untrusted text: a raw newline in it would forge a second record and an
+// escape would carry terminal control.
+func TestRefreshSessions_rejected_rating_key_is_sanitised_in_the_log(t *testing.T) {
+	logs := capture.Default(t)
+	body := `{"MediaContainer":{"Metadata":[{
+		"sessionKey":"s5",
+		"ratingKey":"1\n2\u001b[31m` + strings.Repeat("9", 2*maxLabelLen) + `",
+		"Player":{"state":"playing"},
+		"User":{"title":"u3"}
+	}]}}`
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/status/sessions" {
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s5",
-				"ratingKey":"not-a-number",
-				"Player":{"state":"playing"},
-				"User":{"title":"u3"}
-			}]}}`)
+			fmt.Fprint(w, body)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -278,20 +345,18 @@ func TestRefreshSessions_invalid_rating_key_skipped(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
 
-	client := newTestClient(t, ts)
-	srv := New(client)
-
+	srv := New(newTestClient(t, ts))
 	srv.refreshSessions(t.Context())
 
-	snap := srv.Sessions.SnapshotSessions()
-	if len(snap) != 0 {
-		t.Errorf("expected 0 sessions (invalid rating key skipped), got %d", len(snap))
+	key, ok := logs.AttrValueExact("session poll: invalid rating key", "key")
+	if !ok {
+		t.Fatalf("no invalid rating key record, logged: %v", logs.Messages())
 	}
-	srv.mu.Lock()
-	errCount := srv.ErrorCounts["invalid_rating_key"]
-	srv.mu.Unlock()
-	if errCount != 1 {
-		t.Errorf("errorCounts[invalid_rating_key] = %v, want 1", errCount)
+	if strings.ContainsAny(key, "\n\r\x1b") {
+		t.Errorf("logged key = %q, want no control runes", key)
+	}
+	if len(key) > maxLabelLen {
+		t.Errorf("logged key is %d bytes, want at most %d", len(key), maxLabelLen)
 	}
 }
 
@@ -484,7 +549,7 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 			// Second poll: s1 has vanished from /status/sessions.
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
 		case "/library/metadata/100":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"type":"movie","title":"Vanish Test","librarySectionID":"1"}]}}`)
+			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"100","type":"movie","title":"Vanish Test","librarySectionID":"1"}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -554,14 +619,14 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 			metaHits["100"]++
 			mu.Unlock()
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"episode","title":"Episode One","librarySectionID":"1"
+				"ratingKey":"100","type":"episode","title":"Episode One","librarySectionID":"1"
 			}]}}`)
 		case "/library/metadata/101":
 			mu.Lock()
 			metaHits["101"]++
 			mu.Unlock()
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"episode","title":"Episode Two","librarySectionID":"1"
+				"ratingKey":"101","type":"episode","title":"Episode Two","librarySectionID":"1"
 			}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -641,7 +706,7 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 			metaHits++
 			mu.Unlock()
 			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"movie","title":"M","librarySectionID":"1"
+				"ratingKey":"100","type":"movie","title":"M","librarySectionID":"1"
 			}]}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -679,10 +744,10 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 
 // TestRefreshSessions_metadata_absent_records_error pins the disposition of a
 // library item a live session points at but the server will not return.
-// plexapi's Metadata maps a 404, an empty container and a zero-byte body onto
-// ErrNotFound alike, and fetchSessionMedia treats every error the same way:
-// Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The session
-// stays tracked with its state, without library labels.
+// plexapi's Metadata answers an unknown answer for a 404 and for a container
+// without the asked key alike, and fetchSessionMedia treats every error the
+// same way: Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The
+// session stays tracked with its state, without library labels.
 func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 	tests := map[string]struct {
 		body   string
@@ -706,6 +771,9 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 						"Media":[{"Part":[{"decision":"copy"}]}]
 					}]}}`)
 				case "/library/metadata/700":
+					// Without the marker a 404 is a *plexapi.StatusError, a
+					// different disposition from the one this test pins.
+					w.Header().Set("X-Plex-Protocol", "1.0")
 					w.WriteHeader(test.status)
 					fmt.Fprint(w, test.body)
 				default:
@@ -741,5 +809,140 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 				t.Errorf("metadata/700 answered %d %q: libName = %q, want empty (no metadata to match a library)", test.status, test.body, s.LibName)
 			}
 		})
+	}
+}
+
+// The session poll runs on the process context, so a shutdown mid-poll is the
+// caller leaving and not Plex failing: it withdraws the reachability gauge and
+// records no collection error.
+func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
+	}))
+	defer ts.Close()
+
+	srv := New(newTestClient(t, ts))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	srv.refreshSessions(ctx)
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["sessions_fetch"]; n != 0 {
+		t.Errorf("sessions_fetch errors = %v, want 0 for a poll the caller ended", n)
+	}
+	if srv.SessionsReachable {
+		t.Error("SessionsReachable = true, want false: the poll read nothing")
+	}
+}
+
+// The poll's own 30s deadline is a Plex too slow to answer, which the metadata
+// counter has to carry, while the caller's context ending is not. Guarding on
+// the errgroup's context instead of the caller's collapses the two.
+func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		deadline    time.Duration
+		callerEnded bool
+		want        float64
+	}{
+		{"caller ended", 30 * time.Second, true, 0},
+		{"poll deadline", time.Nanosecond, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"700","title":"Film"}]}}`)
+			}))
+			defer ts.Close()
+
+			saved := sessionFetchDeadline
+			sessionFetchDeadline = tc.deadline
+			t.Cleanup(func() { sessionFetchDeadline = saved })
+
+			srv := New(newTestClient(t, ts))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.callerEnded {
+				cancel()
+			}
+			work := []sessionWork{{
+				sess:      &plexapi.Item{SessionKey: "s1", RatingKey: "700"},
+				state:     sessions.StatePlaying,
+				keyUsable: true,
+			}}
+
+			srv.fetchSessionMedia(ctx, work)
+
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if n := srv.ErrorCounts["metadata_fetch"]; n != tc.want {
+				t.Errorf("metadata_fetch errors = %v, want %v", n, tc.want)
+			}
+		})
+	}
+}
+
+// One spent poll deadline is one fault, so it counts once however many
+// metadata reads were still queued behind it; counting per read would report
+// a deadline miss as that many reads Plex failed.
+func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"700","title":"Film"}]}}`)
+	}))
+	defer ts.Close()
+
+	saved := sessionFetchDeadline
+	sessionFetchDeadline = time.Nanosecond
+	t.Cleanup(func() { sessionFetchDeadline = saved })
+
+	srv := New(newTestClient(t, ts))
+	var work []sessionWork
+	for _, key := range []string{"700", "701", "702"} {
+		work = append(work, sessionWork{
+			sess:      &plexapi.Item{SessionKey: "s" + key, RatingKey: key},
+			state:     sessions.StatePlaying,
+			keyUsable: true,
+		})
+	}
+
+	srv.fetchSessionMedia(t.Context(), work)
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["metadata_fetch"]; n != 1 {
+		t.Errorf("metadata_fetch errors = %v, want 1: three reads behind one spent deadline are one fault, not three failed reads", n)
+	}
+}
+
+// The deadline counts for the reads it cut short, so a pass it cut none of
+// owes the counter nothing: every session here already carries metadata for
+// its rating key, so no read is issued and the clock alone is left. Guarding
+// the arm on the context instead counts a fault no read suffered.
+func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("read of %s: the session's metadata is already cached", r.URL.Path)
+	}))
+	defer ts.Close()
+
+	saved := sessionFetchDeadline
+	sessionFetchDeadline = time.Nanosecond
+	t.Cleanup(func() { sessionFetchDeadline = saved })
+
+	srv := New(newTestClient(t, ts))
+	sess := &plexapi.Item{SessionKey: "s1", RatingKey: "700", Type: "movie"}
+	srv.Sessions.Update("s1", sessions.StatePlaying, sess, &plexapi.Item{RatingKey: "700", Title: "Film"})
+	srv.Sessions.UpdateLibraryLabels("s1", func(ss *sessions.Session) { ss.LibName = "Movies" })
+
+	srv.fetchSessionMedia(t.Context(), []sessionWork{{
+		sess:      sess,
+		state:     sessions.StatePlaying,
+		keyUsable: true,
+	}})
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if n := srv.ErrorCounts["metadata_fetch"]; n != 0 {
+		t.Errorf("metadata_fetch errors = %v, want 0: the deadline cut no read short", n)
 	}
 }

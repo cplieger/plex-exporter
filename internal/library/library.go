@@ -1,8 +1,6 @@
 package library
 
 import (
-	"strconv"
-
 	"github.com/cplieger/plexapi/v3"
 )
 
@@ -79,25 +77,14 @@ func ContentTypeLabel(libType string) string {
 	}
 }
 
-// isCountableSection reports whether a media-provider directory is a library
-// section the exporter emits metrics for: a recognised type with a numeric
-// section id. The numeric check matters because the id is later interpolated
-// into /library/sections/<id>/all, so a non-numeric id must be rejected before
-// URL construction.
-func isCountableSection(libType, id string) bool {
-	if !IsType(libType) {
-		return false
-	}
-	_, err := strconv.Atoi(id)
-	return err == nil
-}
-
 // Build extracts library entries from the media providers response,
 // preserving existing item counts from prevItems. A section absent from
 // prevItems has never had its count read, so it comes back with ItemsKnown
-// false rather than a count of zero.
-func Build(providers *plexapi.MediaProviders, prevItems map[string]int64) []Library {
-	var libs []Library
+// false rather than a count of zero. refused counts the library directories
+// dropped because plexapi reads their id as no rating key; the caller owns
+// the diagnostic, since a dropped directory publishes no plex_library_*
+// series of any kind.
+func Build(providers *plexapi.MediaProviders, prevItems map[string]int64) (libs []Library, refused int) {
 	for _, p := range providers.MediaProviders {
 		if p.Identifier != pluginIdentifier {
 			continue
@@ -108,30 +95,36 @@ func Build(providers *plexapi.MediaProviders, prevItems map[string]int64) []Libr
 			}
 			for _, d := range f.Directories {
 				count, known := prevItems[d.ID]
-				libs = appendLibrary(libs, &Library{
+				var dropped int
+				libs, dropped = appendLibrary(libs, &Library{
 					ID: d.ID, Name: d.Title, Type: d.Type,
 					DurationTotal: d.DurationTotal, StorageTotal: d.StorageTotal,
 					ItemsCount: count, ItemsKnown: known,
 				})
+				refused += dropped
 			}
 		}
 	}
-	return libs
+	return libs, refused
 }
 
-// appendLibrary appends lib to libs when lib is a countable section and the
-// MaxLibraries cap has not yet been reached, returning the (possibly
-// unchanged) slice. Centralising the countable + cardinality-cap checks keeps
-// Build's nesting shallow and the cap in one place. Building a candidate
-// Library for a non-countable directory is harmless: the value is discarded.
-func appendLibrary(libs []Library, lib *Library) []Library {
-	if !isCountableSection(lib.Type, lib.ID) {
-		return libs
+// appendLibrary appends lib to libs when lib is a library section the
+// exporter emits metrics for and the MaxLibraries cap has not yet been
+// reached, returning the (possibly unchanged) slice and 1 when a refused id
+// is the reason it was dropped. The id reaches CountSectionItems and
+// WalkSectionItems as a plexapi.RatingKey, so its Validate is the one check.
+// A drop for the cap is not a refusal and is not counted in refused.
+func appendLibrary(libs []Library, lib *Library) (kept []Library, refused int) {
+	if !IsType(lib.Type) {
+		return libs, 0
+	}
+	if plexapi.RatingKey(lib.ID).Validate() != nil {
+		return libs, 1
 	}
 	if len(libs) >= MaxLibraries {
-		return libs
+		return libs, 0
 	}
-	return append(libs, *lib)
+	return append(libs, *lib), 0
 }
 
 // ItemCountTypes returns the Plex metadata-type IDs to try in order for

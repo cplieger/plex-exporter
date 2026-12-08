@@ -57,16 +57,73 @@ groups:
             The /status/sessions poll has failed for 10m while the rest of the
             Plex API answers, so every session metric is absent or stale. If it
             fails only during playback, look for a decode error in the log.
+      # One window cannot serve every error type, because their cadences run
+      # from the 5-second session poll to the history bootstrap's 6h backoff,
+      # and a window is sized to cover at least two full runs of the read it
+      # watches. So the types are split over the two rules below by cadence.
+      #
+      # This rule holds the two reads that run every 15m and record at most
+      # one error per run, the updater check and the preferences read: the 45m
+      # window spans three runs of either, so two errors mean a fault that
+      # outlived a run rather than one bad answer. Recording once per run is
+      # the criterion rather than the cadence alone, which is why library_items
+      # is not here: it runs every 15m too, and records once per failing
+      # library and once per item-count query, so one failed pass could reach
+      # this threshold by itself. A section id Plex's rating-key rule refuses
+      # records it twice a minute as well, once per refused directory on the
+      # 1m providers refresh and once per refused section on the 1m sections
+      # read, which only brings that sooner. The grouping keeps job and
+      # instance, so one error at each of two exporters is not two at either.
+      - alert: PlexExporterRouteReadErrors
+        expr: >
+          sum by (job, instance, type) (
+            increase(plex_exporter_errors_total{type=~"updater_fetch|prefs_fetch"}[45m])
+          ) >= 2
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plex exporter erroring on '{{ $labels.type }}' collection"
+          description: >
+            plex-exporter has counted at least two '{{ $labels.type }}' errors
+            in 45m, so Plex metrics of that type are incomplete. The usual
+            causes are a Plex API change after a server upgrade or an auth
+            issue.
+      # Every other type sits here, from one error per 5-second poll to one
+      # per 15m item-count pass, where two errors can be ten seconds of noise
+      # and a 45m count would latch the alert for 45m after the fault ended.
+      # So this rule asks for a fault that persists instead of counting: the
+      # rate stays above zero only while the type keeps recording, and the 30m
+      # `for` is what the operator is paged on.
+      #
+      # The window is wider than the slowest clock the types it watches record
+      # on, which is library_items' 15m item-count pass: a window as long as
+      # that cadence reads zero once per pass, which restarts the `for` every
+      # time and never pages. At 20m a read failing on every 15m pass holds
+      # the rate up with no break. That type's other writers record faster and
+      # so hold it up more steadily, never less: a section id Plex's
+      # rating-key rule refuses records twice a minute, once on the 1m
+      # providers refresh and once on the 1m sections read.
+      # library_walk errors once an hour at most, and
+      # PlexExporterLibraryWalkStale covers a walk that stops completing.
+      # history_fetch records on a bootstrap backoff that doubles from 5m to
+      # 6h, so from the fourth retry its gaps exceed the window. Its first
+      # attempts, at 0, 5m, 15m and 35m, do not: they hold the rate up with no
+      # break, so a failing bootstrap pages here at 31m, which
+      # promql_test.yaml pins.
       - alert: PlexExporterCollectionErrors
-        expr: sum by (type) (rate(plex_exporter_errors_total[15m])) > 0
+        expr: >
+          sum by (job, instance, type) (
+            rate(plex_exporter_errors_total{type!~"updater_fetch|prefs_fetch"}[20m])
+          ) > 0
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: "Plex exporter erroring on '{{ $labels.type }}' collection"
           description: >
-            plex-exporter has counted '{{ $labels.type }}' errors in every 15m
-            window for 30m, so Plex metrics of that type are incomplete. The
+            plex-exporter has recorded '{{ $labels.type }}' errors with no 20m
+            break for 30m, so Plex metrics of that type are incomplete. The
             usual causes are a Plex API change after a server upgrade or an
             auth issue.
       - alert: PlexExporterSessionMapFull
@@ -81,20 +138,30 @@ groups:
             publish no series and count(plex_plays_active) undercounts. Check
             plex_sessions_tracked, the concurrent stream count and how fast
             Plex mints session keys.
+      # A hung read spends the 45s refresh budget, so every read left in that
+      # cycle misses its own deadline: the two statistics reads on every
+      # cycle, plus one item count per library on the 15m cycle that carries
+      # them. The threshold sits above a cycle that only ran slow, which
+      # misses those two alone, and at the smallest server a hung item count
+      # can reach: one library plus the two is three. The comparison is `>=`
+      # so that smallest cycle fires rather than having to be exceeded.
+      # increase() extrapolates over its window, so the value it compares is
+      # not a whole count of reads.
       - alert: PlexExporterRefreshIncomplete
         expr: >
           sum without (fetch) (increase(plex_refresh_deadline_exceeded_total[15m]))
-          > 3
+          >= 3
         for: 0m
         labels:
           severity: warning
         annotations:
           summary: "plex-exporter is running out of time on its Plex refresh"
           description: >
-            Refresh cycles hit their deadline before the Plex Pass fetches ran,
-            so the plex_host_* gauges and plex_transmit_bytes_total serve old
-            values. plex_http_reachable still reads 1. Check the Plex server's
-            own load.
+            Refresh cycles hit their deadline before the reads at the end of
+            the cycle ran, so the plex_host_* gauges and
+            plex_transmit_bytes_total go absent and plex_library_items serves
+            an older value. plex_http_reachable still reads 1. Check the Plex
+            server's own load.
       - alert: PlexExporterLibraryItemsCollapsed
         expr: >
           (max_over_time(plex_library_items[2h] offset 30m) - plex_library_items)
@@ -155,6 +222,31 @@ groups:
           description: >
             Plex last scanned library {{ $labels.library_id }} more than twice
             its library scan interval plus an hour ago, while Scan my library
-            periodically is on. A scan that keeps failing usually means
-            the library's media folder is missing or unreadable, so check the
-            mount and the Plex Media Server log.
+            periodically is on, so that library's contents are going stale.
+      # A settings answer naming no scan schedule leaves the overdue rule above
+      # with no interval to join on, so it stops evaluating entirely. Three
+      # answers reach this state and none of them is a failed read: a Plex that
+      # exposes no such setting, a reverse proxy serving a trimmed settings
+      # list, and a Plex that does not serve the settings route at all. So this
+      # reports the lost schedule instead of counting a failed read.
+      #
+      # One sample decides it, because the state is what matters and the
+      # exporter's own published history cannot be asked for one: a process
+      # that starts while the schedule is already lost has no earlier answer
+      # to compare against, and a look-back over that history would stay
+      # silent for as long as the fault lasted. The settings read runs every
+      # 15m, so the 1h `for` spans four reads and no single odd answer pages.
+      # The cost is that a Plex offering no such setting fires once and is
+      # silenced rather than repaired. docs/monitoring.md names that cause
+      # with the other two and carries the checks for them.
+      - alert: PlexExporterScanScheduleUnknown
+        expr: plex_server_scan_schedule_unknown == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Plex's library scan schedule is not known"
+          description: >
+            plex-exporter has published no Plex library scan interval for an
+            hour, so PlexExporterLibraryScanOverdue has no threshold to
+            evaluate and reports no overdue scan for any library.
