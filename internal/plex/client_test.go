@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/masked"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // The HTTP transport (retry, redirects, status mapping) is

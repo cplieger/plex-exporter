@@ -22,7 +22,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/pacer"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 const twoSections = `{"MediaContainer":{"Directory":[

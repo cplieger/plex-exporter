@@ -15,7 +15,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/libstats"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 const metricsGolden = "testdata/metrics.golden"

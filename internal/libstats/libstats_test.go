@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/plex-exporter/internal/libstats"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 	"pgregory.net/rapid"
 )
 
