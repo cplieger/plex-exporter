@@ -24,6 +24,7 @@ func serveOps(t *testing.T, serving fixedSignal, hosts ...string) string {
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:      http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		Healthz:      healthzHandler(serving),
+		Readyz:       readyzHandler(serving),
 		Setting:      "LISTEN_ADDR",
 		Addr:         "127.0.0.1:0",
 		HostsSetting: "ALLOWED_HOSTS",
@@ -106,6 +107,39 @@ func TestHealthzHandler(t *testing.T) {
 			}
 			if got.Status != tc.wantJSON || !slices.Equal(got.Reasons, tc.wantReasons) {
 				t.Errorf("body = %q, want status %q and reasons %q", body, tc.wantJSON, tc.wantReasons)
+			}
+		})
+	}
+}
+
+// TestReadyzHandler reads /readyz on the served listener: 200 with no body
+// while ready, 503 otherwise, never cached.
+func TestReadyzHandler(t *testing.T) {
+	cases := []struct {
+		name       string
+		method     string
+		ready      bool
+		wantStatus int
+	}{
+		{name: "GET while ready", method: http.MethodGet, ready: true, wantStatus: http.StatusOK},
+		{name: "GET while not ready", method: http.MethodGet, wantStatus: http.StatusServiceUnavailable},
+		{name: "HEAD while ready", method: http.MethodHead, ready: true, wantStatus: http.StatusOK},
+		{name: "POST is refused", method: http.MethodPost, ready: true, wantStatus: http.StatusMethodNotAllowed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, header, body := request(t, tc.method, serveOps(t, fixedSignal(tc.ready)), "/readyz", "")
+			if status != tc.wantStatus {
+				t.Fatalf("%s /readyz = %d, want %d", tc.method, status, tc.wantStatus)
+			}
+			if status == http.StatusMethodNotAllowed {
+				return
+			}
+			if body != "" {
+				t.Errorf("body = %q, want none", body)
+			}
+			if got := header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
 			}
 		})
 	}

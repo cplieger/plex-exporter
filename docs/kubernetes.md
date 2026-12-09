@@ -4,7 +4,7 @@ This page covers health probes, a sidecar setup, the labels the Prometheus Opera
 
 ## Probes
 
-These probes are a starting point. Both ask `GET /healthz`, which passes while the exporter serves and fails while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps its health verdict in memory. Plex being unreachable never fails them. A liveness probe that must ignore readiness can use a `tcpSocket` probe on port 9594 instead.
+These probes are a starting point. The liveness probe asks `GET /healthz` and the readiness probe asks `GET /readyz`. Both pass while the exporter serves and fail while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps both verdicts in memory. Plex being unreachable never fails them.
 
 ```yaml
     livenessProbe:
@@ -17,7 +17,7 @@ These probes are a starting point. Both ask `GET /healthz`, which passes while t
       failureThreshold: 3
     readinessProbe:
       httpGet:
-        path: /healthz
+        path: /readyz
         port: 9594
       initialDelaySeconds: 0
       periodSeconds: 30
