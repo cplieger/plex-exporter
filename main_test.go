@@ -22,7 +22,7 @@ import (
 
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plex-exporter/internal/plex"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // runMainEnv makes the test binary run the exporter's run() instead of the

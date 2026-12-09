@@ -1,7 +1,7 @@
 package library
 
 import (
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // Library types recognised by the exporter. Values match the Plex

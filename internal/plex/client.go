@@ -1,4 +1,4 @@
-// Package plex adapts the shared github.com/cplieger/plexapi/v3 client for the
+// Package plex adapts the shared github.com/cplieger/plexapi/v4 client for the
 // exporter. The transport — header-borne token, refuse-all redirects,
 // same-origin path guard, CA pinning, transparent retry with Retry-After
 // honoring, bounded reads — is the library's; this package owns the
@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/masked"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 const (
@@ -71,7 +71,7 @@ func NewClient(opts Options) (*Client, error) {
 		}
 		apiOpts = append(apiOpts, plexapi.WithCACertPEM(pemBytes))
 	}
-	api, err := plexapi.New(opts.ServerURL, plexapi.Token(opts.Token.Reveal()), apiOpts...)
+	api, err := plexapi.New(opts.ServerURL, opts.Token, apiOpts...)
 	if err != nil {
 		return nil, err
 	}

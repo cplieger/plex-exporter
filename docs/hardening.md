@@ -38,7 +38,7 @@ The image is one static Go binary on `gcr.io/distroless/static-debian13:nonroot`
 | --- | --- |
 | golang | [Go](https://hub.docker.com/_/golang) |
 | gcr.io/distroless/static | [Distroless](https://github.com/GoogleContainerTools/distroless) |
-| github.com/cplieger/plexapi/v3 | [GitHub](https://github.com/cplieger/plexapi) |
+| github.com/cplieger/plexapi/v4 | [GitHub](https://github.com/cplieger/plexapi) |
 | github.com/cplieger/go/httpserver | [GitHub](https://github.com/cplieger/go/tree/main/httpserver) |
 | github.com/cplieger/go/health/v2 | [GitHub](https://github.com/cplieger/go/tree/main/health) |
 | github.com/cplieger/go/measure/v2 | [GitHub](https://github.com/cplieger/go/tree/main/measure) |
