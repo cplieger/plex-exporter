@@ -28,8 +28,8 @@ func TestProbeHealth_passes_only_a_serving_listener(t *testing.T) {
 		if got := probeHealth(&stderr, "9594", 2*time.Second); got != 1 {
 			t.Errorf("probeHealth = %d for an address with no port separator, want 1", got)
 		}
-		if !strings.Contains(stderr.String(), `LISTEN_ADDR "9594"`) {
-			t.Errorf("stderr = %q, want it to name LISTEN_ADDR and its value", stderr.String())
+		if got := stderr.String(); !strings.HasPrefix(got, "unhealthy: LISTEN_ADDR: ") || strings.Contains(got, "9594") {
+			t.Errorf("stderr = %q, want it to name LISTEN_ADDR without its value", got)
 		}
 	})
 	t.Run("nothing listening", func(t *testing.T) {

@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -42,6 +45,9 @@ var version = "dev"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
+		// net/http logs a peer's stray bytes through the default logger, which
+		// would put the answering server's text in the health log.
+		log.SetOutput(io.Discard)
 		os.Exit(probeHealth(os.Stderr, listenAddr(), healthProbeTimeout))
 	}
 	os.Exit(run())
@@ -72,6 +78,16 @@ func metricsHandler(reg *measure.Registry) http.Handler {
 // healthzHandler answers GET /healthz from the serving verdict.
 func healthzHandler(serving health.Signal) http.Handler {
 	return health.CheckHandler(health.Check{Signal: serving, Reason: notServingReason})
+}
+
+// readyzHandler answers GET /readyz from ready: 200 or 503, with no body.
+func readyzHandler(ready health.Signal) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !ready.Healthy() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
 }
 
 func run() int {
@@ -135,9 +151,13 @@ func run() int {
 	go ps.RunRefreshLoop(ctx)
 
 	st := health.NewStatus()
+	// ready holds from the bind to the drain and reads nothing from Plex, so
+	// an unreachable Plex never fails /readyz.
+	var ready atomic.Bool
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:      metricsHandler(newRegistry(ps)),
 		Healthz:      healthzHandler(st),
+		Readyz:       readyzHandler(health.SignalFunc(ready.Load)),
 		Setting:      "LISTEN_ADDR",
 		Addr:         listenAddr,
 		HostsSetting: "ALLOWED_HOSTS",
@@ -149,6 +169,7 @@ func run() int {
 	}
 
 	st.Set(true)
+	ready.Store(true)
 
 	go ps.Sessions.RunPruneLoop(ctx)
 	go ps.RunSessionPollLoop(ctx)
@@ -156,9 +177,10 @@ func run() int {
 	go ps.RunLibraryWalkLoop(ctx)
 
 	slog.Info("starting metrics server", "addr", ops.Addr().String())
-	// The ops listener outlives ctx by its own grace, so the verdict flips at
+	// The ops listener outlives ctx by its own grace, so both verdicts flip at
 	// the signal and a probe answered during that window reads 503.
 	context.AfterFunc(ctx, func() {
+		ready.Store(false)
 		st.BeginDrain()
 		slog.Info("shutting down", "cause", context.Cause(ctx))
 	})

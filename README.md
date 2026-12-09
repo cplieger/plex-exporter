@@ -104,7 +104,7 @@ Which TLS setting you need depends on your `PLEX_URL`:
 
 | Port | Description |
 | --- | --- |
-| `9594` | Prometheus metrics at `/metrics` and the health check at `GET /healthz` |
+| `9594` | Prometheus metrics at `/metrics`, the health check at `GET /healthz` and the readiness check at `GET /readyz` |
 
 The exporter writes no file, so it needs no volume.
 

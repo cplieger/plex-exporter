@@ -13,20 +13,21 @@ import (
 	"github.com/cplieger/plex-exporter/internal/server"
 )
 
-// The documented Kubernetes probes must ask the route the exporter serves,
+// The documented Kubernetes probes must ask the routes the exporter serves,
 // or a copied manifest restarts a healthy pod.
 func TestKubernetesDoc_probes_ask_the_health_route(t *testing.T) {
 	raw, err := os.ReadFile("docs/kubernetes.md")
 	if err != nil {
 		t.Fatalf("Setup: read docs/kubernetes.md: %v", err)
 	}
-	paths := regexp.MustCompile(`(?m)^\s*path: (\S+)$`).FindAllStringSubmatch(string(raw), -1)
-	if len(paths) < 2 {
-		t.Fatalf("found %d probe paths in docs/kubernetes.md, want the liveness and readiness probes", len(paths))
+	probes := regexp.MustCompile(`(?m)^\s*(\w+Probe):\n\s*httpGet:\n\s*path: (\S+)$`).FindAllStringSubmatch(string(raw), -1)
+	want := map[string]string{"livenessProbe": healthzPath, "readinessProbe": "/readyz"}
+	if len(probes) != len(want) {
+		t.Fatalf("found %d httpGet probes in docs/kubernetes.md, want the liveness and readiness probes", len(probes))
 	}
-	for _, p := range paths {
-		if p[1] != healthzPath {
-			t.Errorf("docs/kubernetes.md probes %s, want %s", p[1], healthzPath)
+	for _, p := range probes {
+		if p[2] != want[p[1]] {
+			t.Errorf("docs/kubernetes.md %s asks %s, want %s", p[1], p[2], want[p[1]])
 		}
 	}
 }

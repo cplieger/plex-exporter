@@ -302,6 +302,9 @@ func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 			if status, _, ok := p.get(healthzPath); !ok || status != http.StatusOK {
 				t.Errorf("%s = %d (answered %t), want 200 while serving", healthzPath, status, ok)
 			}
+			if status, _, ok := p.get("/readyz"); !ok || status != http.StatusOK {
+				t.Errorf("/readyz = %d (answered %t), want 200 while Plex refuses", status, ok)
+			}
 			if fake != nil {
 				fake.good.Store(true)
 				p.waitMetrics(t, "plex_http_reachable 1 after Plex answers", plexUp)
