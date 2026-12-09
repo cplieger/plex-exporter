@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	plexapi "github.com/cplieger/plexapi/v3"
+	plexapi "github.com/cplieger/plexapi/v4"
 	"pgregory.net/rapid"
 )
 

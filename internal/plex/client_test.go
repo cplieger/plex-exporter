@@ -15,14 +15,14 @@ import (
 	"time"
 
 	"github.com/cplieger/go/masked"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // The HTTP transport (retry, redirects, status mapping) is
-// github.com/cplieger/plexapi/v3 and is tested there; these tests
+// github.com/cplieger/plexapi/v4 and is tested there; these tests
 // pin only the exporter's adapter layer on top of it.
 
-func newTestClient(serverURL string, token plexapi.Token, hc *http.Client) (*Client, error) {
+func newTestClient(serverURL string, token masked.Secret, hc *http.Client) (*Client, error) {
 	api, err := plexapi.New(serverURL, token, plexapi.WithHTTPClient(hc))
 	if err != nil {
 		return nil, err
@@ -66,7 +66,7 @@ func TestNewClient_ca_cert_path_invalid_pem_errors(t *testing.T) {
 
 func TestNewClient_ca_cert_pins_tls(t *testing.T) {
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"MediaContainer":{"friendlyName":"pinned"}}`))
+		_, _ = w.Write([]byte(`{"MediaContainer":{"machineIdentifier":"m","friendlyName":"pinned"}}`))
 	}))
 	defer ts.Close()
 	p := filepath.Join(t.TempDir(), "ca.pem")
@@ -118,7 +118,7 @@ func TestGet_populates_StatusError(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer ts.Close()
-	c, err := newTestClient(ts.URL, "tok", ts.Client())
+	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestCountSectionItems(t *testing.T) {
 		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":4360}}`))
 	}))
 	defer ts.Close()
-	c, err := newTestClient(ts.URL, "tok", ts.Client())
+	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestCountSectionItems_propagates_error(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer ts.Close()
-	c, err := newTestClient(ts.URL, "tok", ts.Client())
+	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestCountSectionItems_propagates_error(t *testing.T) {
 }
 
 func TestCountSectionItems_rejects_non_numeric_section(t *testing.T) {
-	c, err := newTestClient("http://plex:32400", "tok", nil)
+	c, err := newTestClient("http://plex:32400", masked.NewSecret("tok"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestGet_timeout_bounds_stalled_request(t *testing.T) {
 	}))
 	defer ts.Close()
 	defer close(release) // must unblock the handler before ts.Close, which waits on it
-	c, err := newTestClient(ts.URL, "tok", ts.Client())
+	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/plex-exporter/internal/metrics"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // TranscodeKind classifies a transcode session by audio/video decision and

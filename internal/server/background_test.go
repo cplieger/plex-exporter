@@ -22,7 +22,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/pacer"
-	"github.com/cplieger/plexapi/v3"
+	"github.com/cplieger/plexapi/v4"
 )
 
 const twoSections = `{"MediaContainer":{"Directory":[
@@ -305,7 +305,7 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 				case "/media/providers":
 					fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
 				case "/":
-					fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+					fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
 				case "/activities":
 					if hang {
 						<-release
@@ -1030,7 +1030,7 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 		case "/media/providers":
 			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
 		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
 		case "/statistics/resources":
 			// Held until the test ends, so the budget is spent before the
 			// first background read and every one of them runs without it.
@@ -1089,7 +1089,7 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 				`"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content",`+
 				`"Directory":[{"title":"Movies","id":"1","type":"movie"}]}]}]}}`)
 		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
 		case "/library/sections/1/all":
 			// Held until the test ends, so the item-count read runs on until
 			// the budget it shares with Refresh is spent.
@@ -1298,7 +1298,7 @@ func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
 		case "/media/providers":
 			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
 		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"platform":"Linux"}}`)
+			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
 		default:
 			mu.Lock()
 			asked[r.URL.Path] = true
