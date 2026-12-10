@@ -97,7 +97,7 @@ Every setting is an environment variable, read once at start. Run `docker compos
 
 The exporter strips one trailing line ending from the token file, and refuses to start when the file holds only whitespace.
 
-The lowercase `https_proxy`, `http_proxy` and `no_proxy` win over the uppercase names when both are set. A `localhost` or loopback `PLEX_URL` never goes through the proxy. A proxy that is not an `http://` or `https://` address with a host and no path, such as a bare `proxy:3128` or a `socks5://` address, stops the exporter at start, and the log names the proxy variables that are set but not their values. `NO_PROXY` is not checked: an entry the exporter cannot read is skipped, so requests to that host still go through the proxy.
+The lowercase `https_proxy`, `http_proxy` and `no_proxy` win over the uppercase names when both are set. A `localhost` or loopback `PLEX_URL` never goes through the proxy. A proxy that is not an `http://` or `https://` address with a host and no path, such as a bare `proxy:3128` or a `socks5://` address, stops the exporter at start. The log names the variable whose value is refused, or every proxy variable that is set when no single one is at fault, but never a value. `NO_PROXY` is not checked: an entry the exporter cannot read is skipped, so requests to that host still go through the proxy.
 
 Which TLS setting you need depends on your `PLEX_URL`:
 
