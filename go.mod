@@ -11,14 +11,14 @@ require (
 	github.com/cplieger/go/measure/v2 v2.2.0-dev.3
 	github.com/cplieger/go/slogx v1.2.0-dev.3
 	github.com/cplieger/go/textsafe v1.2.0-dev.1
-	github.com/cplieger/plexapi/v4 v4.0.0-dev.4
+	github.com/cplieger/plexapi/v4 v4.0.0-dev.5
 	golang.org/x/sync v0.25.0
 	pgregory.net/rapid v1.3.0
 )
 
 require (
 	github.com/cplieger/go/errcode v1.0.0-dev.4 // indirect
-	github.com/cplieger/go/pathinside v1.2.0-dev.3 // indirect
+	github.com/cplieger/go/pathinside v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.3 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.1 // indirect
 	github.com/cplieger/go/xmlx v1.2.0-dev.1 // indirect

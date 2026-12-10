@@ -12,8 +12,8 @@ github.com/cplieger/go/masked v1.1.0-dev.2 h1:JLihRIuQxQQ39a0eSYr8FZ97ioYnX2HErO
 github.com/cplieger/go/masked v1.1.0-dev.2/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
 github.com/cplieger/go/measure/v2 v2.2.0-dev.3 h1:Rlwr8oE4/t9OEVqEszMK1WEX0EuQRG8N1Je29RA+S2A=
 github.com/cplieger/go/measure/v2 v2.2.0-dev.3/go.mod h1:5KNvS6lbl64bZnQ4tImipNXvHUXQWjjHo6nA92SEy20=
-github.com/cplieger/go/pathinside v1.2.0-dev.3 h1:J/2fx3j70wYzBXrcNhYEnoCyQRaiHLxz8jUeviJiI5E=
-github.com/cplieger/go/pathinside v1.2.0-dev.3/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
+github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
+github.com/cplieger/go/pathinside v1.2.0-dev.4/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
 github.com/cplieger/go/slogx v1.2.0-dev.3 h1:EI8Yxsgj42eKPZpND9XAGUgs4lVHpSDPUU7vpyt0enw=
 github.com/cplieger/go/slogx v1.2.0-dev.3/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.3 h1:kGXqYlI4L3XnobdGOayWGJn23nwGpnYjhc/Riv6nY6o=
@@ -24,8 +24,8 @@ github.com/cplieger/go/urlform v1.3.0-dev.1 h1:M2usqDIsKBYBo+zqZNBwbH7kLBh1ggYHW
 github.com/cplieger/go/urlform v1.3.0-dev.1/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
 github.com/cplieger/go/xmlx v1.2.0-dev.1 h1:ddWy9w6O/HytTidbMhJ/48lm6bsq43E/G7lLIGZosBE=
 github.com/cplieger/go/xmlx v1.2.0-dev.1/go.mod h1:9XU9JYJxrsyCGp1sY2yGIqswAX6k2nXPgBkNfvknNEU=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.4 h1:CNBiD5t4nNirnmLwggMSOFqadflI5cXFfOlDHobH5NU=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.4/go.mod h1:9IuhSmpgx6E5svEGVFKPUMmscs5nrUnkFd2AqGErQug=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.5 h1:AugLh4/Bs5ImBsbKkaGcuA/Py9lLzGi7XTcf5mamavg=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.5/go.mod h1:Y+dAq0xcjX4Ne8OGJ/cHcqt1al64qJ6VLpoHjCIERJQ=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
