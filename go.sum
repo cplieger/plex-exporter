@@ -26,8 +26,8 @@ github.com/cplieger/go/urlform v1.3.0-dev.2 h1:vy/2eO26zrubrD7hsyBPfuKcHQ5jImocv
 github.com/cplieger/go/urlform v1.3.0-dev.2/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
 github.com/cplieger/go/xmlx v1.2.0-dev.1 h1:ddWy9w6O/HytTidbMhJ/48lm6bsq43E/G7lLIGZosBE=
 github.com/cplieger/go/xmlx v1.2.0-dev.1/go.mod h1:9XU9JYJxrsyCGp1sY2yGIqswAX6k2nXPgBkNfvknNEU=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.7 h1:8z1IZd0CNg6y3EfhM37T3cc5MZxP0FfmFSlxUkZw7xE=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.7/go.mod h1:GIIDn4zj/ey0s7itrvkJDRBf2dNBeEzcwvxKcydqSr8=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.8 h1:xq+5ESYdj8M3hfPLIn4bK8/jEhvEbBGFUYSxOKjPB20=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.8/go.mod h1:GIIDn4zj/ey0s7itrvkJDRBf2dNBeEzcwvxKcydqSr8=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
