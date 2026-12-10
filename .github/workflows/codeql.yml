@@ -1,10 +1,5 @@
 # Synced from cplieger/ci/.github/workflow-templates/codeql.yml — DO NOT EDIT.
-# CodeQL static analysis. Uploads SARIF to the repo's Security tab and backs the
-# code-scanning branch-protection gate.
-#
-# This template predates the sync-header convention (2026-06-02) and was one of
-# two that never got one backfilled, so nothing warned an editor that the next
-# chore(sync) would clobber a local change. Edit it HERE.
+# CodeQL static analysis. Uploads SARIF to the repo's Security tab.
 name: CodeQL
 
 # Both branches stay listed: a repo that has not adopted a dev branch keeps
@@ -14,6 +9,20 @@ on:
     branches: [dev, main]
   pull_request:
     branches: [dev, main]
+    # paths-ignore is safe here because no required check waits on CodeQL.
+    paths-ignore:
+      - go.mod
+      - go.sum
+      - '**/go.mod'
+      - '**/go.sum'
+      - package.json
+      - package-lock.json
+      - '**/package.json'
+      - '**/package-lock.json'
+      - jsr.json
+      - '**/jsr.json'
+      - Dockerfile
+      - '**/Dockerfile'
   workflow_dispatch:
 
 permissions:
