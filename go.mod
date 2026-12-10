@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.10
 	github.com/cplieger/go/health/v2 v2.1.0-dev.4
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.4
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.13
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.14
 	github.com/cplieger/go/masked v1.1.0-dev.2
 	github.com/cplieger/go/measure/v2 v2.2.0-dev.3
 	github.com/cplieger/go/slogx v1.2.0-dev.3
@@ -20,7 +20,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
 	github.com/cplieger/go/pathinside v1.2.0-dev.4 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.4 // indirect
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.6 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	github.com/cplieger/go/xmlx v1.2.0-dev.1 // indirect
 	golang.org/x/net v0.65.0 // indirect
