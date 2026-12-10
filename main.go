@@ -108,6 +108,11 @@ func run() int {
 		slog.Error("startup config error", "error", err)
 		return 1
 	}
+	proxy, err := envx.Proxy(httpclient.ProxyFunc)
+	if err != nil {
+		slog.Error("startup config error", "error", err)
+		return 1
+	}
 	listenAddr := listenAddr()
 
 	caCertPath := envx.String("PLEX_CA_CERT_PATH")
@@ -115,7 +120,9 @@ func run() int {
 		"server", plexURL, "listen", listenAddr,
 		"ca_cert_path", caCertPath)
 
-	client, err := plex.NewClient(plex.Options{ServerURL: plexURL, Token: plexToken, CACertPath: caCertPath})
+	client, err := plex.NewClient(plex.Options{
+		ServerURL: plexURL, Token: plexToken, CACertPath: caCertPath, Proxy: proxy,
+	})
 	if err != nil {
 		slog.Error("cannot create plex client", "error", err)
 		return 1

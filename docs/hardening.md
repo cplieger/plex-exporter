@@ -4,7 +4,7 @@ This page covers the limits plex-exporter enforces, how to run it with a read-on
 
 ## What the exporter limits
 
-The exporter connects out to the configured Plex server only, and its `/metrics` endpoint serves read-only Prometheus data.
+The exporter connects out to the configured Plex server only, through the proxy set in `HTTPS_PROXY` or `HTTP_PROXY` if any, and its `/metrics` endpoint serves read-only Prometheus data.
 
 - The Plex client sends the token in a request header, refuses redirects and sends requests only to the configured server.
 - It caps how much of each response it reads. Each request has a deadline, 30 seconds for a session poll and 45 seconds for a refresh cycle.
