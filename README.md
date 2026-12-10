@@ -91,8 +91,13 @@ Every setting is an environment variable, read once at start. Run `docker compos
 | `LISTEN_ADDR` | Address and port the metrics server listens on | `:9594` |
 | `ALLOWED_HOSTS` | Comma-separated `Host` names or IPs to serve, such as `plex-exporter,192.0.2.10`. Unset serves every `Host`. A request from the container itself is always served | _(unset)_ |
 | `PLEX_CA_CERT_PATH` | Path inside the container to the PEM file of the CA that signed your Plex certificate. TLS verification stays on | _(unset)_ |
+| `HTTPS_PROXY` | Proxy for an `https://` `PLEX_URL`, written with its scheme, such as `http://proxy:3128` | _(unset)_ |
+| `HTTP_PROXY` | Proxy for an `http://` `PLEX_URL`, in the same form | _(unset)_ |
+| `NO_PROXY` | Comma-separated hosts, domains or IP ranges reached without the proxy, such as `plex.local,192.168.0.0/16` | _(unset)_ |
 
 The exporter strips one trailing line ending from the token file, and refuses to start when the file holds only whitespace.
+
+The lowercase `https_proxy`, `http_proxy` and `no_proxy` win over the uppercase names when both are set. A `localhost` or loopback `PLEX_URL` never goes through the proxy. A malformed proxy value, such as a bare `proxy:3128` with no scheme, stops the exporter at start, and the log names the variable but not its value.
 
 Which TLS setting you need depends on your `PLEX_URL`:
 
@@ -112,7 +117,7 @@ The exporter writes no file, so it needs no volume.
 
 Keep port 9594 on your own network. The metrics page has no login, and its labels carry Plex user names, device names and the titles being played.
 
-The exporter only connects out, to the Plex server you configure. It sends the token in a request header, never logs it and never puts it in a metric. TLS verification always stays on, and `PLEX_CA_CERT_PATH` adds a private CA instead of turning verification off. The image runs as a non-root user on a distroless base, with no shell or package manager.
+The exporter only connects out, to the Plex server you configure, through the proxy you set if any. It sends the token in a request header, never logs it and never puts it in a metric. TLS verification always stays on, and `PLEX_CA_CERT_PATH` adds a private CA instead of turning verification off. The image runs as a non-root user on a distroless base, with no shell or package manager.
 
 [Security](docs/hardening.md) covers the read-only compose settings, the limits the exporter enforces and what the image contains.
 
@@ -120,7 +125,7 @@ The exporter only connects out, to the Plex server you configure. It sends the t
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read or holds no certificate, or the listen address cannot be bound. Docker then restarts it.
+The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read or holds no certificate, when `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
 
 Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout or a 5xx, leaves it running and healthy, with the `plex_http_reachable` metric at `0`. It retries every 5 seconds.
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,8 @@ type Client struct {
 
 // Options configures NewClient.
 type Options struct {
+	// Proxy chooses the proxy for each request; nil dials Plex direct.
+	Proxy func(*http.Request) (*url.URL, error)
 	// ServerURL is the Plex server base URL. Required; plexapi.New
 	// validates it at construction.
 	ServerURL string
@@ -60,6 +63,7 @@ func NewClient(opts Options) (*Client, error) {
 		plexapi.WithBaseDelay(defaultRetryBaseDelay),
 		plexapi.WithTimeout(defaultRequestTimeout),
 		plexapi.WithMaxListRows(maxListRows),
+		plexapi.WithProxy(opts.Proxy),
 		plexapi.WithOnRetry(func(int, *http.Request, *http.Response, error) {
 			retries.Add(1)
 		}),

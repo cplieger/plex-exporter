@@ -141,13 +141,13 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
-// startExporter runs the exporter with env as its only PLEX_* and
-// LISTEN_ADDR settings, and stops it when the test ends.
+// startExporter runs the exporter with env as its only PLEX_*, LISTEN_ADDR
+// and proxy settings, and stops it when the test ends.
 func startExporter(t *testing.T, env map[string]string) *exporterProc {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "PLEX_") && !strings.HasPrefix(kv, "LISTEN_ADDR=") {
+		if !strings.HasPrefix(kv, "PLEX_") && !strings.HasPrefix(kv, "LISTEN_ADDR=") && !isProxySetting(kv) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
@@ -171,6 +171,17 @@ func startExporter(t *testing.T, env map[string]string) *exporterProc {
 		<-p.exited
 	})
 	return p
+}
+
+// isProxySetting reports whether kv sets one of the proxy variables
+// envx.Proxy reads, in either case.
+func isProxySetting(kv string) bool {
+	key, _, _ := strings.Cut(kv, "=")
+	switch strings.ToUpper(key) {
+	case "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+		return true
+	}
+	return false
 }
 
 // exitCode waits up to 20s for the process to exit and returns its code.
@@ -316,11 +327,54 @@ func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 	}
 }
 
+// A proxy set in the environment carries the Plex requests: the fake Plex
+// answers as the proxy for a host that does not resolve.
+func TestRun_sends_plex_requests_through_the_environment_proxy(t *testing.T) {
+	var proxied atomic.Bool
+	f := &fakeStartPlex{}
+	f.good.Store(true)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Host == "plex.invalid:32400" {
+			proxied.Store(true)
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	p := startExporter(t, map[string]string{
+		"PLEX_URL": "http://plex.invalid:32400", "PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t),
+		"HTTP_PROXY": ts.URL,
+	})
+	p.waitMetrics(t, "plex_http_reachable 1 through the proxy", plexUp)
+	if !proxied.Load() {
+		t.Error("the proxy saw no request for PLEX_URL's host")
+	}
+	if code := p.stop(t); code != 0 {
+		t.Errorf("exit code after SIGTERM = %d, want 0", code)
+	}
+}
+
 func TestRun_exits_on_settings_the_user_must_fix(t *testing.T) {
 	t.Run("unset PLEX_URL", func(t *testing.T) {
 		p := startExporter(t, map[string]string{"PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t)})
 		if code := p.exitCode(t); code == 0 {
 			t.Errorf("exit code = 0, want non-zero")
+		}
+	})
+	t.Run("malformed HTTPS_PROXY", func(t *testing.T) {
+		const value = "proxy-secret-host:3128"
+		p := startExporter(t, map[string]string{
+			"PLEX_URL": "http://plex.invalid:32400", "PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t),
+			"HTTPS_PROXY": value,
+		})
+		if code := p.exitCode(t); code == 0 {
+			t.Errorf("exit code = 0, want non-zero")
+		}
+		logs := p.stderr.String()
+		if !strings.Contains(logs, "HTTPS_PROXY") {
+			t.Errorf("log does not name HTTPS_PROXY:\n%s", logs)
+		}
+		if strings.Contains(logs, "proxy-secret-host") {
+			t.Errorf("log shows the proxy value:\n%s", logs)
 		}
 	})
 	t.Run("busy port", func(t *testing.T) {

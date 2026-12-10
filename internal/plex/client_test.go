@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,29 @@ func TestNewClient_ca_cert_pins_tls(t *testing.T) {
 	id, err := c.Identity(t.Context())
 	if err != nil || id.FriendlyName != "pinned" {
 		t.Errorf("Identity over pinned TLS = %+v, %v", id, err)
+	}
+}
+
+func TestNewClient_sends_through_the_given_proxy(t *testing.T) {
+	var host atomic.Value
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host.Store(r.URL.Host)
+		_, _ = w.Write([]byte(`{"MediaContainer":{"machineIdentifier":"m","friendlyName":"proxied"}}`))
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewClient(Options{ServerURL: "http://plex.invalid:32400", Token: masked.NewSecret("tok"), Proxy: http.ProxyURL(proxyURL)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Identity(t.Context()); err != nil {
+		t.Fatalf("Identity through the proxy: %v", err)
+	}
+	if got, _ := host.Load().(string); got != "plex.invalid:32400" {
+		t.Errorf("proxy saw host %q, want plex.invalid:32400", got)
 	}
 }
 
