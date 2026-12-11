@@ -15,10 +15,9 @@ import (
 	"github.com/cplieger/plex-exporter/internal/server"
 )
 
-// TestAlerts_rules holds alerts/promql.yaml to the registry run serves: every
-// series and label a rule reads is on the page, every alert has a firing
-// promtool case, and Released lists every alert a release has shipped, so
-// dropping a rule is a decision written here, never an accident of an edit.
+// TestAlerts_rules holds alerts/promql.yaml to the registry run serves through
+// alertrules.CheckPromQL. Released makes dropping a rule a decision written
+// here, never an accident of an edit.
 func TestAlerts_rules(t *testing.T) {
 	alertrules.CheckPromQL(t, "alerts", alertrules.PromQL{
 		Build: func(t testing.TB, _ alertrules.ConditionRead) *measure.Registry {
