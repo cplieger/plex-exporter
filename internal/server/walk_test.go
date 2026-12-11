@@ -83,8 +83,8 @@ func TestWalkPass_unconfirmed_history_withholds_watch_figures(t *testing.T) {
 	srv.walkPass(t.Context(), false)
 
 	for st, want := range map[string]float64{"complete": 0, "unconfirmed": 1} {
-		if v, _ := valueOf(t, srv, metrics.DescHistoryReadStatus, map[string]string{"status": st}); v != want {
-			t.Errorf("history_read_status{status=%q} = %v, want %v", st, v, want)
+		if v, ok := valueOf(t, srv, metrics.DescHistoryReadStatus, map[string]string{"status": st}); !ok || v != want {
+			t.Errorf("history_read_status{status=%q} = %v (present %v), want %v", st, v, ok, want)
 		}
 	}
 	if got := series(t, srv, metrics.DescHistoryLastSuccess); len(got) != 0 {
@@ -95,8 +95,8 @@ func TestWalkPass_unconfirmed_history_withholds_watch_figures(t *testing.T) {
 			t.Errorf("%s after an unconfirmed history read = %v, want none", d.Name, got)
 		}
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != 0 {
-		t.Errorf("watch_age_complete = %v, want 0", v)
+	if v, ok := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); !ok || v != 0 {
+		t.Errorf("watch_age_complete = %v (present %v), want 0", v, ok)
 	}
 	if v, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("1", "rating_key", "11")); !ok || v != 900 {
 		t.Errorf("top item 11 bytes = %v (present %v), want 900", v, ok)
@@ -119,7 +119,10 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	srv := newWalkServer(t, fp, movies, other)
 	bootstrap(t, srv, history.StatusUnconfirmed)
 	srv.walkPass(t.Context(), false)
-	before, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080"))
+	before, ok := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080"))
+	if !ok {
+		t.Fatal("Setup: no 1080 bytes series after the first walk")
+	}
 
 	fp.do(func(f *fakePlex) { f.failLib["1"] = true })
 	srv.walkPass(t.Context(), false)
@@ -129,8 +132,8 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	if srv.History.Visit(602, 0) == 0 {
 		t.Error("Visit(602, 0) = 0 after a pass where its library failed, want its play kept")
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWalkComplete, nil); v != 0 {
-		t.Errorf("walk_complete = %v after a failed library, want 0", v)
+	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 0 {
+		t.Errorf("walk_complete = %v (present %v) after a failed library, want 0", v, ok)
 	}
 
 	// A new item lands in library 1, already read this pass, and is played
@@ -176,8 +179,8 @@ func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *tes
 		if _, ok := valueOf(t, srv, metrics.DescTopItemLastPlayed, libMatch("1")); ok {
 			t.Errorf("%s: last-played series present, want absent", when)
 		}
-		if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != 0 {
-			t.Errorf("%s: watch_age_complete = %v, want 0", when, v)
+		if v, ok := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); !ok || v != 0 {
+			t.Errorf("%s: watch_age_complete = %v (present %v), want 0", when, v, ok)
 		}
 	}
 
@@ -250,8 +253,8 @@ func TestWalkPass_unmatched_history_rows_without_libraries_read_incomplete(t *te
 			srv.History = history.New(tc.history, noPace{})
 			bootstrap(t, srv, history.StatusComplete)
 			srv.walkPass(t.Context(), false)
-			if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != tc.want {
-				t.Errorf("watch_age_complete with no libraries = %v, want %v", v, tc.want)
+			if v, ok := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); !ok || v != tc.want {
+				t.Errorf("watch_age_complete with no libraries = %v (present %v), want %v", v, ok, tc.want)
 			}
 		})
 	}
@@ -267,8 +270,8 @@ func TestWalkPass_unmatched_history_rows_hide_watch_completeness(t *testing.T) {
 	if v, _ := valueOf(t, srv, metrics.DescHistoryUnmatched, nil); v != 2 {
 		t.Errorf("history_unmatched_rows = %v, want 2", v)
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != 0 {
-		t.Errorf("watch_age_complete = %v with unmatched rows, want 0", v)
+	if v, ok := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); !ok || v != 0 {
+		t.Errorf("watch_age_complete = %v (present %v) with unmatched rows, want 0", v, ok)
 	}
 	// An unmatched row may be a play of any item, so no item may read as
 	// never played and no watch-age figure may publish.
@@ -296,8 +299,8 @@ func TestWalkPass_deleted_item_history_rows_are_counted_apart(t *testing.T) {
 	srv := newWalkServer(t, fp, movies)
 	bootstrap(t, srv, history.StatusUnconfirmed)
 	srv.walkPass(t.Context(), false)
-	if v, _ := valueOf(t, srv, metrics.DescHistoryUnmatched, nil); v != 0 {
-		t.Errorf("history_unmatched_rows = %v, want 0: a row without an item key is a deleted item", v)
+	if v, ok := valueOf(t, srv, metrics.DescHistoryUnmatched, nil); !ok || v != 0 {
+		t.Errorf("history_unmatched_rows = %v (present %v), want 0: a row without an item key is a deleted item", v, ok)
 	}
 	if v, _ := valueOf(t, srv, metrics.DescHistoryDeleted, nil); v != 4 {
 		t.Errorf("history_deleted_item_rows = %v, want 4", v)
@@ -334,8 +337,8 @@ func TestWalkPass_byte_total_overflow_keeps_the_last_figures(t *testing.T) {
 	if _, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("1", "rating_key", "20")); ok {
 		t.Error("an item from the overflowing walk is published, want none")
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWalkComplete, nil); v != 0 {
-		t.Errorf("walk_complete = %v after an overflowing walk, want 0", v)
+	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 0 {
+		t.Errorf("walk_complete = %v (present %v) after an overflowing walk, want 0", v, ok)
 	}
 }
 
@@ -449,8 +452,8 @@ func TestWalkPass_skips_libraries_past_the_limit(t *testing.T) {
 	if n := len(series(t, srv, metrics.DescWalkable)); n != maxWalkedLibraries {
 		t.Errorf("walkable series = %d, want %d", n, maxWalkedLibraries)
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWalkComplete, nil); v != 0 {
-		t.Errorf("walk_complete = %v with skipped libraries, want 0", v)
+	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 0 {
+		t.Errorf("walk_complete = %v (present %v) with skipped libraries, want 0", v, ok)
 	}
 }
 
@@ -511,8 +514,8 @@ func TestWalkPass_row_repeated_across_pages_fails_the_walk(t *testing.T) {
 	if v, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); v != 632260 {
 		t.Errorf("1080 bytes after the repeated row = %v, want the previous 632260", v)
 	}
-	if v, _ := valueOf(t, srv, metrics.DescWalkComplete, nil); v != 0 {
-		t.Errorf("walk_complete = %v after the repeated row, want 0", v)
+	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 0 {
+		t.Errorf("walk_complete = %v (present %v) after the repeated row, want 0", v, ok)
 	}
 	if n := srv.ErrorCounts["library_walk"]; n != 1 {
 		t.Errorf("library_walk errors = %v, want 1", n)

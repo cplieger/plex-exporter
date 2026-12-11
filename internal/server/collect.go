@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
@@ -37,8 +37,12 @@ func newCollector(collect func(*emitter)) *measure.Collector {
 		descs[d] = md
 		declared = append(declared, md)
 	}
-	return measure.NewCollector(func(_ context.Context, e *measure.Emitter) {
+	return measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
 		collect(&emitter{e: e, descs: descs})
+		// collect reads only memory. A failed Plex read is reported by the
+		// gauges this run emits; an error would serve the last good run, so
+		// plex_http_reachable would stay 1 and PlexExporterAPIUnreachable never fire.
+		return nil
 	}, declared...)
 }
 
