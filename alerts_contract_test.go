@@ -1,53 +1,52 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/apptest/alertrules"
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plex-exporter/internal/server"
 )
 
-// releasedAlerts maps every alert name a release has shipped to "" while
-// alerts/promql.yaml still holds it, or to why it was removed. Dropping a
-// rule is then a decision written here, never an accident of an edit.
-var releasedAlerts = map[string]string{
-	"PlexExporterTargetDown":            "",
-	"PlexExporterTargetAbsent":          "",
-	"PlexExporterAPIUnreachable":        "",
-	"PlexExporterSessionPollFailing":    "",
-	"PlexExporterRouteReadErrors":       "",
-	"PlexExporterCollectionErrors":      "",
-	"PlexExporterLibraryItemsCollapsed": "",
-	"PlexExporterLibraryWalkStale":      "",
-	"PlexExporterLibraryScanOverdue":    "",
-	"PlexExporterScanScheduleUnknown":   "",
-	"PlexExporterSessionMapFull":        "",
-	"PlexExporterRefreshIncomplete":     "",
-	"PlexExporterFatalError":            "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",
+// TestAlerts_rules holds alerts/promql.yaml to the registry run serves through
+// alertrules.CheckPromQL. Released makes dropping a rule a decision written
+// here, never an accident of an edit.
+func TestAlerts_rules(t *testing.T) {
+	alertrules.CheckPromQL(t, "alerts", alertrules.PromQL{
+		Build: func(t testing.TB, _ alertrules.ConditionRead) *measure.Registry {
+			return testRegistry(t)
+		},
+		Released: map[string]string{
+			"PlexExporterTargetDown":            "",
+			"PlexExporterTargetAbsent":          "",
+			"PlexExporterAPIUnreachable":        "",
+			"PlexExporterSessionPollFailing":    "",
+			"PlexExporterRouteReadErrors":       "",
+			"PlexExporterCollectionErrors":      "",
+			"PlexExporterLibraryItemsCollapsed": "",
+			"PlexExporterLibraryWalkStale":      "",
+			"PlexExporterLibraryScanOverdue":    "",
+			"PlexExporterScanScheduleUnknown":   "",
+			"PlexExporterSessionMapFull":        "",
+			"PlexExporterRefreshIncomplete":     "",
+			"PlexExporterFatalError":            "removed: a refused start keeps the exporter running, so PlexExporterAPIUnreachable reports it",
+		},
+	})
 }
-
-var alertLine = regexp.MustCompile(`(?m)^\s*- alert: (\S+)$`)
 
 // ruleExprs returns each alert's expression in a PromQL rule file.
 func ruleExprs(t *testing.T, path string) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("Setup: read %s: %v", path, err)
-	}
 	out := map[string]string{}
-	for _, block := range strings.Split(string(raw), "- alert: ")[1:] {
-		name, rest, _ := strings.Cut(block, "\n")
-		_, expr, _ := strings.Cut(rest, "expr:")
-		expr, _, _ = strings.Cut(expr, "for:")
-		out[strings.TrimSpace(name)] = strings.TrimPrefix(strings.TrimSpace(expr), ">")
+	for _, r := range alertrules.Load(t, path) {
+		out[r.Alert] = r.Expr
 	}
 	return out
 }
@@ -68,70 +67,14 @@ func TestAlerts_one_rule_file(t *testing.T) {
 	}
 }
 
-func TestAlerts_released_names_are_kept_or_removed_on_purpose(t *testing.T) {
-	shipped := ruleExprs(t, "alerts/promql.yaml")
-	for name := range shipped {
-		if why, ok := releasedAlerts[name]; !ok {
-			t.Errorf("%s is not in releasedAlerts; add it as kept", name)
-		} else if why != "" {
-			t.Errorf("%s is listed as %q but alerts/promql.yaml still holds it", name, why)
-		}
-	}
-	for name, why := range releasedAlerts {
-		if _, ok := shipped[name]; why == "" && !ok {
-			t.Errorf("%s was released and is gone from alerts/promql.yaml; list why in releasedAlerts", name)
-		}
-	}
-	files, err := filepath.Glob("alerts/*.yaml")
-	if err != nil {
-		t.Fatalf("Setup: glob: %v", err)
-	}
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("Setup: read %s: %v", f, err)
-		}
-		for _, m := range alertLine.FindAllStringSubmatch(string(raw), -1) {
-			if why := releasedAlerts[m[1]]; why != "" {
-				t.Errorf("%s defines %s, which is %s", f, m[1], why)
-			}
-		}
-	}
-}
-
-// publishedFamilies returns every family the exporter's /metrics page can
-// carry, read from the registry run serves.
-func publishedFamilies(t *testing.T) []string {
+// testRegistry is the registry run serves, over a client that is never called.
+func testRegistry(t testing.TB) *measure.Registry {
 	t.Helper()
 	client, err := plex.NewClient(plex.Options{ServerURL: "http://192.0.2.1:32400", Token: masked.NewSecret("test-token")})
 	if err != nil {
 		t.Fatalf("Setup: plex client: %v", err)
 	}
-	fams, err := newRegistry(server.New(client)).Gather(t.Context())
-	if err != nil {
-		t.Fatalf("Setup: gather: %v", err)
-	}
-	names := make([]string, 0, len(fams))
-	for _, f := range fams {
-		names = append(names, f.Name)
-	}
-	return names
-}
-
-// A rule that reads a series the exporter no longer publishes goes silent
-// without an error, so every metric a rule reads must be one it serves.
-func TestAlerts_rules_read_only_published_series(t *testing.T) {
-	published := publishedFamilies(t)
-	if !slices.Contains(published, "process_start_time_seconds") {
-		t.Fatalf("Setup: process_start_time_seconds missing from %v", published)
-	}
-	for name, expr := range ruleExprs(t, "alerts/promql.yaml") {
-		for _, m := range promqlMetrics(expr) {
-			if m != "up" && !slices.Contains(published, m) {
-				t.Errorf("%s reads %s, which the exporter does not publish", name, m)
-			}
-		}
-	}
+	return newRegistry(server.New(client))
 }
 
 var typeSelector = regexp.MustCompile(`type(=~|!~)"([^"]*)"`)
