@@ -138,6 +138,21 @@ func labelSet(s string) []string {
 	return out
 }
 
+// publishedFamilies returns every family the exporter's /metrics page can
+// carry, read from the registry run serves.
+func publishedFamilies(t *testing.T) []string {
+	t.Helper()
+	fams, err := testRegistry(t).Gather(t.Context())
+	if err != nil {
+		t.Fatalf("Setup: gather: %v", err)
+	}
+	names := make([]string, 0, len(fams))
+	for _, f := range fams {
+		names = append(names, f.Name)
+	}
+	return names
+}
+
 func TestDashboard_queries_name_served_metrics(t *testing.T) {
 	served := map[string]bool{}
 	for _, name := range publishedFamilies(t) {
