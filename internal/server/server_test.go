@@ -1027,7 +1027,7 @@ func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 		t.Errorf("INFO refresh recovered logged %d times, want 1", got)
 	}
 	if v, ok := logs.Attr("refresh recovered", "failed_for"); !ok || v.Kind() != slog.KindDuration {
-		t.Errorf("refresh recovered failed_for = %v (present %t), want a duration", v, ok)
+		t.Errorf("refresh recovered failed_for = %v (present %v), want a duration", v, ok)
 	}
 	if got, _ := valueOf(t, srv, metrics.DescHTTPReachable, nil); got != 1 {
 		t.Errorf("plex_http_reachable = %v after recovery, want 1", got)
@@ -1050,8 +1050,8 @@ func TestStartDegraded_seeds_the_outage(t *testing.T) {
 		t.Fatal("Setup: Refresh() error = nil against a server answering 401")
 	}
 	srv.StartDegraded(err)
-	if got, _ := valueOf(t, srv, metrics.DescHTTPReachable, nil); got != 0 {
-		t.Errorf("plex_http_reachable = %v after a degraded start, want 0", got)
+	if got, ok := valueOf(t, srv, metrics.DescHTTPReachable, nil); !ok || got != 0 {
+		t.Errorf("plex_http_reachable = %v (present %v) after a degraded start, want 0", got, ok)
 	}
 	srv.refreshTick(t.Context())
 	if logs.Contains("refresh failed") {
