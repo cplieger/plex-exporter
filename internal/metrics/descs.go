@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/measure/v2"
+	"github.com/cplieger/go/measure/v3"
 )
 
 // Order matters for the Prometheus wire contract; do not re-order.

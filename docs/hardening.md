@@ -39,10 +39,12 @@ The image is one static Go binary on `gcr.io/distroless/static-debian13:nonroot`
 | golang | [Go](https://hub.docker.com/_/golang) |
 | gcr.io/distroless/static | [Distroless](https://github.com/GoogleContainerTools/distroless) |
 | github.com/cplieger/plexapi/v4 | [GitHub](https://github.com/cplieger/plexapi) |
-| github.com/cplieger/go/httpserver | [GitHub](https://github.com/cplieger/go/tree/main/httpserver) |
+| github.com/cplieger/go/httpserver/v3 | [GitHub](https://github.com/cplieger/go/tree/main/httpserver) |
+| github.com/cplieger/go/httpclient/v2 | [GitHub](https://github.com/cplieger/go/tree/main/httpclient) |
 | github.com/cplieger/go/health/v2 | [GitHub](https://github.com/cplieger/go/tree/main/health) |
-| github.com/cplieger/go/measure/v2 | [GitHub](https://github.com/cplieger/go/tree/main/measure) |
-| github.com/cplieger/go/envx | [GitHub](https://github.com/cplieger/go/tree/main/envx) |
+| github.com/cplieger/go/measure/v3 | [GitHub](https://github.com/cplieger/go/tree/main/measure) |
+| github.com/cplieger/go/envx/v3 | [GitHub](https://github.com/cplieger/go/tree/main/envx) |
+| github.com/cplieger/go/masked | [GitHub](https://github.com/cplieger/go/tree/main/masked) |
 | github.com/cplieger/go/slogx | [GitHub](https://github.com/cplieger/go/tree/main/slogx) |
 | github.com/cplieger/go/textsafe | [GitHub](https://github.com/cplieger/go/tree/main/textsafe) |
 | golang.org/x/sync | [golang.org/x](https://pkg.go.dev/golang.org/x/sync) |
