@@ -13,16 +13,16 @@ on:
     paths-ignore:
       - go.mod
       - go.sum
-      - '**/go.mod'
-      - '**/go.sum'
+      - "**/go.mod"
+      - "**/go.sum"
       - package.json
       - package-lock.json
-      - '**/package.json'
-      - '**/package-lock.json'
+      - "**/package.json"
+      - "**/package-lock.json"
       - jsr.json
-      - '**/jsr.json'
+      - "**/jsr.json"
       - Dockerfile
-      - '**/Dockerfile'
+      - "**/Dockerfile"
   workflow_dispatch:
 
 permissions:
