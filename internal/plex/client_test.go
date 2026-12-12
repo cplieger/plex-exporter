@@ -55,6 +55,38 @@ func TestNewClient_ca_cert_path_missing_file_errors(t *testing.T) {
 	}
 }
 
+// TestNewClient_ca_read_error_never_quotes_the_path pins that a failed CA
+// read names the setting and a reason but never the path: a miswired
+// Compose entry can put the token where the path belongs. The too-large
+// fixture is sized from the documented 1 MB limit, not the constant.
+func TestNewClient_ca_read_error_never_quotes_the_path(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "plex-token-a1b2c3-bundle.pem")
+	if err := os.WriteFile(big, make([]byte, 1_000_001), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ path, reason string }{
+		"missing":   {filepath.Join(dir, "plex-token-a1b2c3.pem"), "no such file or directory"},
+		"directory": {dir, "not a regular file"},
+		"too large": {big, "too large"},
+		"relative":  {"plex-token-a1b2c3.pem", "not absolute"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewClient(Options{ServerURL: "https://plex:32400", Token: masked.NewSecret("tok"), CACertPath: tc.path})
+			if err == nil {
+				t.Fatalf("CA path %s accepted", name)
+			}
+			got := err.Error()
+			if !strings.HasPrefix(got, "cannot read PLEX_CA_CERT_PATH: ") || !strings.Contains(got, tc.reason) {
+				t.Errorf("error %q should name PLEX_CA_CERT_PATH and the reason %q", got, tc.reason)
+			}
+			if strings.Contains(got, "plex-token-a1b2c3") || strings.Contains(got, dir) {
+				t.Errorf("error %q quotes the path", got)
+			}
+		})
+	}
+}
+
 func TestNewClient_ca_cert_path_invalid_pem_errors(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "junk.pem")
 	if err := os.WriteFile(p, []byte("not a pem"), 0o600); err != nil {

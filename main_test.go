@@ -377,6 +377,24 @@ func TestRun_exits_on_settings_the_user_must_fix(t *testing.T) {
 			t.Errorf("log shows the proxy value:\n%s", logs)
 		}
 	})
+	t.Run("unreadable PLEX_CA_CERT_PATH", func(t *testing.T) {
+		p := startExporter(t, map[string]string{
+			"PLEX_URL": "https://plex.invalid:32400/?X-Plex-Token=url-token-9f2e", "PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t),
+			"PLEX_CA_CERT_PATH": "/run/secrets/plex-token-a1b2c3.pem",
+		})
+		if code := p.exitCode(t); code == 0 {
+			t.Errorf("exit code = 0, want non-zero")
+		}
+		logs := p.stderr.String()
+		if !strings.Contains(logs, "PLEX_CA_CERT_PATH") {
+			t.Errorf("log does not name PLEX_CA_CERT_PATH:\n%s", logs)
+		}
+		for _, secret := range []string{"plex-token-a1b2c3", "url-token-9f2e"} {
+			if strings.Contains(logs, secret) {
+				t.Errorf("log shows %q from a setting's value:\n%s", secret, logs)
+			}
+		}
+	})
 	t.Run("busy port", func(t *testing.T) {
 		f := &fakeStartPlex{}
 		f.good.Store(true)
