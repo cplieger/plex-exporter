@@ -3,7 +3,7 @@ module github.com/cplieger/plex-exporter
 go 1.27.5
 
 require (
-	github.com/cplieger/go/apptest v1.0.0-dev.7
+	github.com/cplieger/go/apptest v1.0.0-dev.8
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.12
 	github.com/cplieger/go/health/v2 v2.1.0-dev.5
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5
