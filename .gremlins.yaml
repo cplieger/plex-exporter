@@ -56,16 +56,16 @@ unleash:
     - '(^|/)doc\.go$'
     - '(^|/)types\.go$'
     - '(^|/)interfaces\.go$'
-    - '(^|/)descs\.go$'          # prometheus descriptor declarations
+    - '(^|/)descs\.go$' # prometheus descriptor declarations
 
     # Test helpers that ship as production code but are imported only from _test.go
-    - '(^|/)testsupport/'
-    - '(^|/)testcerts/'
-    - '(^|/)authtest/'          # cplieger/auth's test-helper subpackage
-    - '(^|/)accesstest/'        # cplieger/access's test-helper subpackage
+    - "(^|/)testsupport/"
+    - "(^|/)testcerts/"
+    - "(^|/)authtest/" # cplieger/auth's test-helper subpackage
+    - "(^|/)accesstest/" # cplieger/access's test-helper subpackage
 
     # Build-time codegen tools
-    - '(^|/)cmd/wire-codegen/'
+    - "(^|/)cmd/wire-codegen/"
 
     # Platform-specific stubs (single-line returns; every mutation equivalent),
     # such as hub/shell_signal_unix.go.
