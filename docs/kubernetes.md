@@ -4,13 +4,16 @@ This page covers health probes, a sidecar setup, the labels the Prometheus Opera
 
 ## Probes
 
-These probes are a starting point. The liveness probe asks `GET /healthz` and the readiness probe asks `GET /readyz`. Both pass while the exporter serves and fail while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps both verdicts in memory. Plex being unreachable never fails them.
+These probes are a starting point. The liveness probe asks `GET /healthz` and the readiness probe asks `GET /readyz`. The kubelet sends the pod's IP address as the `Host` by default, which `ALLOWED_HOSTS` does not list, so each probe sets `Host` to a listed name, here `plex-exporter`. Both pass while the exporter serves and fail while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps both verdicts in memory. Plex being unreachable never fails them.
 
 ```yaml
     livenessProbe:
       httpGet:
         path: /healthz
         port: 9594
+        httpHeaders:
+          - name: Host
+            value: plex-exporter
       initialDelaySeconds: 0
       periodSeconds: 30
       timeoutSeconds: 5
@@ -19,6 +22,9 @@ These probes are a starting point. The liveness probe asks `GET /healthz` and th
       httpGet:
         path: /readyz
         port: 9594
+        httpHeaders:
+          - name: Host
+            value: plex-exporter
       initialDelaySeconds: 0
       periodSeconds: 30
       timeoutSeconds: 5

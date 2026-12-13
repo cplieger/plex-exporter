@@ -39,21 +39,23 @@ services:
     container_name: plex-exporter
     restart: unless-stopped
 
-    # Set both values in a .env file next to this one before the first start.
+    # Set these values in a .env file next to this one before the first start.
     environment:
       - PLEX_URL  # the address you open Plex at from another device, such as http://192.0.2.10:32400
       - PLEX_TOKEN  # your Plex admin token, found with Plex's guide "Finding an authentication token"
+      - ALLOWED_HOSTS  # the name or address your scraper and prober reach this port at, such as 192.0.2.20
 
     ports:
       - "9594:9594"
 ```
 
 1. Sign in to Plex Web as the server's owner and find your token with Plex's guide, [Finding an authentication token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
-2. Next to `compose.yaml`, create a file named `.env` with these two lines. Put in your token and the address you open Plex at from another device on your network, not `localhost`.
+2. Next to `compose.yaml`, create a file named `.env` with these three lines. Put in your token, the address you open Plex at from another device on your network (not `localhost`), and your Docker host's address, which Prometheus scrapes in step 4.
 
    ```text
    PLEX_URL=http://192.0.2.10:32400
    PLEX_TOKEN=your-plex-token
+   ALLOWED_HOSTS=192.0.2.20
    ```
 
    Use `http://plex:32400` only when your Plex container is named `plex` and shares a Docker network with this one.
@@ -89,7 +91,7 @@ Every setting is an environment variable, read once at start. Run `docker compos
 | `PLEX_TOKEN` | The admin token of your Plex server. Leave it out when `PLEX_TOKEN_FILE` is set | required |
 | `PLEX_TOKEN_FILE` | Path to a file holding the token, such as a Docker secret. It takes precedence over `PLEX_TOKEN` and keeps the token out of `docker inspect` | _(unset)_ |
 | `LISTEN_ADDR` | Address and port the metrics server listens on | `:9594` |
-| `ALLOWED_HOSTS` | Comma-separated `Host` names or IPs to serve, such as `plex-exporter,192.0.2.10`. Unset serves every `Host`. A request from the container itself is always served | _(unset)_ |
+| `ALLOWED_HOSTS` | Comma-separated names or IP addresses that your scraper and health prober put in their URL, such as `plex-exporter,192.0.2.20`. A port after the name needs no entry of its own. Any other `Host` gets `403`, so unset, only a request from the container itself, such as the Docker health check, is answered. An entry with a scheme, path or CIDR prefix stops the start | _(unset)_ |
 | `PLEX_CA_CERT_PATH` | Absolute path inside the container to the PEM file of the CA that signed your Plex certificate, at most 1 MB. TLS verification stays on | _(unset)_ |
 | `HTTPS_PROXY` | Proxy for an `https://` `PLEX_URL`, written as an `http://` or `https://` address such as `http://proxy:3128` | _(unset)_ |
 | `HTTP_PROXY` | Proxy for an `http://` `PLEX_URL`, in the same form | _(unset)_ |
@@ -125,13 +127,14 @@ The exporter only connects out, to the Plex server you configure, through the pr
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
+The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, when an `ALLOWED_HOSTS` entry is not a bare name or address, or when the listen address cannot be bound. Docker then restarts it.
 
 Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout or a 5xx, leaves it running and healthy, with the `plex_http_reachable` metric at `0`. It retries every 5 seconds.
 
 - The log shows `cannot connect to plex server` with `401 Unauthorized`. The token is wrong or revoked, so find it again with step 1 of the quick start.
 - The log shows `initial plex connection failed; starting in degraded state`. The exporter cannot reach `PLEX_URL` yet, so try that address from another device.
 - Host CPU, memory and `plex_transmit_bytes_total` are missing. They need Plex Pass, and appear once Plex has answered for them.
+- A scrape or a health probe gets `403` with `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent. Add that name or address to `ALLOWED_HOSTS`.
 - A library's item count lags after a large scan, because counts are read every 15 minutes.
 
 ## Monitoring

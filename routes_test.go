@@ -146,26 +146,53 @@ func TestReadyzHandler(t *testing.T) {
 }
 
 func TestAllowedHosts(t *testing.T) {
-	t.Setenv("ALLOWED_HOSTS", "")
-	if got := allowedHosts(); slices.ContainsFunc(got, func(h string) bool { return strings.TrimSpace(h) != "" }) {
-		t.Errorf("unset ALLOWED_HOSTS = %q, want no entry", got)
-	}
-	t.Setenv("ALLOWED_HOSTS", "plex-exporter, scrape.example")
-	if got := allowedHosts(); len(got) != 2 {
-		t.Errorf("ALLOWED_HOSTS = %q, want two entries", got)
-	}
-	addr := serveOps(t, true)
-	if status, _, _ := request(t, http.MethodGet, addr, "/healthz", "anything.example"); status != http.StatusOK {
-		t.Errorf("an unset ALLOWED_HOSTS refused a foreign Host: %d, want every Host served", status)
-	}
-	addr = serveOps(t, true, "plex-exporter")
-	for host, want := range map[string]int{"plex-exporter": http.StatusOK, "attacker.example": http.StatusForbidden} {
-		status, _, body := request(t, http.MethodGet, addr, "/metrics", host)
-		if status != want {
-			t.Errorf("Host %q = %d, want %d", host, status, want)
+	t.Run("the setting splits on commas", func(t *testing.T) {
+		t.Setenv("ALLOWED_HOSTS", "")
+		if got := allowedHosts(); slices.ContainsFunc(got, func(h string) bool { return strings.TrimSpace(h) != "" }) {
+			t.Errorf("unset ALLOWED_HOSTS = %q, want no entry", got)
 		}
-		if want == http.StatusForbidden && !strings.Contains(body, "host_not_allowed") {
-			t.Errorf("refusal body %q lacks the host_not_allowed code", body)
+		t.Setenv("ALLOWED_HOSTS", "plex-exporter, scrape.example")
+		if got := allowedHosts(); len(got) != 2 {
+			t.Errorf("ALLOWED_HOSTS = %q, want two entries", got)
 		}
+	})
+	t.Run("unset serves only this host's own requests", func(t *testing.T) {
+		addr := serveOps(t, true)
+		if status, _, _ := request(t, http.MethodGet, addr, "/healthz", ""); status != http.StatusOK {
+			t.Errorf("a loopback request with an unset ALLOWED_HOSTS = %d, want 200", status)
+		}
+		wantRefused(t, addr, "plex-exporter")
+	})
+	t.Run("a listed name or address is served on any port", func(t *testing.T) {
+		addr := serveOps(t, true, "plex-exporter", "192.0.2.10")
+		for _, host := range []string{"plex-exporter", "plex-exporter:9594", "192.0.2.10:9594"} {
+			if status, _, _ := request(t, http.MethodGet, addr, "/metrics", host); status != http.StatusOK {
+				t.Errorf("Host %q = %d, want 200", host, status)
+			}
+		}
+		wantRefused(t, addr, "attacker.example")
+	})
+	t.Run("an entry no Host can match stops the start", func(t *testing.T) {
+		_, err := httpserver.ListenOps(t.Context(), httpserver.OpsConfig{
+			Metrics:      http.NotFoundHandler(),
+			Healthz:      healthzHandler(fixedSignal(true)),
+			Readyz:       readyzHandler(fixedSignal(true)),
+			Addr:         "127.0.0.1:0",
+			HostsSetting: "ALLOWED_HOSTS",
+			Hosts:        []string{"plex-exporter", "http://plex-exporter:9594"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "ALLOWED_HOSTS") || !strings.Contains(err.Error(), "entry 2") {
+			t.Errorf("ListenOps = %v, want an error naming ALLOWED_HOSTS and entry 2", err)
+		}
+	})
+}
+
+// wantRefused asks /metrics with host and wants the 403 host_not_allowed
+// refusal.
+func wantRefused(t *testing.T, addr, host string) {
+	t.Helper()
+	status, _, body := request(t, http.MethodGet, addr, "/metrics", host)
+	if status != http.StatusForbidden || !strings.Contains(body, "host_not_allowed") {
+		t.Errorf("Host %q = %d %q, want 403 host_not_allowed", host, status, body)
 	}
 }

@@ -57,7 +57,8 @@ func listenAddr() string {
 	return httpserver.ListenAddr(envx.String("LISTEN_ADDR"), ":9594")
 }
 
-// allowedHosts is ALLOWED_HOSTS' entries. Empty checks no Host.
+// allowedHosts is ALLOWED_HOSTS' entries; OpsConfig.Hosts owns which Host
+// they and an empty list admit.
 func allowedHosts() []string {
 	return strings.Split(envx.String("ALLOWED_HOSTS"), ",")
 }

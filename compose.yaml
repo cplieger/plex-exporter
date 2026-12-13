@@ -5,10 +5,11 @@ services:
     container_name: plex-exporter
     restart: unless-stopped
 
-    # Set both values in a .env file next to this one before the first start.
+    # Set these values in a .env file next to this one before the first start.
     environment:
       - PLEX_URL  # the address you open Plex at from another device, such as http://192.0.2.10:32400
       - PLEX_TOKEN  # your Plex admin token, found with Plex's guide "Finding an authentication token"
+      - ALLOWED_HOSTS  # the name or address your scraper and prober reach this port at, such as 192.0.2.20
 
     ports:
       - "9594:9594"
