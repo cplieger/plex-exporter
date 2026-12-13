@@ -1,12 +1,19 @@
 # Running on Kubernetes
 
-This page covers health probes, a sidecar setup, the labels the Prometheus Operator adds and dashboard delivery for running plex-exporter on Kubernetes. It is for readers who deploy it with manifests, Helm, Flux or Terraform.
+This page covers health probes and the hosts the metrics port answers, a sidecar setup, the labels the Prometheus Operator adds and dashboard delivery for running plex-exporter on Kubernetes. It is for readers who deploy it with manifests, Helm, Flux or Terraform.
 
 ## Probes
 
-These probes are a starting point. The liveness probe asks `GET /healthz` and the readiness probe asks `GET /readyz`. Both pass while the exporter serves and fail while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps both verdicts in memory. Plex being unreachable never fails them.
+These probes are a starting point. The liveness probe asks `GET /healthz` and the readiness probe asks `GET /readyz`. A ServiceMonitor scrapes each pod at the pod's own IP address, which is the `Host` it sends, and the kubelet probes send the same pod IP. The `env` below lists that IP in `ALLOWED_HOSTS` through the downward API, since Kubernetes expands `$(POD_IP)` from the entry before it, and keeps `plex-exporter` for a scraper that dials the Service by name. Both probes pass while the exporter serves and fail while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps both verdicts in memory. Plex being unreachable never fails them.
 
 ```yaml
+    env:
+      - name: POD_IP
+        valueFrom:
+          fieldRef:
+            fieldPath: status.podIP
+      - name: ALLOWED_HOSTS
+        value: "plex-exporter,$(POD_IP)"
     livenessProbe:
       httpGet:
         path: /healthz

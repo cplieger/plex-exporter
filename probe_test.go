@@ -18,7 +18,7 @@ func TestProbeHealth_passes_only_a_serving_listener(t *testing.T) {
 		{"not serving", false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := probeHealth(io.Discard, serveOps(t, fixedSignal(tc.serving)), 2*time.Second); got != tc.want {
+			if got := probeHealth(io.Discard, serveOps(t, fixedSignal(tc.serving), withHosts(t, "", io.Discard)), 2*time.Second); got != tc.want {
 				t.Errorf("probeHealth = %d, want %d", got, tc.want)
 			}
 		})

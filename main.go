@@ -57,9 +57,21 @@ func listenAddr() string {
 	return httpserver.ListenAddr(envx.String("LISTEN_ADDR"), ":9594")
 }
 
-// allowedHosts is ALLOWED_HOSTS' entries. Empty checks no Host.
-func allowedHosts() []string {
-	return strings.Split(envx.String("ALLOWED_HOSTS"), ",")
+// hostPolicy is the metrics port's Host allowlist, parsed from ALLOWED_HOSTS
+// with the ops listener's loopback exemption. An entry no Host can match is
+// dropped and logged to logger by its one-based position, never its text, which
+// can hold a credential; the other entries still apply.
+func hostPolicy(logger *slog.Logger) *httpserver.HostPolicy {
+	policy, invalid := httpserver.ParseHostList(strings.Split(envx.String("ALLOWED_HOSTS"), ","), httpserver.WithLoopbackExempt(true))
+	if len(invalid) > 0 {
+		positions := make([]int, len(invalid))
+		for i, index := range invalid {
+			positions[i] = index + 1
+		}
+		logger.Warn("ALLOWED_HOSTS entries dropped: give a bare host name or IP address, with no scheme, path or CIDR prefix",
+			"setting", "ALLOWED_HOSTS", "positions", positions)
+	}
+	return policy
 }
 
 // newRegistry builds the /metrics registry: the exporter's families, and the
@@ -114,6 +126,7 @@ func run() int {
 		return 1
 	}
 	listenAddr := listenAddr()
+	hosts := hostPolicy(slog.Default())
 
 	caCertPath := envx.String("PLEX_CA_CERT_PATH")
 	// Neither value is logged: a Plex URL copied from Plex Web can carry an
@@ -165,13 +178,12 @@ func run() int {
 	// an unreachable Plex never fails /readyz.
 	var ready atomic.Bool
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
-		Metrics:      metricsHandler(newRegistry(ps)),
-		Healthz:      healthzHandler(st),
-		Readyz:       readyzHandler(health.SignalFunc(ready.Load)),
-		Setting:      "LISTEN_ADDR",
-		Addr:         listenAddr,
-		HostsSetting: "ALLOWED_HOSTS",
-		Hosts:        allowedHosts(),
+		Metrics:    metricsHandler(newRegistry(ps)),
+		Healthz:    healthzHandler(st),
+		Readyz:     readyzHandler(health.SignalFunc(ready.Load)),
+		Setting:    "LISTEN_ADDR",
+		Addr:       listenAddr,
+		HostPolicy: func() *httpserver.HostPolicy { return hosts },
 	})
 	if err != nil {
 		slog.Error("cannot start the metrics listener", "error", err)

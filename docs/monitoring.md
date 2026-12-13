@@ -13,7 +13,7 @@ plex-exporter serves a metrics page and ships metric alert rules and a Grafana d
 
 ## Metrics
 
-The page is always on, at `/metrics` on port 9594, which `LISTEN_ADDR` changes. It has no login, so keep the port on your own network, and set `ALLOWED_HOSTS` to the names your scraper uses, because its labels carry Plex user names, device names and the titles being played. [How plex-exporter works](how-it-works.md#when-each-metric-appears) explains when each series appears. [Metrics reference](metrics.md) lists every metric and label.
+The page is always on, at `/metrics` on port 9594, which `LISTEN_ADDR` changes. It has no login, so keep the port on your own network, and set `ALLOWED_HOSTS` to the name or address your scraper reaches it at, which the page needs to answer at all, because its labels carry Plex user names, device names and the titles being played. [How plex-exporter works](how-it-works.md#when-each-metric-appears) explains when each series appears. [Metrics reference](metrics.md) lists every metric and label.
 
 ## Logs
 
@@ -134,7 +134,7 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 
 **What healthy means.** `/healthz` is healthy from the moment the exporter's metrics server listens until it starts to shut down. The exporter keeps this verdict in memory, so a read-only root filesystem never makes it unhealthy. Plex being unreachable, a rejected token included, never makes it unhealthy. That shows on `/metrics` as `plex_http_reachable` at `0` and in the log.
 
-**Hosts.** With `ALLOWED_HOSTS` set, a request whose `Host` is not listed gets `403` with the code `host_not_allowed`, and a scrape or an outside prober must use a listed name. A request from the container itself passes, so the Docker health check needs no entry. A malformed entry stops the start and names `ALLOWED_HOSTS`.
+**Hosts.** The port answers a request only when its `Host`, the name or address in the URL, is listed in `ALLOWED_HOSTS`. A port after the name needs no entry of its own. Whatever the list holds, a request made inside the container to `localhost` or `127.0.0.1`, which is what the Docker health check sends, or to the container's own address is also answered. A request inside the container to the service name, such as `http://plex-exporter:9594/metrics`, needs an entry like any other. Any other request gets `403` with the code `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent. So with `ALLOWED_HOSTS` unset, only the Docker health check and those in-container requests are answered. List the name your scraper uses, such as `plex-exporter` for the target `plex-exporter:9594`, and the address an outside prober uses, such as `192.0.2.20` for `http://192.0.2.20:9594/healthz`. A request through a published port comes from outside the container, even one to `127.0.0.1` on the Docker host, so it needs an entry too. An entry with a scheme, path or CIDR prefix, such as `http://plex-exporter`, is dropped: the start log shows `ALLOWED_HOSTS entries dropped` with the entry's position, never its text, and the other entries still apply.
 
 **Docker health.** The image checks itself every 30 seconds with `/plex-exporter health`, which asks `/healthz` on the container's loopback, or on the address `LISTEN_ADDR` names. Docker marks the container unhealthy after 3 failures, and allows 15 seconds after a start. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container.
 
@@ -146,4 +146,4 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 | Loki only | an uptime prober on `/healthz` | the same |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 
-**Probing from outside.** Check `GET http://<host>:9594/healthz` and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. A Kubernetes readiness probe asks `/readyz` instead, as [Running on Kubernetes](kubernetes.md#probes) shows.
+**Probing from outside.** Check `GET http://<host>:9594/healthz`, with `<host>` listed in `ALLOWED_HOSTS`, and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. A Kubernetes readiness probe asks `/readyz` instead, as [Running on Kubernetes](kubernetes.md#probes) shows.
