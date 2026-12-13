@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,19 +17,25 @@ type fixedSignal bool
 
 func (s fixedSignal) Healthy() bool { return bool(s) }
 
-// serveOps starts the listener run() builds, over a 127.0.0.1 port, and returns
-// its address. hosts is ALLOWED_HOSTS' entries.
-func serveOps(t *testing.T, serving fixedSignal, hosts ...string) string {
+// withHosts is hostPolicy with ALLOWED_HOSTS set to allowed, logging to log.
+func withHosts(t *testing.T, allowed string, log io.Writer) *httpserver.HostPolicy {
+	t.Helper()
+	t.Setenv("ALLOWED_HOSTS", allowed)
+	return hostPolicy(slog.New(slog.NewTextHandler(log, nil)))
+}
+
+// serveOps starts the listener run() builds, over a 127.0.0.1 port with hosts
+// as its Host allowlist, and returns its address.
+func serveOps(t *testing.T, serving fixedSignal, hosts *httpserver.HostPolicy) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
-		Metrics:      http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
-		Healthz:      healthzHandler(serving),
-		Readyz:       readyzHandler(serving),
-		Setting:      "LISTEN_ADDR",
-		Addr:         "127.0.0.1:0",
-		HostsSetting: "ALLOWED_HOSTS",
-		Hosts:        hosts,
+		Metrics:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+		Healthz:    healthzHandler(serving),
+		Readyz:     readyzHandler(serving),
+		Setting:    "LISTEN_ADDR",
+		Addr:       "127.0.0.1:0",
+		HostPolicy: func() *httpserver.HostPolicy { return hosts },
 	})
 	if err != nil {
 		cancel()
@@ -86,7 +93,7 @@ func TestHealthzHandler(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			status, header, body := request(t, tc.method, serveOps(t, fixedSignal(tc.serving)), tc.path, "")
+			status, header, body := request(t, tc.method, serveOps(t, fixedSignal(tc.serving), withHosts(t, "", io.Discard)), tc.path, "")
 			if status != tc.wantStatus {
 				t.Fatalf("%s %s = %d, want %d", tc.method, tc.path, status, tc.wantStatus)
 			}
@@ -128,7 +135,7 @@ func TestReadyzHandler(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			status, header, body := request(t, tc.method, serveOps(t, fixedSignal(tc.ready)), "/readyz", "")
+			status, header, body := request(t, tc.method, serveOps(t, fixedSignal(tc.ready), withHosts(t, "", io.Discard)), "/readyz", "")
 			if status != tc.wantStatus {
 				t.Fatalf("%s /readyz = %d, want %d", tc.method, status, tc.wantStatus)
 			}
@@ -147,24 +154,22 @@ func TestReadyzHandler(t *testing.T) {
 
 func TestAllowedHosts(t *testing.T) {
 	t.Run("the setting splits on commas", func(t *testing.T) {
-		t.Setenv("ALLOWED_HOSTS", "")
-		if got := allowedHosts(); slices.ContainsFunc(got, func(h string) bool { return strings.TrimSpace(h) != "" }) {
-			t.Errorf("unset ALLOWED_HOSTS = %q, want no entry", got)
+		if got := withHosts(t, "", io.Discard).Size(); got != 0 {
+			t.Errorf("unset ALLOWED_HOSTS lists %d hosts, want 0", got)
 		}
-		t.Setenv("ALLOWED_HOSTS", "plex-exporter, scrape.example")
-		if got := allowedHosts(); len(got) != 2 {
-			t.Errorf("ALLOWED_HOSTS = %q, want two entries", got)
+		if got := withHosts(t, "plex-exporter, scrape.example", io.Discard).Size(); got != 2 {
+			t.Errorf("ALLOWED_HOSTS lists %d hosts, want 2", got)
 		}
 	})
 	t.Run("unset serves only this host's own requests", func(t *testing.T) {
-		addr := serveOps(t, true)
+		addr := serveOps(t, true, withHosts(t, "", io.Discard))
 		if status, _, _ := request(t, http.MethodGet, addr, "/healthz", ""); status != http.StatusOK {
 			t.Errorf("a loopback request with an unset ALLOWED_HOSTS = %d, want 200", status)
 		}
 		wantRefused(t, addr, "plex-exporter")
 	})
 	t.Run("a listed name or address is served on any port", func(t *testing.T) {
-		addr := serveOps(t, true, "plex-exporter", "192.0.2.10")
+		addr := serveOps(t, true, withHosts(t, "plex-exporter,192.0.2.10", io.Discard))
 		for _, host := range []string{"plex-exporter", "plex-exporter:9594", "192.0.2.10:9594"} {
 			if status, _, _ := request(t, http.MethodGet, addr, "/metrics", host); status != http.StatusOK {
 				t.Errorf("Host %q = %d, want 200", host, status)
@@ -172,17 +177,15 @@ func TestAllowedHosts(t *testing.T) {
 		}
 		wantRefused(t, addr, "attacker.example")
 	})
-	t.Run("an entry no Host can match stops the start", func(t *testing.T) {
-		_, err := httpserver.ListenOps(t.Context(), httpserver.OpsConfig{
-			Metrics:      http.NotFoundHandler(),
-			Healthz:      healthzHandler(fixedSignal(true)),
-			Readyz:       readyzHandler(fixedSignal(true)),
-			Addr:         "127.0.0.1:0",
-			HostsSetting: "ALLOWED_HOSTS",
-			Hosts:        []string{"plex-exporter", "http://plex-exporter:9594"},
-		})
-		if err == nil || !strings.Contains(err.Error(), "ALLOWED_HOSTS") || !strings.Contains(err.Error(), "entry 2") {
-			t.Errorf("ListenOps = %v, want an error naming ALLOWED_HOSTS and entry 2", err)
+	t.Run("an entry no Host can match is dropped and logged by position", func(t *testing.T) {
+		var log strings.Builder
+		addr := serveOps(t, true, withHosts(t, "plex-exporter,http://plex-exporter:9594", &log))
+		if status, _, _ := request(t, http.MethodGet, addr, "/metrics", "plex-exporter"); status != http.StatusOK {
+			t.Errorf("Host plex-exporter beside a dropped entry = %d, want 200", status)
+		}
+		wantRefused(t, addr, "attacker.example")
+		if got := log.String(); !strings.Contains(got, "ALLOWED_HOSTS") || !strings.Contains(got, "positions=[2]") || strings.Contains(got, "http://") {
+			t.Errorf("start log = %q, want ALLOWED_HOSTS and position 2 without the entry's text", got)
 		}
 	})
 }
