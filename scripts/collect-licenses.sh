@@ -1,14 +1,21 @@
 #!/bin/sh
 # Synced from cplieger/ci/configs/collect-licenses.sh. Change it there.
-# Copy every linked Go module's license files, and the Go standard library's (under go/),
-# into the image's /usr/share/licenses tree. usage: collect-licenses.sh --name IMAGE [--out DIR] [--src DIR] [PACKAGE ...]
-# A module with no license file fails the build rather than being skipped, because a
-# missing notice is a redistribution breach and the fix is a human decision.
+
+# Copy the license texts an image redistributes into its /usr/share/licenses tree.
+#   collect-licenses.sh --name IMAGE [--out DIR] [--src DIR] [PACKAGE ...]
+#     every linked Go module's license files, and the Go standard library's (under go/)
+#   collect-licenses.sh --apk ROOT --manifest FILE [--out DIR]
+#     every Alpine package installed under ROOT
+# A component with no license text fails the build rather than being skipped, because
+# a missing notice is a redistribution breach and the fix is a human decision.
 set -eu
 
 OUT=/out/usr/share/licenses
 NAME=""
 SRC=.
+APK=""
+MANIFEST=""
+go_opts=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
@@ -17,10 +24,20 @@ while [ $# -gt 0 ]; do
       ;;
     --src)
       SRC="${2:?--src needs a module directory}"
+      go_opts=1
       shift 2
       ;;
     --name)
       NAME="${2:?--name needs an image name}"
+      go_opts=1
+      shift 2
+      ;;
+    --apk)
+      APK="${2:?--apk needs an image root}"
+      shift 2
+      ;;
+    --manifest)
+      MANIFEST="${2:?--manifest needs a file}"
       shift 2
       ;;
     --)
@@ -34,6 +51,302 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+if [ -n "$APK$MANIFEST" ]; then
+  if [ -n "$go_opts" ]; then
+    printf 'collect-licenses: --apk does not take --name or --src\n' >&2
+    exit 2
+  fi
+  if [ -z "$APK" ] || [ -z "$MANIFEST" ]; then
+    printf 'collect-licenses: --apk ROOT and --manifest FILE go together\n' >&2
+    exit 2
+  fi
+  if [ $# -gt 0 ]; then
+    printf 'collect-licenses: --apk takes no package arguments, got: %s\n' "$*" >&2
+    exit 2
+  fi
+  # Alpine mode. Each origin's texts come from the source archives its APKBUILD names at
+  # the aports commit apk recorded (c:), fetched from Alpine's distfiles mirror and
+  # checked against that APKBUILD's sha512sums: every license-named file in them, at its
+  # path in the folder holding the APKBUILD's builddir. The SPDX text of each id in its
+  # packages' L: fields is added under spdx/. An origin whose source has no license file
+  # and one of whose ids has no SPDX text fails the build.
+  APORTS=${APK_LICENSES_APORTS:-https://gitlab.alpinelinux.org/alpine/aports/-/raw}
+  DISTFILES=${APK_LICENSES_DISTFILES:-https://distfiles.alpinelinux.org/distfiles}
+  SPDX=${APK_LICENSES_SPDX:-/usr/share/spdx/text}
+  # The image runs its daemon as a non-root user, so every text and directory must be
+  # world-readable whatever the build's umask or the tarball's modes.
+  umask 022
+  tab=$(printf '\t')
+
+  db=$APK/lib/apk/db/installed
+  for f in "$db" "$APK/etc/alpine-release" "$APK/etc/apk/arch" "$MANIFEST"; do
+    if [ ! -f "$f" ]; then
+      printf 'collect-licenses: %s does not exist\n' "$f" >&2
+      exit 1
+    fi
+  done
+  release=$(sed -n '1s/^\([0-9][0-9]*\.[0-9][0-9]*\).*/v\1/p' "$APK/etc/alpine-release")
+  if [ -z "$release" ]; then
+    printf 'collect-licenses: no Alpine release in %s\n' "$APK/etc/alpine-release" >&2
+    exit 1
+  fi
+  # The image's arch, not a package's A:, which is noarch for a -doc or -data subpackage.
+  arch=$(sed -n '1{/^[A-Za-z0-9_]\{1,\}$/p;}' "$APK/etc/apk/arch")
+  if [ -z "$arch" ]; then
+    printf 'collect-licenses: no arch in %s\n' "$APK/etc/apk/arch" >&2
+    exit 1
+  fi
+
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  stage=$work/out
+  mkdir -p "$stage"
+
+  # One line per package: name, version, license, origin, aports commit.
+  awk -v OFS="$tab" -v bad="$work/bad" '
+    function flush() {
+      if (p == "") return
+      miss = ""
+      if (v == "") miss = miss " V:"
+      if (l == "") miss = miss " L:"
+      if (o == "") miss = miss " o:"
+      if (c == "") miss = miss " c:"
+      if (miss != "") print p ":" miss > bad
+      else print p, v, l, o, c
+      p = v = l = o = c = ""
+    }
+    /^$/ { flush(); next }
+    /^P:/ { p = substr($0, 3) }
+    /^V:/ { v = substr($0, 3) }
+    /^L:/ { l = substr($0, 3) }
+    /^o:/ { o = substr($0, 3) }
+    /^c:/ { c = substr($0, 3) }
+    END { flush() }' "$db" >"$work/unsorted"
+  if [ -s "$work/bad" ]; then
+    printf 'collect-licenses: %s has packages with no field:\n' "$db" >&2
+    sed 's/^/  /' "$work/bad" >&2
+    exit 1
+  fi
+  LC_ALL=C sort "$work/unsorted" >"$work/pkgs"
+  if [ ! -s "$work/pkgs" ]; then
+    printf 'collect-licenses: %s lists no packages\n' "$db" >&2
+    exit 1
+  fi
+
+  cut -f1 "$work/pkgs" | LC_ALL=C sort -u >"$work/installed"
+  sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d' "$MANIFEST" | LC_ALL=C sort -u >"$work/listed"
+  # FILENAME, not NR == FNR, so an empty first file still counts as a file.
+  unlisted=$(awk 'FILENAME == ARGV[1] { l[$0] = 1; next } !($0 in l)' "$work/listed" "$work/installed")
+  unknown=$(awk 'FILENAME == ARGV[1] { i[$0] = 1; next } !($0 in i)' "$work/installed" "$work/listed")
+  if [ -n "$unlisted$unknown" ]; then
+    printf 'collect-licenses: %s does not match the packages installed under %s:\n' "$MANIFEST" "$APK" >&2
+    [ -z "$unlisted" ] || printf '%s\n' "$unlisted" | sed 's/^/  installed but not listed: /' >&2
+    [ -z "$unknown" ] || printf '%s\n' "$unknown" | sed 's/^/  listed but not installed: /' >&2
+    exit 1
+  fi
+
+  # One APKBUILD per origin is read, so its packages must come from one build.
+  split=$(cut -f4,5 "$work/pkgs" | LC_ALL=C sort -u | cut -f1 | uniq -d)
+  if [ -n "$split" ]; then
+    printf 'collect-licenses: packages of one origin were built from different aports commits:\n' >&2
+    for origin in $split; do
+      awk -F "$tab" -v o="$origin" '$4 == o { printf "  %s: %s %s\n", o, $1, $5 }' "$work/pkgs" >&2
+    done
+    exit 1
+  fi
+
+  # A 404 from the main tree is the normal answer for a community package, so that
+  # probe retries only curl's transient errors; every other fetch retries any error.
+  fetch() { # fetch FILE URL [CURL_OPTION ...]
+    fetch_file=$1
+    fetch_url=$2
+    shift 2
+    curl -fsS --connect-timeout 10 --max-time 300 --retry 3 --retry-connrefused \
+      --retry-delay 5 "$@" -o "$fetch_file" "$fetch_url"
+  }
+
+  # Two different texts never share a path, so neither silently replaces the other; the
+  # same bytes from two archives (icu's tarball and data zips) are one text.
+  place() { # place SRC DEST
+    if [ -e "$2" ]; then
+      cmp -s "$1" "$2" && return 0
+      printf 'collect-licenses: %s: two texts for %s\n' "$origin" "${2#"$stage/"}" >&2
+      exit 1
+    fi
+    install -D -m 644 "$1" "$2"
+  }
+
+  unpack() { # unpack ARCHIVE DIR
+    case "$1" in
+      *.zip) unzip -n -q "$1" -d "$2" </dev/null ;;
+      *) tar -xf "$1" -C "$2" ;;
+    esac
+  }
+
+  missing=""
+  d=$work/origin
+  cut -f4 "$work/pkgs" | LC_ALL=C sort -u >"$work/origins"
+  while IFS= read -r origin; do
+    awk -F "$tab" -v o="$origin" '$4 == o' "$work/pkgs" >"$work/members"
+    IFS="$tab" read -r pkg ver _ _ commit <"$work/members"
+    rm -rf "$d"
+    mkdir -p "$d"
+
+    main=$APORTS/$commit/main/$origin/APKBUILD
+    community=$APORTS/$commit/community/$origin/APKBUILD
+    if ! fetch "$d/APKBUILD" "$main" 2>/dev/null \
+      && ! fetch "$d/APKBUILD" "$community" --retry-all-errors; then
+      printf 'collect-licenses: %s: cannot fetch %s or %s\n' "$origin" "$main" "$community" >&2
+      exit 1
+    fi
+    # abuild sources an APKBUILD with these set; some read them at the top level.
+    # shellcheck disable=SC2154  # pkgname, pkgver, pkgrel, source and sha512sums come from the APKBUILD
+    if ! (
+      set +eu
+      cd "$d" || exit 1
+      CARCH=$arch
+      CBUILD=$arch-alpine-linux-musl
+      CHOST=$CBUILD
+      CTARGET=$CBUILD
+      startdir=$d
+      srcdir=$d/src
+      pkgdir=$d/pkg
+      export CARCH CBUILD CHOST CTARGET startdir srcdir pkgdir
+      # shellcheck source=/dev/null
+      . ./APKBUILD >/dev/null 2>&1
+      set -f
+      printf '%s\n' "${builddir:-$srcdir/$pkgname-$pkgver}" >builddir
+      for s in $source; do printf '%s\n' "$s"; done >sources
+      printf '%s\n' "$sha512sums" >sums
+      printf '%s\n' "$pkgver-r$pkgrel" >version
+    ) </dev/null || [ ! -s "$d/version" ]; then
+      printf 'collect-licenses: %s: cannot read the APKBUILD at %s\n' "$origin" "$commit" >&2
+      exit 1
+    fi
+    built=$(cat "$d/version")
+    if ! awk -F "$tab" -v b="$built" '$2 == b { f = 1 } END { exit !f }' "$work/members"; then
+      printf 'collect-licenses: %s: the APKBUILD at %s builds %s, but %s %s is installed\n' \
+        "$origin" "$commit" "$built" "$pkg" "$ver" >&2
+      exit 1
+    fi
+
+    bd=$(cat "$d/builddir")
+    bd=${bd%/}
+    inside=""
+    case "$bd" in "$d/src" | "$d/src/"*) inside=1 ;; esac
+    bdrel=${bd#"$d/src"}
+    bdrel=${bdrel#/}
+    # The folder holding builddir, not builddir itself, is the path root: icu builds in
+    # icu/source while its LICENSE sits in icu/. Another archive's folder keeps its name.
+    top=${bdrel%%/*}
+    archives=0
+    hasbd=""
+    found=0
+    while IFS= read -r s; do
+      case "$s" in *://*) ;; *) continue ;; esac
+      case "$s" in *::*) file=${s%%::*} ;; *) file=${s##*/} ;; esac
+      # abuild's default_unpack list: the package was built from these archives' files
+      # only, and nothing else (a signature, a man page) is an archive.
+      case "$file" in
+        *.tar | *.tar.gz | *.tgz | *.tar.bz2 | *.tar.lz | *.tar.lzma | *.tar.xz | *.tar.zst | *.zip) ;;
+        *) continue ;;
+      esac
+      if [ -z "$inside" ]; then
+        printf 'collect-licenses: %s: its builddir %s is in none of its archives\n' "$origin" "$bd" >&2
+        exit 1
+      fi
+      url=$DISTFILES/$release/$file
+      if ! fetch "$d/$file" "$url" --retry-all-errors; then
+        printf 'collect-licenses: %s: cannot fetch %s\n' "$origin" "$url" >&2
+        exit 1
+      fi
+      want=$(awk -v f="$file" '$2 == f { print $1; exit }' "$d/sums")
+      got=$(sha512sum "$d/$file" | cut -d' ' -f1)
+      if [ -z "$want" ] || [ "$want" != "$got" ]; then
+        printf 'collect-licenses: %s: %s does not match the APKBUILD'\''s sha512sums\n' "$origin" "$file" >&2
+        exit 1
+      fi
+      # One archive at a time: abuild unpacks them all into one srcdir, where a later
+      # archive's license file silently replaces an earlier one's at the same path.
+      rm -rf "$d/src"
+      mkdir "$d/src"
+      if ! unpack "$d/$file" "$d/src" >"$d/unpack.err" 2>&1; then
+        printf 'collect-licenses: %s: cannot extract %s:\n' "$origin" "$file" >&2
+        sed 's/^/  /' "$d/unpack.err" >&2
+        exit 1
+      fi
+      rm -f "$d/$file"
+      archives=$((archives + 1))
+      [ ! -d "$d/src/$bdrel" ] || hasbd=1
+      # A license-named file at any depth: a library's own license often sits below the
+      # root (lz4's lib/LICENSE), and REUSE projects keep theirs in LICENSES/.
+      find "$d/src" -type f | awk -v OFS="$tab" -v src="$d/src" -v top="$top" '
+        {
+          path = substr($0, length(src) + 2)
+          rel = path
+          if (top != "" && index(path, top "/") == 1) rel = substr(path, length(top) + 2)
+          n = split(rel, part, "/")
+          base = toupper(part[n])
+        }
+        base ~ /^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE)/ \
+          && base !~ /\.(C|H|GO|PL|PM|PY|SH|IN|AM|M4|TEX|TEXI)$/ { print path, rel; next }
+        ("/" rel) ~ /\/LICENSES\// { print path, rel }' | LC_ALL=C sort >"$d/found"
+      while IFS="$tab" read -r path rel; do
+        place "$d/src/$path" "$stage/$origin/$rel"
+        found=$((found + 1))
+      done <"$d/found"
+    done <"$d/sources"
+    if [ "$archives" -gt 0 ] && [ -z "$hasbd" ]; then
+      printf 'collect-licenses: %s: its builddir %s is in none of its archives\n' "$origin" "$bdrel" >&2
+      exit 1
+    fi
+
+    cut -f3 "$work/members" | awk '{
+      gsub(/[()]/, " ")
+      for (i = 1; i <= NF; i++) {
+        if ($i == "WITH") print "exception", $(++i)
+        else if ($i != "AND" && $i != "OR") print "license", $i
+      }
+    }' | LC_ALL=C sort -u >"$d/ids"
+    texts=0
+    nospdx=""
+    # An exception only adds permissions to its license, so its text ships when SPDX has
+    # one, and its absence neither fails the origin nor counts as the origin's text.
+    while read -r kind id; do
+      case "$id" in
+        *[!A-Za-z0-9.+-]*) ;;
+        *)
+          if [ -f "$SPDX/$id.txt" ]; then
+            place "$SPDX/$id.txt" "$stage/$origin/spdx/$id.txt"
+            [ "$kind" = exception ] || texts=$((texts + 1))
+            continue
+          fi
+          ;;
+      esac
+      [ "$kind" = exception ] || nospdx="$nospdx $id"
+    done <"$d/ids"
+    if [ "$found" -eq 0 ] && { [ -n "$nospdx" ] || [ "$texts" -eq 0 ]; }; then
+      missing="$missing
+$origin ($(cut -f1 "$work/members" | tr '\n' ' ' | sed 's/ $//'); no SPDX text for:${nospdx:- any id, its license field names no license})"
+    fi
+    rm -rf "$d"
+  done <"$work/origins"
+
+  if [ -n "$missing" ]; then
+    printf 'collect-licenses: no license text (no license file in the source, no SPDX text for an id) for:\n' >&2
+    printf '%s\n' "$missing" | sed '/^$/d; s/^/  /' >&2
+    exit 1
+  fi
+  awk -F "$tab" '{ print $1, $2, $3, $4 }' "$work/pkgs" >"$stage/APK-MANIFEST"
+  mkdir -p "$OUT"
+  cp -Rp "$stage/." "$OUT/"
+  packages=$(wc -l <"$work/pkgs")
+  origins=$(wc -l <"$work/origins")
+  files=$(find "$stage" -type f | wc -l)
+  printf 'collect-licenses: %s packages, %s origins, %s files under %s\n' \
+    "$((packages))" "$((origins))" "$((files))" "$OUT"
+  exit 0
+fi
 case "$NAME" in
   '')
     printf 'collect-licenses: --name IMAGE is required\n' >&2
