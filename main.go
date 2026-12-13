@@ -116,9 +116,12 @@ func run() int {
 	listenAddr := listenAddr()
 
 	caCertPath := envx.String("PLEX_CA_CERT_PATH")
+	// Neither value is logged: a Plex URL copied from Plex Web can carry an
+	// X-Plex-Token query, and a miswired Compose entry can put the token in
+	// the CA path.
 	slog.Info("starting plex-exporter", "version", version,
-		"server", plexURL, "listen", listenAddr,
-		"ca_cert_path", caCertPath)
+		"server", "configured", "listen", listenAddr,
+		"ca_cert_pinned", caCertPath != "")
 
 	client, err := plex.NewClient(plex.Options{
 		ServerURL: plexURL, Token: plexToken, CACertPath: caCertPath, Proxy: proxy,
