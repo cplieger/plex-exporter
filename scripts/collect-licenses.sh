@@ -70,7 +70,9 @@ if [ -n "$APK$MANIFEST" ]; then
   # path in the folder holding the APKBUILD's builddir. The SPDX text of each id in its
   # packages' L: fields is added under spdx/. An origin whose source has no license file
   # and one of whose ids has no SPDX text fails the build.
-  APORTS=${APK_LICENSES_APORTS:-https://gitlab.alpinelinux.org/alpine/aports/-/raw}
+  # gitlab.alpinelinux.org answers GitHub-hosted runners 418 (a bot filter); GitHub's
+  # mirror of aports serves the same commits at the same paths.
+  APORTS=${APK_LICENSES_APORTS:-https://raw.githubusercontent.com/alpinelinux/aports}
   DISTFILES=${APK_LICENSES_DISTFILES:-https://distfiles.alpinelinux.org/distfiles}
   SPDX=${APK_LICENSES_SPDX:-/usr/share/spdx/text}
   # The image runs its daemon as a non-root user, so every text and directory must be
