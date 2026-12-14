@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -62,10 +61,10 @@ func listenAddr() string {
 // dropped and logged to logger by its one-based position, never its text, which
 // can hold a credential; the other entries still apply.
 func hostPolicy(logger *slog.Logger) *httpserver.HostPolicy {
-	policy, invalid := httpserver.ParseHostList(strings.Split(envx.String("ALLOWED_HOSTS"), ","), httpserver.WithLoopbackExempt(true))
-	if len(invalid) > 0 {
-		positions := make([]int, len(invalid))
-		for i, index := range invalid {
+	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(envx.String("ALLOWED_HOSTS")), httpserver.WithLoopbackExempt(true))
+	if len(refused.Setting) > 0 {
+		positions := make([]int, len(refused.Setting))
+		for i, index := range refused.Setting {
 			positions[i] = index + 1
 		}
 		logger.Warn("ALLOWED_HOSTS entries dropped: give a bare host name or IP address, with no scheme, path or CIDR prefix",

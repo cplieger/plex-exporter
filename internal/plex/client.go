@@ -6,15 +6,13 @@
 package plex
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plexapi/v4"
 )
@@ -65,17 +63,17 @@ func NewClient(opts Options) (*Client, error) {
 		plexapi.WithTimeout(defaultRequestTimeout),
 		plexapi.WithMaxListRows(maxListRows),
 		plexapi.WithProxy(opts.Proxy),
-		plexapi.WithOnRetry(func(int, *http.Request, *http.Response, error) {
-			retries.Add(1)
-		}),
+		// Wait is non-zero exactly when the transport schedules another try.
+		plexapi.WithObserver(httpclient.Observer{Attempt: func(a httpclient.Attempt) {
+			if a.Wait > 0 {
+				retries.Add(1)
+			}
+		}}),
 	}
 	if opts.CACertPath != "" {
-		// filesafe renders no path in its errors (its NameError keeps the path
-		// for FailedName alone), and a miswired Compose entry can fill the path
-		// with the token, so the setting is named and never its value.
-		pemBytes, err := filesafe.ReadBounded(context.Background(), opts.CACertPath, maxCACertSize)
+		pemBytes, err := httpclient.ReadCAFile("PLEX_CA_CERT_PATH", opts.CACertPath)
 		if err != nil {
-			return nil, fmt.Errorf("cannot read PLEX_CA_CERT_PATH: %w", err)
+			return nil, err
 		}
 		apiOpts = append(apiOpts, plexapi.WithCACertPEM(pemBytes))
 	}
@@ -85,10 +83,6 @@ func NewClient(opts Options) (*Client, error) {
 	}
 	return &Client{Client: api, retries: retries}, nil
 }
-
-// maxCACertSize caps the PLEX_CA_CERT_PATH read at 1 MB; a CA bundle is a
-// few KB.
-const maxCACertSize = 1_000_000
 
 // Retries returns the cumulative number of HTTP retry attempts across all
 // requests on this client (the plex_http_retries_total metric).
