@@ -92,7 +92,7 @@ Every setting is an environment variable, read once at start. Run `docker compos
 | `PLEX_TOKEN_FILE` | Path to a file holding the token, such as a Docker secret. It takes precedence over `PLEX_TOKEN` and keeps the token out of `docker inspect` | _(unset)_ |
 | `LISTEN_ADDR` | Address and port the metrics server listens on | `:9594` |
 | `ALLOWED_HOSTS` | Comma-separated names or IP addresses that your scraper and health prober put in their URL, such as `plex-exporter,192.0.2.20`. A port after the name needs no entry of its own. Any other `Host` gets `403`, except a request made inside the container to `localhost`, `127.0.0.1` or the container's own address, which is what the Docker health check sends. So unset, only those are answered, and a request inside the container to the service name needs an entry too. An entry with a scheme, path or CIDR prefix is dropped: the start log names `ALLOWED_HOSTS` and the entry's position, and the other entries still apply | _(unset)_ |
-| `PLEX_CA_CERT_PATH` | Absolute path inside the container to the PEM file of the CA that signed your Plex certificate, at most 1 MB. TLS verification stays on | _(unset)_ |
+| `PLEX_CA_CERT_PATH` | Absolute path inside the container to the PEM file of the CA that signed your Plex certificate, at most 1 MiB. TLS verification stays on | _(unset)_ |
 | `HTTPS_PROXY` | Proxy for an `https://` `PLEX_URL`, written as an `http://` or `https://` address such as `http://proxy:3128` | _(unset)_ |
 | `HTTP_PROXY` | Proxy for an `http://` `PLEX_URL`, in the same form | _(unset)_ |
 | `NO_PROXY` | Comma-separated hosts, domains or IP ranges reached without the proxy, such as `plex.local,192.0.2.0/24` | _(unset)_ |
@@ -127,7 +127,7 @@ The exporter only connects out, to the Plex server you configure, through the pr
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
+The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
 
 Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout or a 5xx, leaves it running and healthy, with the `plex_http_reachable` metric at `0`. It retries every 5 seconds.
 

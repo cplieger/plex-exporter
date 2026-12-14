@@ -386,8 +386,8 @@ func TestRun_exits_on_settings_the_user_must_fix(t *testing.T) {
 			t.Errorf("exit code = 0, want non-zero")
 		}
 		logs := p.stderr.String()
-		if !strings.Contains(logs, "PLEX_CA_CERT_PATH") {
-			t.Errorf("log does not name PLEX_CA_CERT_PATH:\n%s", logs)
+		if !strings.Contains(logs, "PLEX_CA_CERT_PATH: cannot read the CA file: no such file or directory") {
+			t.Errorf("log does not name PLEX_CA_CERT_PATH and the reason:\n%s", logs)
 		}
 		for _, secret := range []string{"plex-token-a1b2c3", "url-token-9f2e"} {
 			if strings.Contains(logs, secret) {
