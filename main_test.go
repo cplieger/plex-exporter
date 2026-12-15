@@ -445,11 +445,9 @@ func readLines(t *testing.T, path, sep string) [][]string {
 	return out
 }
 
-// The page a running exporter serves keeps, by name and type, every Go
-// runtime and process family the official Go client's default registry
-// served (testdata lists client_golang v1.25.0's), so stock Go dashboards
-// keep working. It serves none of that client's own handler families, and
-// each exporter family it carries keeps its released TYPE and HELP.
+// The page a running exporter serves carries none of the official Go
+// client's handler families, and each exporter family it carries keeps its
+// released TYPE and HELP. measure pins the Go runtime and process families.
 func TestRun_metrics_page_families(t *testing.T) {
 	f := &fakeStartPlex{}
 	f.good.Store(true)
@@ -467,13 +465,6 @@ func TestRun_metrics_page_families(t *testing.T) {
 		}
 	})
 
-	t.Run("go_and_process_families", func(t *testing.T) {
-		for _, fam := range readLines(t, "testdata/client_golang_default_families.txt", " ") {
-			if got := types[fam[0]]; got != fam[1] {
-				t.Errorf("%s TYPE = %q, want %q", fam[0], got, fam[1])
-			}
-		}
-	})
 	t.Run("no_handler_families", func(t *testing.T) {
 		for name := range types {
 			if strings.HasPrefix(name, "promhttp_") {
