@@ -29,3 +29,25 @@ func TestExporterDescs_take_only_their_own_labels(t *testing.T) {
 		})
 	}
 }
+
+func TestClosedLabels_declare_their_values(t *testing.T) {
+	errorTypes := make([]string, len(metrics.ErrorTypes))
+	for i, typ := range metrics.ErrorTypes {
+		errorTypes[i] = string(typ)
+	}
+	tests := []struct {
+		desc  *metrics.Desc
+		label string
+		want  []string
+	}{
+		{metrics.DescErrors, "type", errorTypes},
+		{metrics.DescRefreshDeadlineExceeded, "fetch", metrics.RefreshFetches},
+	}
+	for _, tt := range tests {
+		t.Run(tt.desc.Name, func(t *testing.T) {
+			if got := tt.desc.Declare().Declaration().Values[tt.label]; !slices.Equal(got, tt.want) {
+				t.Errorf("%s declares %s values %v, want %v", tt.desc.Name, tt.label, got, tt.want)
+			}
+		})
+	}
+}

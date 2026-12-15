@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/history"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/libstats"
+	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plexapi/v4"
 )
 
@@ -208,7 +209,7 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library, pass uin
 			if !w.failed {
 				slog.Warn("library walk failed", "library_id", lib.ID, "error", err)
 			}
-			s.recordErrorLocked("library_walk")
+			s.recordErrorLocked(metrics.ErrorLibraryWalk)
 			w.failed = true
 		}
 		return false
@@ -270,7 +271,7 @@ func (s *Server) showYear(ctx context.Context, key uint64) int {
 	it, err := s.Client.Metadata(ctx, plexapi.RatingKey(strconv.FormatUint(key, 10)))
 	if err != nil {
 		if ctx.Err() == nil {
-			s.recordError("metadata_fetch")
+			s.recordError(metrics.ErrorMetadataFetch)
 		}
 		return 0
 	}

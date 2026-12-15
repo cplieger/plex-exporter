@@ -57,20 +57,28 @@ func (em *emitter) emit(d *metrics.Desc, v float64, labels ...string) {
 	em.e.Emit(em.descs[d], v, labels...)
 }
 
+// emitCounts emits a zero for each declared key not yet counted, so
+// rate()/increase() return zero rather than stale values, and every counted
+// key, so measure drops and reports one outside d's declared values.
+func emitCounts[K ~string](em *emitter, d *metrics.Desc, declared []K, counts map[K]float64) {
+	for _, k := range declared {
+		if _, ok := counts[k]; !ok {
+			em.emit(d, 0, string(k))
+		}
+	}
+	for k, n := range counts {
+		em.emit(d, n, string(k))
+	}
+}
+
 func (s *Server) collect(em *emitter) {
 	snap := s.snapshot()
 
 	em.emit(metrics.DescHTTPReachable, snap.HTTPReachable)
 	em.emit(metrics.DescSessionPollReachable, snap.SessionsReachable)
 	em.emit(metrics.DescHTTPRetries, snap.Retries)
-	// Emit one sample per known error type and fetch so rate()/increase()
-	// return zero rather than stale values.
-	for _, typ := range metrics.ErrorTypes {
-		em.emit(metrics.DescErrors, snap.ErrorCounts[typ], typ)
-	}
-	for _, fetch := range metrics.RefreshFetches {
-		em.emit(metrics.DescRefreshDeadlineExceeded, snap.deadlineMisses[fetch], fetch)
-	}
+	emitCounts(em, metrics.DescErrors, metrics.ErrorTypes, snap.ErrorCounts)
+	emitCounts(em, metrics.DescRefreshDeadlineExceeded, metrics.RefreshFetches, snap.deadlineMisses)
 	em.emit(metrics.DescSessionsTracked, float64(snap.sessionsTracked))
 	em.emit(metrics.DescSessionsDropped, snap.sessionsDropped)
 

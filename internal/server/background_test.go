@@ -1007,7 +1007,7 @@ func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
 // from the error-type row docs/metrics.md publishes rather than read from the
 // table under test. len(backgroundReads) is asserted against it, so a read
 // added to that table fails the suite until its type is named here.
-var backgroundErrorTypes = map[string]string{
+var backgroundErrorTypes = map[string]metrics.ErrorType{
 	"sections":   "sections_fetch",
 	"activities": "activities_fetch",
 	"updater":    "updater_fetch",
@@ -1058,7 +1058,7 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 			t.Errorf("%s errors = %v, want 1 for the %s read that ran once the budget was spent", typ, n, read)
 		}
 	}
-	recorded := make([]string, 0, len(metrics.ErrorTypes))
+	recorded := make([]metrics.ErrorType, 0, len(metrics.ErrorTypes))
 	for _, typ := range metrics.ErrorTypes {
 		if srv.ErrorCounts[typ] > 0 {
 			recorded = append(recorded, typ)
@@ -1107,7 +1107,7 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	background := make(map[string]bool, len(backgroundErrorTypes))
+	background := make(map[metrics.ErrorType]bool, len(backgroundErrorTypes))
 	for _, typ := range backgroundErrorTypes {
 		background[typ] = true
 	}
@@ -1166,7 +1166,7 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	if srv.background.lastActivities.IsZero() {
 		t.Error("lastActivities = the zero time, want it stamped: the pass reached that read before the budget went")
 	}
-	for _, typ := range []string{"updater_fetch", "prefs_fetch"} {
+	for _, typ := range []metrics.ErrorType{metrics.ErrorUpdaterFetch, metrics.ErrorPrefsFetch} {
 		if n := srv.ErrorCounts[typ]; n != 0 {
 			t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
 		}

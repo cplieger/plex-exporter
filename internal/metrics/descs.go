@@ -43,32 +43,33 @@ const (
 	FallbackOther    = "other"
 )
 
-// Desc declares one family the exporter serves. Its name, type, HELP text and
-// label names are the public metric contract; changing any of them is a
-// breaking release.
+// Desc declares one family the exporter serves. Its name, type, HELP text,
+// label names and declared label values are the public metric contract;
+// changing any of them is a breaking release.
 type Desc struct {
-	Name   string
-	Help   string
-	Type   measure.Type
-	Unit   measure.Unit
-	Labels []string
+	Name    string
+	Help    string
+	Type    measure.Type
+	Unit    measure.Unit
+	Labels  []string
+	Options []measure.Option
 }
 
 func gaugeDesc(name, help string, unit measure.Unit, labels []string) *Desc {
 	return &Desc{Name: name, Help: help, Type: measure.TypeGauge, Unit: unit, Labels: labels}
 }
 
-func counterDesc(name, help string, unit measure.Unit, labels []string) *Desc {
-	return &Desc{Name: name, Help: help, Type: measure.TypeCounter, Unit: unit, Labels: labels}
+func counterDesc(name, help string, unit measure.Unit, labels []string, opts ...measure.Option) *Desc {
+	return &Desc{Name: name, Help: help, Type: measure.TypeCounter, Unit: unit, Labels: labels, Options: opts}
 }
 
 // Declare returns a new measure declaration of d. A measure desc belongs to
 // the one collector it is handed to, so every collector declares its own.
 func (d *Desc) Declare() *measure.Desc {
 	if d.Type == measure.TypeCounter {
-		return measure.NewCounterDesc(d.Name, d.Help, d.Unit, d.Labels)
+		return measure.NewCounterDesc(d.Name, d.Help, d.Unit, d.Labels, d.Options...)
 	}
-	return measure.NewGaugeDesc(d.Name, d.Help, d.Unit, d.Labels)
+	return measure.NewGaugeDesc(d.Name, d.Help, d.Unit, d.Labels, d.Options...)
 }
 
 // Descriptors emitted by the collector.
@@ -146,6 +147,7 @@ var (
 		"Exporter errors by type",
 		measure.UnitCount,
 		[]string{"type"},
+		measure.WithValues("type", labelValues(ErrorTypes)...),
 	)
 	DescBuildInfo = gaugeDesc(
 		"plex_exporter_build_info",
@@ -170,6 +172,7 @@ var (
 		"Reads skipped because the refresh ran out of its 45s deadline",
 		measure.UnitCount,
 		[]string{"fetch"},
+		measure.WithValues("fetch", RefreshFetches...),
 	)
 )
 
@@ -298,14 +301,41 @@ var AllDescs = []*Desc{
 	DescSessionVideoTranscode,
 }
 
-// ErrorTypes is the bounded allowlist of `type` label values emitted on
-// DescErrors. Keeping it fixed prevents unbounded Prometheus cardinality
-// from a compromised Plex server returning attacker-controlled error strings.
-var ErrorTypes = []string{
-	"refresh", "sessions_fetch", "metadata_fetch",
-	"invalid_rating_key", "library_items",
-	"library_walk", "history_fetch", "activities_fetch", "sections_fetch", "updater_fetch",
-	"prefs_fetch", "resources", "bandwidth",
+// ErrorType is a `type` label value of DescErrors.
+type ErrorType string
+
+// The `type` values of DescErrors.
+const (
+	ErrorRefresh          ErrorType = "refresh"
+	ErrorSessionsFetch    ErrorType = "sessions_fetch"
+	ErrorMetadataFetch    ErrorType = "metadata_fetch"
+	ErrorInvalidRatingKey ErrorType = "invalid_rating_key"
+	ErrorLibraryItems     ErrorType = "library_items"
+	ErrorLibraryWalk      ErrorType = "library_walk"
+	ErrorHistoryFetch     ErrorType = "history_fetch"
+	ErrorActivitiesFetch  ErrorType = "activities_fetch"
+	ErrorSectionsFetch    ErrorType = "sections_fetch"
+	ErrorUpdaterFetch     ErrorType = "updater_fetch"
+	ErrorPrefsFetch       ErrorType = "prefs_fetch"
+	ErrorResources        ErrorType = "resources"
+	ErrorBandwidth        ErrorType = "bandwidth"
+)
+
+// ErrorTypes lists every ErrorType, the values DescErrors declares and emits;
+// a type missing here is never served.
+var ErrorTypes = []ErrorType{
+	ErrorRefresh, ErrorSessionsFetch, ErrorMetadataFetch,
+	ErrorInvalidRatingKey, ErrorLibraryItems,
+	ErrorLibraryWalk, ErrorHistoryFetch, ErrorActivitiesFetch, ErrorSectionsFetch, ErrorUpdaterFetch,
+	ErrorPrefsFetch, ErrorResources, ErrorBandwidth,
+}
+
+func labelValues[T ~string](vs []T) []string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = string(v)
+	}
+	return out
 }
 
 // LabelAllowlist defines a bounded set of valid Prometheus label values.

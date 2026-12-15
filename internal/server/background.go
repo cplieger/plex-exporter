@@ -197,7 +197,7 @@ func (s *Server) refreshSections(ctx context.Context) {
 	s.mu.Unlock()
 	if err != nil {
 		slog.Debug("library sections unavailable", "error", err)
-		s.recordError("sections_fetch")
+		s.recordError(metrics.ErrorSectionsFetch)
 		return
 	}
 	out := make([]section, 0, min(len(secs), library.MaxLibraries))
@@ -210,7 +210,7 @@ func (s *Server) refreshSections(ctx context.Context) {
 		if plexapi.RatingKey(sec.Key).Validate() != nil {
 			id, _ := textsafe.SanitizeSingleLineCapped(sec.Key, maxLabelLen, "...")
 			slog.Warn("library sections: invalid section id, skipping", "library_id", id)
-			s.recordError("library_items")
+			s.recordError(metrics.ErrorLibraryItems)
 			continue
 		}
 		var scanned int64
@@ -243,7 +243,7 @@ func (s *Server) refreshActivities(ctx context.Context) {
 	s.mu.Unlock()
 	if err != nil {
 		slog.Debug("activities unavailable", "error", err)
-		s.recordError("activities_fetch")
+		s.recordError(metrics.ErrorActivitiesFetch)
 		return
 	}
 	merged := mergeActivities(acts, secs)
@@ -333,7 +333,7 @@ func (s *Server) refreshUpdater(ctx context.Context) {
 	}
 	if err != nil && !errors.Is(err, plexapi.ErrRouteNotServed) {
 		slog.Warn("update status unavailable", "error", err)
-		s.recordError("updater_fetch")
+		s.recordError(metrics.ErrorUpdaterFetch)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -414,7 +414,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		// /:/prefs is a route call, so the only unknown answer it can carry is
 		// the code-200 kind the library reports permanent: no transient gate.
 		slog.Warn("server preferences unavailable", "error", err)
-		s.recordError("prefs_fetch")
+		s.recordError(metrics.ErrorPrefsFetch)
 	default:
 		switch read, sched, unusable := scheduledScanInterval(prefs.MediaContainer.Setting); sched {
 		case scheduleAbsent:
@@ -432,7 +432,7 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 				slog.Warn("server preferences named no usable scan schedule",
 					"setting", unusable.id, "value", value, "max_interval", maxScanInterval)
 			}
-			s.recordError("prefs_fetch")
+			s.recordError(metrics.ErrorPrefsFetch)
 		case scheduleRead:
 			interval, publish = read, true
 		}
