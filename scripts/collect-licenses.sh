@@ -5,7 +5,8 @@
 #   collect-licenses.sh --name IMAGE [--out DIR] [--src DIR] [PACKAGE ...]
 #     every linked Go module's license files, and the Go standard library's (under go/)
 #   collect-licenses.sh --apk ROOT --manifest FILE [--out DIR]
-#     every Alpine package installed under ROOT
+#     every Alpine package installed under ROOT; run it under Alpine's /bin/sh (BusyBox
+#     ash), because it sources each APKBUILD and dash cannot parse some of them
 # A component with no license text fails the build rather than being skipped, because
 # a missing notice is a redistribution breach and the fix is a human decision.
 set -eu
@@ -196,11 +197,15 @@ if [ -n "$APK$MANIFEST" ]; then
 
     main=$APORTS/$commit/main/$origin/APKBUILD
     community=$APORTS/$commit/community/$origin/APKBUILD
-    if ! fetch "$d/APKBUILD" "$main" 2>/dev/null \
-      && ! fetch "$d/APKBUILD" "$community" --retry-all-errors; then
+    if fetch "$d/APKBUILD" "$main" 2>/dev/null; then
+      repo=main
+    elif fetch "$d/APKBUILD" "$community" --retry-all-errors; then
+      repo=community
+    else
       printf 'collect-licenses: %s: cannot fetch %s or %s\n' "$origin" "$main" "$community" >&2
       exit 1
     fi
+    printf '%s\t%s\n' "$origin" "$repo" >>"$work/repos"
     # abuild sources an APKBUILD with these set; some read them at the top level.
     # shellcheck disable=SC2154  # pkgname, pkgver, pkgrel, source and sha512sums come from the APKBUILD
     if ! (
@@ -215,14 +220,15 @@ if [ -n "$APK$MANIFEST" ]; then
       pkgdir=$d/pkg
       export CARCH CBUILD CHOST CTARGET startdir srcdir pkgdir
       # shellcheck source=/dev/null
-      . ./APKBUILD >/dev/null 2>&1
+      . ./APKBUILD >/dev/null 2>"$d/source.err"
       set -f
       printf '%s\n' "${builddir:-$srcdir/$pkgname-$pkgver}" >builddir
       for s in $source; do printf '%s\n' "$s"; done >sources
       printf '%s\n' "$sha512sums" >sums
       printf '%s\n' "$pkgver-r$pkgrel" >version
     ) </dev/null || [ ! -s "$d/version" ]; then
-      printf 'collect-licenses: %s: cannot read the APKBUILD at %s\n' "$origin" "$commit" >&2
+      printf 'collect-licenses: %s: cannot read the APKBUILD at %s:\n' "$origin" "$commit" >&2
+      sed 's/^/  /' "$d/source.err" >&2
       exit 1
     fi
     built=$(cat "$d/version")
@@ -339,7 +345,10 @@ $origin ($(cut -f1 "$work/members" | tr '\n' ' ' | sed 's/ $//'); no SPDX text f
     printf '%s\n' "$missing" | sed '/^$/d; s/^/  /' >&2
     exit 1
   fi
-  awk -F "$tab" '{ print $1, $2, $3, $4 }' "$work/pkgs" >"$stage/APK-MANIFEST"
+  # The fifth column names the exact source of each package, the aports commit apk recorded.
+  awk -F "$tab" 'NR == FNR { repo[$1] = $2; next }
+    { print $1, $2, $3, $4, "aports@" $5 "/" repo[$4] "/" $4 "/APKBUILD" }' \
+    "$work/repos" "$work/pkgs" >"$stage/APK-MANIFEST"
   mkdir -p "$OUT"
   cp -Rp "$stage/." "$OUT/"
   packages=$(wc -l <"$work/pkgs")
