@@ -1000,3 +1000,48 @@ func TestCollect_identity_persists_across_failed_refresh(t *testing.T) {
 		t.Errorf("plex_http_reachable carries server=%q, want no identity label", labels[metrics.LabelServer])
 	}
 }
+
+// A counted key outside its label's declared values reaches measure, which
+// drops it and reports the drop through Gather rather than serving it.
+func TestCollector_drops_and_reports_an_undeclared_value(t *testing.T) {
+	tests := []struct {
+		name   string
+		desc   *metrics.Desc
+		label  string
+		record func(*Server)
+	}{
+		{"error type", metrics.DescErrors, "type", func(s *Server) {
+			s.recordError(metrics.ErrorType("totally_unknown_type"))
+		}},
+		{"deadline fetch", metrics.DescRefreshDeadlineExceeded, "fetch", func(s *Server) {
+			s.mu.Lock()
+			s.deadlineMisses = map[string]float64{"totally_unknown_type": 1}
+			s.mu.Unlock()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := New(nil)
+			tt.record(srv)
+			reg := measure.NewRegistry("")
+			reg.MustRegister(srv.Collector("v1.4.0"))
+
+			fams, err := reg.Gather(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "outside the label's declared values") {
+				t.Errorf("Gather() error = %v, want the undeclared-value drop", err)
+			}
+			for _, f := range fams {
+				if f.Name != tt.desc.Name {
+					continue
+				}
+				for _, smp := range f.Samples {
+					for _, l := range smp.Labels {
+						if l.Name == tt.label && l.Value == "totally_unknown_type" {
+							t.Errorf("%s serves %s=%q, want it dropped", f.Name, l.Name, l.Value)
+						}
+					}
+				}
+			}
+		})
+	}
+}

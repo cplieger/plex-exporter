@@ -84,7 +84,6 @@ func (s *Server) RunHistoryLoop(ctx context.Context) {
 	s.History.Run(ctx, s.signalWalk, func() { s.recordError(metrics.ErrorHistoryFetch) })
 }
 
-// recordError increments the error counter for the given type.
 func (s *Server) recordError(typ metrics.ErrorType) {
 	s.mu.Lock()
 	s.recordErrorLocked(typ)
@@ -496,7 +495,8 @@ func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 // a proxy or a wrong base URL, which refreshUpdater and refreshPrefs raise on
 // their 15-minute cadence rather than this read's 5 seconds. Every other
 // cause names the read, so the 401 of a wrong token reaches an operator.
-func (s *Server) statisticsUnread(ctx context.Context, fetch string, typ metrics.ErrorType, err error) {
+func (s *Server) statisticsUnread(ctx context.Context, typ metrics.ErrorType, err error) {
+	fetch := string(typ)
 	var se *plexapi.StatusError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -516,7 +516,7 @@ func (s *Server) statisticsUnread(ctx context.Context, fetch string, typ metrics
 func (s *Server) refreshResources(ctx context.Context) {
 	stats, err := s.Client.StatisticsResources(ctx, 6)
 	if err != nil {
-		s.statisticsUnread(ctx, "resources", metrics.ErrorResources, err)
+		s.statisticsUnread(ctx, metrics.ErrorResources, err)
 		s.mu.Lock()
 		s.ResourcesRead = false
 		s.mu.Unlock()
@@ -543,7 +543,7 @@ func (s *Server) refreshResources(ctx context.Context) {
 func (s *Server) refreshBandwidth(ctx context.Context) {
 	samples, err := s.Client.StatisticsBandwidth(ctx, 6)
 	if err != nil {
-		s.statisticsUnread(ctx, "bandwidth", metrics.ErrorBandwidth, err)
+		s.statisticsUnread(ctx, metrics.ErrorBandwidth, err)
 		s.mu.Lock()
 		s.BandwidthRead = false
 		s.mu.Unlock()

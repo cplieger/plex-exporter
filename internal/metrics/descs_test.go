@@ -30,8 +30,6 @@ func TestExporterDescs_take_only_their_own_labels(t *testing.T) {
 	}
 }
 
-// A closed label declares its values, so measure drops and reports a sample
-// outside the list instead of serving it.
 func TestClosedLabels_declare_their_values(t *testing.T) {
 	errorTypes := make([]string, len(metrics.ErrorTypes))
 	for i, typ := range metrics.ErrorTypes {
