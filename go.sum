@@ -24,8 +24,8 @@ github.com/cplieger/go/measure/v3 v3.0.0-dev.5 h1:prlAr69pR34fRAbHKcAGIki1Cf2Bot
 github.com/cplieger/go/measure/v3 v3.0.0-dev.5/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
 github.com/cplieger/go/pathinside v1.2.0-dev.4/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
-github.com/cplieger/go/slogx v1.2.0-dev.4 h1:yDYOeA91au2ewFhrUTMUBjSRHCGCMwqAeITQenGGpmY=
-github.com/cplieger/go/slogx v1.2.0-dev.4/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
+github.com/cplieger/go/slogx v1.2.0-dev.5 h1:I5pqczBMeMYqz+N/FKdITFTMqs5OIzsaEl5OKxveFQ0=
+github.com/cplieger/go/slogx v1.2.0-dev.5/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.12 h1:X1RCdzN+wrSqn6lpY2m2t8st1nA5WiJfTsMB2xdTljc=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.12/go.mod h1:Y4rnB3twusXqcqwk46qSruFShnB6i6Q5mDbE4ZSkMtI=
 github.com/cplieger/go/textsafe v1.2.0-dev.2 h1:FikQwsu/ZiLL0h2xUoFFkE9r+hG3QDxxWGJR6Tl5tzI=
