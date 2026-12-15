@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -86,19 +85,9 @@ func metricsHandler(reg *measure.Registry) http.Handler {
 	return httpserver.Gzip(httpserver.WithGzipTypes("text/plain"))(reg.Handler())
 }
 
-// healthzHandler answers GET /healthz from the serving verdict.
-func healthzHandler(serving health.Signal) http.Handler {
+// probeHandler answers GET /healthz or GET /readyz from the serving verdict.
+func probeHandler(serving health.Signal) http.Handler {
 	return health.CheckHandler(health.Check{Signal: serving, Reason: notServingReason})
-}
-
-// readyzHandler answers GET /readyz from ready: 200 or 503, with no body.
-func readyzHandler(ready health.Signal) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if !ready.Healthy() {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	})
 }
 
 func run() int {
@@ -172,14 +161,13 @@ func run() int {
 
 	go ps.RunRefreshLoop(ctx)
 
+	// st holds from the bind to the drain and reads nothing from Plex, so an
+	// unreachable Plex never fails /healthz or /readyz.
 	st := health.NewStatus()
-	// ready holds from the bind to the drain and reads nothing from Plex, so
-	// an unreachable Plex never fails /readyz.
-	var ready atomic.Bool
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    metricsHandler(newRegistry(ps)),
-		Healthz:    healthzHandler(st),
-		Readyz:     readyzHandler(health.SignalFunc(ready.Load)),
+		Healthz:    probeHandler(st),
+		Readyz:     probeHandler(st),
 		Setting:    "LISTEN_ADDR",
 		Addr:       listenAddr,
 		HostPolicy: func() *httpserver.HostPolicy { return hosts },
@@ -190,7 +178,6 @@ func run() int {
 	}
 
 	st.Set(true)
-	ready.Store(true)
 
 	go ps.Sessions.RunPruneLoop(ctx)
 	go ps.RunSessionPollLoop(ctx)
@@ -198,10 +185,10 @@ func run() int {
 	go ps.RunLibraryWalkLoop(ctx)
 
 	slog.Info("starting metrics server", "addr", ops.Addr().String())
-	// The ops listener outlives ctx by its own grace, so both verdicts flip at
-	// the signal and a probe answered during that window reads 503.
+	// The ops listener outlives ctx by its own grace, so the verdict both
+	// probes read flips at the signal and a probe answered during that window
+	// reads 503.
 	context.AfterFunc(ctx, func() {
-		ready.Store(false)
 		st.BeginDrain()
 		slog.Info("shutting down", "cause", context.Cause(ctx))
 	})

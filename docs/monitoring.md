@@ -129,7 +129,7 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 | Route | Method | Port | Login | Answers |
 | --- | --- | --- | --- | --- |
 | `/healthz` | `GET`, `HEAD` | 9594, or the port in `LISTEN_ADDR` | none | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":[...]}` |
-| `/readyz` | `GET`, `HEAD` | the same port | none | `200` from the moment the metrics server listens, whether or not Plex answers, or `503` from the start of a shutdown, with no body |
+| `/readyz` | `GET`, `HEAD` | the same port | none | `200 {"status":"ok"}` from the moment the metrics server listens, whether or not Plex answers, or `503 {"status":"unhealthy","reasons":[...]}` from the start of a shutdown |
 | `/metrics` | `GET`, `HEAD` | the same port | none, so keep the port on your network | Prometheus text format, gzipped when the scraper asks for it |
 
 **What healthy means.** `/healthz` is healthy from the moment the exporter's metrics server listens until it starts to shut down. The exporter keeps this verdict in memory, so a read-only root filesystem never makes it unhealthy. Plex being unreachable, a rejected token included, never makes it unhealthy. That shows on `/metrics` as `plex_http_reachable` at `0` and in the log.

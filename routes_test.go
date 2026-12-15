@@ -31,8 +31,8 @@ func serveOps(t *testing.T, serving fixedSignal, hosts *httpserver.HostPolicy) s
 	ctx, cancel := context.WithCancel(t.Context())
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
-		Healthz:    healthzHandler(serving),
-		Readyz:     readyzHandler(serving),
+		Healthz:    probeHandler(serving),
+		Readyz:     probeHandler(serving),
 		Setting:    "LISTEN_ADDR",
 		Addr:       "127.0.0.1:0",
 		HostPolicy: func() *httpserver.HostPolicy { return hosts },
@@ -75,7 +75,7 @@ func request(t *testing.T, method, addr, path, host string) (status int, header 
 	return resp.StatusCode, resp.Header, string(raw)
 }
 
-func TestHealthzHandler(t *testing.T) {
+func TestProbeHandler(t *testing.T) {
 	cases := []struct {
 		name        string
 		method      string
@@ -90,6 +90,10 @@ func TestHealthzHandler(t *testing.T) {
 		{name: "HEAD while serving", method: http.MethodHead, path: "/healthz", serving: true, wantStatus: http.StatusOK},
 		{name: "POST is refused", method: http.MethodPost, path: "/healthz", serving: true, wantStatus: http.StatusMethodNotAllowed},
 		{name: "the old path is gone", method: http.MethodGet, path: "/api/health", serving: true, wantStatus: http.StatusNotFound},
+		{name: "GET /readyz while ready", method: http.MethodGet, path: "/readyz", serving: true, wantStatus: http.StatusOK, wantJSON: "ok"},
+		{name: "GET /readyz while not ready", method: http.MethodGet, path: "/readyz", wantStatus: http.StatusServiceUnavailable, wantJSON: "unhealthy", wantReasons: []string{"plex-exporter is starting or shutting down"}},
+		{name: "HEAD /readyz while ready", method: http.MethodHead, path: "/readyz", serving: true, wantStatus: http.StatusOK},
+		{name: "POST /readyz is refused", method: http.MethodPost, path: "/readyz", serving: true, wantStatus: http.StatusMethodNotAllowed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,39 +118,6 @@ func TestHealthzHandler(t *testing.T) {
 			}
 			if got.Status != tc.wantJSON || !slices.Equal(got.Reasons, tc.wantReasons) {
 				t.Errorf("body = %q, want status %q and reasons %q", body, tc.wantJSON, tc.wantReasons)
-			}
-		})
-	}
-}
-
-// TestReadyzHandler reads /readyz on the served listener: 200 with no body
-// while ready, 503 otherwise, never cached.
-func TestReadyzHandler(t *testing.T) {
-	cases := []struct {
-		name       string
-		method     string
-		ready      bool
-		wantStatus int
-	}{
-		{name: "GET while ready", method: http.MethodGet, ready: true, wantStatus: http.StatusOK},
-		{name: "GET while not ready", method: http.MethodGet, wantStatus: http.StatusServiceUnavailable},
-		{name: "HEAD while ready", method: http.MethodHead, ready: true, wantStatus: http.StatusOK},
-		{name: "POST is refused", method: http.MethodPost, ready: true, wantStatus: http.StatusMethodNotAllowed},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			status, header, body := request(t, tc.method, serveOps(t, fixedSignal(tc.ready), withHosts(t, "", io.Discard)), "/readyz", "")
-			if status != tc.wantStatus {
-				t.Fatalf("%s /readyz = %d, want %d", tc.method, status, tc.wantStatus)
-			}
-			if status == http.StatusMethodNotAllowed {
-				return
-			}
-			if body != "" {
-				t.Errorf("body = %q, want none", body)
-			}
-			if got := header.Get("Cache-Control"); got != "no-store" {
-				t.Errorf("Cache-Control = %q, want no-store", got)
 			}
 		})
 	}
