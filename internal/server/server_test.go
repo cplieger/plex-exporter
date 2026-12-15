@@ -180,7 +180,7 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 func TestRefreshStatistics_quiet_on_a_404_and_name_a_refused_token(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		fetch   string
+		fetch   metrics.ErrorType
 		refresh func(*Server, context.Context)
 		status  int
 		marker  bool
@@ -593,36 +593,24 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 
 func TestRecordError_known_type_increments(t *testing.T) {
 	srv := New(&plex.Client{})
-	srv.recordError("refresh")
-	srv.recordError("refresh")
-	srv.recordError("sessions_fetch")
+	srv.recordError(metrics.ErrorRefresh)
+	srv.recordError(metrics.ErrorRefresh)
+	srv.recordError(metrics.ErrorSessionsFetch)
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 
-	if srv.ErrorCounts["refresh"] != 2 {
-		t.Errorf("errorCounts[refresh] = %v, want 2", srv.ErrorCounts["refresh"])
+	if srv.ErrorCounts[metrics.ErrorRefresh] != 2 {
+		t.Errorf("errorCounts[refresh] = %v, want 2", srv.ErrorCounts[metrics.ErrorRefresh])
 	}
-	if srv.ErrorCounts["sessions_fetch"] != 1 {
-		t.Errorf("errorCounts[sessions_fetch] = %v, want 1", srv.ErrorCounts["sessions_fetch"])
-	}
-}
-
-func TestRecordError_unknown_type_dropped(t *testing.T) {
-	srv := New(&plex.Client{})
-	srv.recordError("totally_unknown_type")
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	if _, ok := srv.ErrorCounts["totally_unknown_type"]; ok {
-		t.Error("unknown error type should be silently dropped")
+	if srv.ErrorCounts[metrics.ErrorSessionsFetch] != 1 {
+		t.Errorf("errorCounts[sessions_fetch] = %v, want 1", srv.ErrorCounts[metrics.ErrorSessionsFetch])
 	}
 }
 
 func TestRecordError_nil_map_initialized(t *testing.T) {
 	srv := &Server{Sessions: sessions.NewTracker()}
-	srv.recordError("refresh")
+	srv.recordError(metrics.ErrorRefresh)
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -630,8 +618,8 @@ func TestRecordError_nil_map_initialized(t *testing.T) {
 	if srv.ErrorCounts == nil {
 		t.Fatal("errorCounts should be initialized")
 	}
-	if srv.ErrorCounts["refresh"] != 1 {
-		t.Errorf("errorCounts[refresh] = %v, want 1", srv.ErrorCounts["refresh"])
+	if srv.ErrorCounts[metrics.ErrorRefresh] != 1 {
+		t.Errorf("errorCounts[refresh] = %v, want 1", srv.ErrorCounts[metrics.ErrorRefresh])
 	}
 }
 
@@ -648,7 +636,7 @@ func TestSnapshot_boolean_conversions(t *testing.T) {
 		ResourcesRead:     true,
 		BandwidthRead:     true,
 		Sessions:          sessions.NewTracker(),
-		ErrorCounts:       map[string]float64{"refresh": 3},
+		ErrorCounts:       map[metrics.ErrorType]float64{metrics.ErrorRefresh: 3},
 		Libraries: []library.Library{
 			{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 10},
 		},

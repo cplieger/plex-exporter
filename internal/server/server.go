@@ -29,7 +29,7 @@ import (
 type Server struct {
 	LastItemsRefresh     time.Time
 	LastProvidersRefresh time.Time
-	ErrorCounts          map[string]float64
+	ErrorCounts          map[metrics.ErrorType]float64
 	deadlineMisses       map[string]float64
 	Client               *plex.Client
 	Sessions             *sessions.Tracker
@@ -68,7 +68,7 @@ func New(client *plex.Client) *Server {
 		Client:          client,
 		LastBandwidthAt: int(time.Now().Unix()),
 		Sessions:        sessions.NewTracker(),
-		ErrorCounts:     make(map[string]float64, len(metrics.ErrorTypes)),
+		ErrorCounts:     make(map[metrics.ErrorType]float64, len(metrics.ErrorTypes)),
 		Pace:            pace,
 		History:         history.New(client, pace),
 		walkSignal:      make(chan struct{}, 1),
@@ -81,25 +81,20 @@ func (s *Server) RunHistoryLoop(ctx context.Context) {
 	if s.History == nil {
 		return
 	}
-	s.History.Run(ctx, s.signalWalk, func() { s.recordError("history_fetch") })
+	s.History.Run(ctx, s.signalWalk, func() { s.recordError(metrics.ErrorHistoryFetch) })
 }
 
-// recordError increments the error counter for the given type. The type
-// must be a member of metrics.ErrorTypes; unknown types are silently
-// dropped to preserve the Prometheus cardinality bound.
-func (s *Server) recordError(typ string) {
+// recordError increments the error counter for the given type.
+func (s *Server) recordError(typ metrics.ErrorType) {
 	s.mu.Lock()
 	s.recordErrorLocked(typ)
 	s.mu.Unlock()
 }
 
 // recordErrorLocked is recordError for a caller already holding s.mu.
-func (s *Server) recordErrorLocked(typ string) {
-	if !slices.Contains(metrics.ErrorTypes, typ) {
-		return
-	}
+func (s *Server) recordErrorLocked(typ metrics.ErrorType) {
 	if s.ErrorCounts == nil {
-		s.ErrorCounts = make(map[string]float64, len(metrics.ErrorTypes))
+		s.ErrorCounts = make(map[metrics.ErrorType]float64, len(metrics.ErrorTypes))
 	}
 	s.ErrorCounts[typ]++
 }
@@ -152,7 +147,7 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 		s.Libraries = libs
 		s.LastProvidersRefresh = time.Now()
 		for range refused {
-			s.recordErrorLocked("library_items")
+			s.recordErrorLocked(metrics.ErrorLibraryItems)
 		}
 		s.mu.Unlock()
 		if refused > 0 {
@@ -223,7 +218,7 @@ func (o *refreshOutage) recovered(now time.Time) {
 // logged, so RunRefreshLoop logs only its recovery or a different error.
 // Call it before RunRefreshLoop starts.
 func (s *Server) StartDegraded(err error) {
-	s.recordError("refresh")
+	s.recordError(metrics.ErrorRefresh)
 	s.SetHTTPReachable(false)
 	s.outage = refreshOutage{since: time.Now(), lastErr: err.Error()}
 }
@@ -248,7 +243,7 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 func (s *Server) refreshTick(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil {
 		s.SetHTTPReachable(false)
-		s.recordError("refresh")
+		s.recordError(metrics.ErrorRefresh)
 		s.outage.failed(time.Now(), err)
 		return
 	}
@@ -283,7 +278,7 @@ func (s *Server) snapshotLibraries() []library.Library {
 type snapshot struct {
 	walks               map[string]libWalk
 	activities          map[activityKey]float64
-	ErrorCounts         map[string]float64
+	ErrorCounts         map[metrics.ErrorType]float64
 	deadlineMisses      map[string]float64
 	PlatformVersion     string
 	Name                string
@@ -333,7 +328,7 @@ func (s *Server) snapshot() snapshot {
 		ResourcesRead:    s.ResourcesRead,
 		BandwidthRead:    s.BandwidthRead,
 		Libraries:        make([]library.Library, len(s.Libraries)),
-		ErrorCounts:      make(map[string]float64, len(s.ErrorCounts)),
+		ErrorCounts:      make(map[metrics.ErrorType]float64, len(s.ErrorCounts)),
 	}
 	copy(snap.Libraries, s.Libraries)
 	maps.Copy(snap.ErrorCounts, s.ErrorCounts)
@@ -466,7 +461,7 @@ func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType in
 		if ctx.Err() == nil {
 			slog.Warn("library item count fetch failed",
 				"library_id", libID, "type_param", metadataType, "error", err)
-			s.recordError("library_items")
+			s.recordError(metrics.ErrorLibraryItems)
 		} else {
 			s.recordDeadlineMiss(ctx, "library_items")
 		}
@@ -475,7 +470,7 @@ func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType in
 	if count < 0 {
 		slog.Warn("library item count: negative total reported, ignoring",
 			"library_id", libID, "type_param", metadataType, "count", count)
-		s.recordError("library_items")
+		s.recordError(metrics.ErrorLibraryItems)
 		return 0, false
 	}
 	return count, true
@@ -501,7 +496,7 @@ func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 // a proxy or a wrong base URL, which refreshUpdater and refreshPrefs raise on
 // their 15-minute cadence rather than this read's 5 seconds. Every other
 // cause names the read, so the 401 of a wrong token reaches an operator.
-func (s *Server) statisticsUnread(ctx context.Context, fetch string, err error) {
+func (s *Server) statisticsUnread(ctx context.Context, fetch string, typ metrics.ErrorType, err error) {
 	var se *plexapi.StatusError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -514,14 +509,14 @@ func (s *Server) statisticsUnread(ctx context.Context, fetch string, err error) 
 		slog.Debug("plex pass statistics unavailable", "fetch", fetch, "error", err)
 	default:
 		slog.Warn("plex pass statistics read failed", "fetch", fetch, "error", err)
-		s.recordError(fetch)
+		s.recordError(typ)
 	}
 }
 
 func (s *Server) refreshResources(ctx context.Context) {
 	stats, err := s.Client.StatisticsResources(ctx, 6)
 	if err != nil {
-		s.statisticsUnread(ctx, "resources", err)
+		s.statisticsUnread(ctx, "resources", metrics.ErrorResources, err)
 		s.mu.Lock()
 		s.ResourcesRead = false
 		s.mu.Unlock()
@@ -548,7 +543,7 @@ func (s *Server) refreshResources(ctx context.Context) {
 func (s *Server) refreshBandwidth(ctx context.Context) {
 	samples, err := s.Client.StatisticsBandwidth(ctx, 6)
 	if err != nil {
-		s.statisticsUnread(ctx, "bandwidth", err)
+		s.statisticsUnread(ctx, "bandwidth", metrics.ErrorBandwidth, err)
 		s.mu.Lock()
 		s.BandwidthRead = false
 		s.mu.Unlock()
@@ -634,7 +629,7 @@ func (s *Server) refreshSessions(ctx context.Context) {
 	if err != nil {
 		if !callerEnded(ctx, err) {
 			slog.Warn("session poll: failed to fetch sessions", "error", err)
-			s.recordError("sessions_fetch")
+			s.recordError(metrics.ErrorSessionsFetch)
 		}
 		s.SetSessionsReachable(false)
 		return
@@ -684,7 +679,7 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 		if err := plexapi.RatingKey(m.RatingKey).Validate(); err != nil {
 			key, _ := textsafe.SanitizeSingleLineCapped(m.RatingKey, maxLabelLen, "...")
 			slog.Warn("session poll: invalid rating key", "key", key)
-			s.recordError("invalid_rating_key")
+			s.recordError(metrics.ErrorInvalidRatingKey)
 			keyUsable = false
 		}
 		playerState := ""
@@ -729,7 +724,7 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 				deadlineHit.Store(true)
 			default:
 				slog.Warn("session poll: metadata fetch failed", "key", w.sess.RatingKey, "error", err)
-				s.recordError("metadata_fetch")
+				s.recordError(metrics.ErrorMetadataFetch)
 			}
 			return nil
 		})
@@ -737,7 +732,7 @@ func (s *Server) fetchSessionMedia(ctx context.Context, work []sessionWork) []*p
 	_ = g.Wait()
 	if deadlineHit.Load() && outer.Err() == nil {
 		slog.Warn("session poll: metadata fetch deadline spent", "deadline", sessionFetchDeadline)
-		s.recordError("metadata_fetch")
+		s.recordError(metrics.ErrorMetadataFetch)
 	}
 	return results
 }

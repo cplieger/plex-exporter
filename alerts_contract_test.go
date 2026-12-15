@@ -118,7 +118,7 @@ func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 	for _, typ := range metrics.ErrorTypes {
 		var by []string
 		for _, name := range []string{routeRead, collection} {
-			if ruleSelectsType(t, exprs[name], typ) {
+			if ruleSelectsType(t, exprs[name], string(typ)) {
 				by = append(by, name)
 			}
 		}
@@ -132,7 +132,7 @@ func TestAlerts_collection_rules_select_every_error_type_once(t *testing.T) {
 			t.Fatalf("Setup: no type matcher in %q", exprs[name])
 		}
 		for listed := range strings.SplitSeq(m[2], "|") {
-			if !slices.Contains(metrics.ErrorTypes, listed) {
+			if !slices.Contains(metrics.ErrorTypes, metrics.ErrorType(listed)) {
 				t.Errorf("%s names type %q, which metrics.ErrorTypes does not hold", name, listed)
 			}
 		}

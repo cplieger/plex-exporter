@@ -1668,7 +1668,7 @@ func TestDashboard_error_breakdown_renames_every_error_type(t *testing.T) {
 	// destination label, the replacement and the source label.
 	arm := regexp.MustCompile(`"type", "[^"]*", "type", "([^"]*)"\)`)
 	_, panels := loadDashboard(t)
-	var renamed []string
+	var renamed []metrics.ErrorType
 	found := false
 	for name, p := range panels {
 		if p.Spec.Title != title {
@@ -1680,7 +1680,7 @@ func TestDashboard_error_breakdown_renames_every_error_type(t *testing.T) {
 				t.Fatalf("%s %q reads %q, not plex_exporter_errors_total", name, title, e)
 			}
 			for _, m := range arm.FindAllStringSubmatch(e, -1) {
-				renamed = append(renamed, m[1])
+				renamed = append(renamed, metrics.ErrorType(m[1]))
 			}
 		}
 	}

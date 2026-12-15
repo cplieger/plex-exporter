@@ -729,7 +729,7 @@ func TestCollect_blind_start_emits_only_exporter_metrics(t *testing.T) {
 	if err := srv.Refresh(t.Context()); err == nil {
 		t.Fatal("Refresh() error = nil, want an error from a server answering 500")
 	}
-	srv.recordError("refresh")
+	srv.recordError(metrics.ErrorRefresh)
 	srv.SetHTTPReachable(false)
 
 	ms := gatherSamples(t, srv.collect)

@@ -169,9 +169,9 @@ var (
 // CONTRIBUTING.md names this row as the second edit a new error type needs, so
 // the row is a statement about metrics.ErrorTypes, and nothing else reads it.
 func TestMetricsDoc_error_type_row_lists_every_type(t *testing.T) {
-	var listed []string
+	var listed []metrics.ErrorType
 	for _, m := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(docField(t, "docs/metrics.md", metricsErrorTypes), -1) {
-		listed = append(listed, m[1])
+		listed = append(listed, metrics.ErrorType(m[1]))
 	}
 	slices.Sort(listed)
 	if want := slices.Sorted(slices.Values(metrics.ErrorTypes)); !slices.Equal(listed, want) {

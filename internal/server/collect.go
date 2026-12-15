@@ -66,7 +66,7 @@ func (s *Server) collect(em *emitter) {
 	// Emit one sample per known error type and fetch so rate()/increase()
 	// return zero rather than stale values.
 	for _, typ := range metrics.ErrorTypes {
-		em.emit(metrics.DescErrors, snap.ErrorCounts[typ], typ)
+		em.emit(metrics.DescErrors, snap.ErrorCounts[typ], string(typ))
 	}
 	for _, fetch := range metrics.RefreshFetches {
 		em.emit(metrics.DescRefreshDeadlineExceeded, snap.deadlineMisses[fetch], fetch)
