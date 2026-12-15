@@ -117,6 +117,32 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
           exit 1
         fi
         components=$(find "$tree/licenses" -mindepth 1 -maxdepth 1 -type d ! -name "$APP" | wc -l)
+        # BuildKit skips the stage that writes the Alpine package texts once the final
+        # stage stops copying from it, and the builders' folders still pass the check
+        # below, so an image with an apk database must list every installed package in
+        # APK-MANIFEST. Only its first column, the package name, is read. A failed copy
+        # is taken as no database (a distroless or scratch image) and skips the check;
+        # the daemon's message is printed so a skip for another cause shows in the log.
+        if apk_err=$(docker cp "$NAME:/lib/apk/db/installed" "$tree/apk-installed" 2>&1 >/dev/null); then
+          manifest=$tree/licenses/APK-MANIFEST
+          sed -n 's/^P://p' "$tree/apk-installed" | LC_ALL=C sort -u >"$tree/apk-names"
+          if [ -f "$manifest" ]; then
+            awk 'NF { print $1 }' "$manifest"
+          fi | LC_ALL=C sort -u >"$tree/apk-listed"
+          unlisted=$(LC_ALL=C comm -23 "$tree/apk-names" "$tree/apk-listed")
+          unknown=$(LC_ALL=C comm -13 "$tree/apk-names" "$tree/apk-listed")
+          if [ ! -f "$manifest" ] || [ -n "$unlisted$unknown" ]; then
+            rm -rf "$tree"
+            printf 'FAIL: %s image has an apk database but its /usr/share/licenses/APK-MANIFEST is missing or does not list the installed packages\n' "$APP" >&2
+            for side in "installed but not listed:$unlisted" "listed but not installed:$unknown"; do
+              printf '%s\n' "${side#*:}" | awk -v s="${side%%:*}" 'NF && ++n <= 5 { print "  " s ": " $0 } END { if (n > 5) print "  " s ": and " n - 5 " more" }' >&2
+            done
+            exit 1
+          fi
+          printf '%s APK-MANIFEST lists all %s installed apk packages\n' "$APP" "$(wc -l <"$tree/apk-names")"
+        else
+          printf '%s has no apk database, so no APK-MANIFEST to check: %s\n' "$APP" "$apk_err"
+        fi
         rm -rf "$tree"
         if [ "$components" -lt 1 ]; then
           printf 'FAIL: %s license tree holds only the image'\''s own files; no bundled component\n' "$APP" >&2
