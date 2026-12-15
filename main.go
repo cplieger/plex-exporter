@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -162,14 +161,13 @@ func run() int {
 
 	go ps.RunRefreshLoop(ctx)
 
+	// st holds from the bind to the drain and reads nothing from Plex, so an
+	// unreachable Plex never fails /healthz or /readyz.
 	st := health.NewStatus()
-	// ready holds from the bind to the drain and reads nothing from Plex, so
-	// an unreachable Plex never fails /readyz.
-	var ready atomic.Bool
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    metricsHandler(newRegistry(ps)),
 		Healthz:    probeHandler(st),
-		Readyz:     probeHandler(health.SignalFunc(ready.Load)),
+		Readyz:     probeHandler(st),
 		Setting:    "LISTEN_ADDR",
 		Addr:       listenAddr,
 		HostPolicy: func() *httpserver.HostPolicy { return hosts },
@@ -180,7 +178,6 @@ func run() int {
 	}
 
 	st.Set(true)
-	ready.Store(true)
 
 	go ps.Sessions.RunPruneLoop(ctx)
 	go ps.RunSessionPollLoop(ctx)
@@ -188,10 +185,10 @@ func run() int {
 	go ps.RunLibraryWalkLoop(ctx)
 
 	slog.Info("starting metrics server", "addr", ops.Addr().String())
-	// The ops listener outlives ctx by its own grace, so both verdicts flip at
-	// the signal and a probe answered during that window reads 503.
+	// The ops listener outlives ctx by its own grace, so the verdict both
+	// probes read flips at the signal and a probe answered during that window
+	// reads 503.
 	context.AfterFunc(ctx, func() {
-		ready.Store(false)
 		st.BeginDrain()
 		slog.Info("shutting down", "cause", context.Cause(ctx))
 	})
