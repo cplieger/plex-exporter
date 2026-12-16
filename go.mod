@@ -22,7 +22,7 @@ require (
 	github.com/VictoriaMetrics/metricsql v0.87.6 // indirect
 	github.com/cplieger/go/errcode v1.0.0-dev.7 // indirect
 	github.com/cplieger/go/filesafe v1.3.0-dev.7 // indirect
-	github.com/cplieger/go/jsonx v1.2.0-dev.9 // indirect
+	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/pathinside v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.12 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
