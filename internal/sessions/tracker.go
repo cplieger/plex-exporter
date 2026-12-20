@@ -53,8 +53,7 @@ type Session struct {
 	VideoEncode      string
 	SourceVideoCodec string
 	TargetVideoCodec string
-	// State is empty when Plex sent no player state or a word outside
-	// plexapi's four.
+	// An empty State means Plex sent none of plexapi's four words.
 	State            plexapi.PlayerState
 	Meta             plexapi.Item
 	MediaMeta        plexapi.Item

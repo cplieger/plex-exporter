@@ -612,9 +612,8 @@ func (s *Server) RunSessionPollLoop(ctx context.Context) {
 	}
 }
 
-// sessionWork pairs an active session with its player state.
-// keyUsable is false when the library refuses its rating key, which gates
-// the metadata read only: the session is still tracked.
+// sessionWork's keyUsable is false when the library refuses its rating
+// key, which gates the metadata read only: the session is still tracked.
 type sessionWork struct {
 	sess      *plexapi.Item
 	state     plexapi.PlayerState

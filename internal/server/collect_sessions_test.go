@@ -38,6 +38,10 @@ func TestCollectSessionsPlaying(t *testing.T) {
 	if len(ms) != 4 {
 		t.Errorf("collectSessions produced %d metrics, want 4", len(ms))
 	}
+	secs := byFamily(ms)[metrics.DescPlaySeconds.Name]
+	if len(secs) != 1 || secs[0].value < 10 || secs[0].value > 60 {
+		t.Errorf("play_seconds = %v, want one sample of about 10 (a playing session counts the time since it started)", secs)
+	}
 }
 
 func TestCollectSessionsSkipsZeroPlayStarted(t *testing.T) {
@@ -381,8 +385,10 @@ func TestCollectSessions_library_lookup_sets_labels(t *testing.T) {
 	}
 
 	// Find each session's metric by the session label
+	seen := map[string]bool{}
 	for _, m := range playMetrics {
 		labels := m.labels
+		seen[labels["session"]] = true
 		switch labels["session"] {
 		case "s1":
 			if labels["library"] != "PresetLib" {
@@ -399,6 +405,9 @@ func TestCollectSessions_library_lookup_sets_labels(t *testing.T) {
 				t.Errorf("s2 library_id = %q, want 5", labels["library_id"])
 			}
 		}
+	}
+	if !seen["s1"] || !seen["s2"] {
+		t.Errorf("play_count sessions = %v, want s1 and s2", seen)
 	}
 }
 
@@ -444,6 +453,12 @@ func TestCollectSessions_play_seconds_stopped_uses_prev(t *testing.T) {
 		Meta:           meta,
 		MediaMeta:      mediaMeta,
 		PrevPlayedTime: 5 * time.Second,
+		// A video transcode that ended with the session keeps its row at 0.
+		VideoTranscoding: true,
+		VideoDecode:      "software",
+		VideoEncode:      "software",
+		SourceVideoCodec: "hevc",
+		TargetVideoCodec: "h264",
 	}
 
 	srv := &Server{Name: "Srv", ID: "id1", Sessions: tracker}
@@ -460,5 +475,8 @@ func TestCollectSessions_play_seconds_stopped_uses_prev(t *testing.T) {
 	}
 	if val < 4 {
 		t.Errorf("play_seconds = %v, want ~5 (prevPlayedTime)", val)
+	}
+	if tc := byDesc[metrics.DescSessionVideoTranscode.Name]; len(tc) != 1 || tc[0].value != 0 {
+		t.Errorf("video transcode samples = %v, want one at 0 for the stopped session", tc)
 	}
 }

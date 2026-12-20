@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
@@ -92,35 +93,29 @@ func TestTrackerPrune_stale_boundary(t *testing.T) {
 	}
 }
 
-// TestSessionTrackerPrune_exact_timeout_boundary checks the stopped-session
-// timeout edge: a session stopped within sessionTimeout must be kept and one
-// stopped past it must be pruned (the guard is strictly greater-than, so the
-// boundary itself is retained).
+// A stopped session is kept up to and at sessionTimeout and pruned past it:
+// the guard is strictly greater-than. The fake clock holds the boundary
+// exactly.
 func TestSessionTrackerPrune_exact_timeout_boundary(t *testing.T) {
-	tracker := NewTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewTracker()
+		now := time.Now()
+		tracker.mu.Lock()
+		tracker.Sessions["at_timeout"] = Session{State: plexapi.PlayerStopped, LastUpdate: now.Add(-sessionTimeout)}
+		tracker.Sessions["just_past"] = Session{State: plexapi.PlayerStopped, LastUpdate: now.Add(-sessionTimeout - time.Nanosecond)}
+		tracker.mu.Unlock()
 
-	tracker.mu.Lock()
-	tracker.Sessions["barely_within"] = Session{
-		State:      plexapi.PlayerStopped,
-		LastUpdate: time.Now().Add(-sessionTimeout + 100*time.Millisecond),
-	}
-	tracker.Sessions["well_past"] = Session{
-		State:      plexapi.PlayerStopped,
-		LastUpdate: time.Now().Add(-sessionTimeout - time.Second),
-	}
-	tracker.mu.Unlock()
+		tracker.prune()
 
-	tracker.prune()
-
-	tracker.mu.Lock()
-	defer tracker.mu.Unlock()
-
-	if _, ok := tracker.Sessions["barely_within"]; !ok {
-		t.Error("barely_within should be kept (within timeout)")
-	}
-	if _, ok := tracker.Sessions["well_past"]; ok {
-		t.Error("well_past should be pruned (past timeout)")
-	}
+		tracker.mu.Lock()
+		defer tracker.mu.Unlock()
+		if _, ok := tracker.Sessions["at_timeout"]; !ok {
+			t.Error("a session stopped exactly sessionTimeout ago was pruned, want it kept")
+		}
+		if _, ok := tracker.Sessions["just_past"]; ok {
+			t.Error("a session stopped a nanosecond past sessionTimeout was kept, want it pruned")
+		}
+	})
 }
 
 func TestTrackerPrune_no_removals_emits_no_summary(t *testing.T) {

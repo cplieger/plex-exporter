@@ -570,7 +570,7 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 		t.Fatalf("after poll 1: s1 state = %q, want playing", snap["s1"].State)
 	}
 
-	// Poll 2: s1 is absent; refreshSessions must reconcile it to StateStopped
+	// Poll 2: s1 is absent; refreshSessions must reconcile it to stopped
 	// (the MarkAbsentStopped path) so it lands on the 60s stopped-prune timer
 	// instead of the 5m stale-orphan path. It stays tracked because
 	// refreshSessions itself does not prune.
@@ -947,9 +947,8 @@ func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *
 	}
 }
 
-// A player's state reaches the tracker only as one of plexapi's four words.
-// Any other word, a word in another case and a session with no player reach
-// it empty, which the tracker reads as neither playing nor stopped.
+// Only plexapi's four state words reach the tracker; anything else reaches
+// it empty.
 func TestBuildSessionWork_keeps_only_known_player_states(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -962,6 +961,7 @@ func TestBuildSessionWork_keeps_only_known_player_states(t *testing.T) {
 		{"stopped", &plexapi.Player{State: "stopped"}, plexapi.PlayerStopped},
 		{"another word", &plexapi.Player{State: "seeking"}, ""},
 		{"another case", &plexapi.Player{State: "Playing"}, ""},
+		{"no state", &plexapi.Player{}, ""},
 		{"no player", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
