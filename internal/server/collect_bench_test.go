@@ -15,13 +15,8 @@ import (
 
 // These benchmarks feed the weekly benchmark tracker. A scrape's cost scales
 // with playing-session count; truncLabel runs once per label value on the
-// same path.
-//
-// Both were dead until 2026-08: `go test ./...` compiles a benchmark but
-// never runs one without -bench, so benchServer's nil-dereference (Item.Player/
-// Session/User are pointers on plexapi.Item) went unnoticed. The fixture is
-// built with testMeta, decoding real JSON, so it cannot diverge from the wire
-// shape again.
+// same path. The fixture decodes real JSON through testMeta, so it keeps the
+// wire shape, where Item.Player, Session and User are pointers.
 
 // benchSessionJSON is one playing session as /status/sessions reports it:
 // direct-play movie, LAN client, known bandwidth and bitrate.
