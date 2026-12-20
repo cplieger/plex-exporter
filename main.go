@@ -55,12 +55,15 @@ func listenAddr() string {
 	return httpserver.ListenAddr(envx.String(envx.K("LISTEN_ADDR")), ":9594")
 }
 
+// allowedHostsKey is the Host allowlist setting, which the refusal names.
+var allowedHostsKey = envx.K("ALLOWED_HOSTS")
+
 // hostPolicy is the metrics port's Host allowlist, parsed from ALLOWED_HOSTS
 // with the ops listener's loopback exemption. An entry no Host can match is
 // dropped and logged to logger by its one-based position, never its text, which
 // can hold a credential; the other entries still apply.
 func hostPolicy(logger *slog.Logger) *httpserver.HostPolicy {
-	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(envx.String(envx.K("ALLOWED_HOSTS"))), httpserver.WithLoopbackExempt(true))
+	policy, refused := httpserver.ParseHostSetting(allowedHostsKey.String(), httpserver.SplitHostSetting(envx.String(allowedHostsKey)), httpserver.WithLoopbackExempt(true))
 	if len(refused.Setting) > 0 {
 		positions := make([]int, len(refused.Setting))
 		for i, index := range refused.Setting {
