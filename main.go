@@ -52,7 +52,7 @@ func main() {
 }
 
 func listenAddr() string {
-	return httpserver.ListenAddr(envx.String("LISTEN_ADDR"), ":9594")
+	return httpserver.ListenAddr(envx.String(envx.K("LISTEN_ADDR")), ":9594")
 }
 
 // hostPolicy is the metrics port's Host allowlist, parsed from ALLOWED_HOSTS
@@ -60,7 +60,7 @@ func listenAddr() string {
 // dropped and logged to logger by its one-based position, never its text, which
 // can hold a credential; the other entries still apply.
 func hostPolicy(logger *slog.Logger) *httpserver.HostPolicy {
-	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(envx.String("ALLOWED_HOSTS")), httpserver.WithLoopbackExempt(true))
+	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(envx.String(envx.K("ALLOWED_HOSTS"))), httpserver.WithLoopbackExempt(true))
 	if len(refused.Setting) > 0 {
 		positions := make([]int, len(refused.Setting))
 		for i, index := range refused.Setting {
@@ -96,14 +96,14 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	plexURL, err := envx.Require("PLEX_URL")
+	plexURL, err := envx.Require(envx.K("PLEX_URL"))
 	if err != nil {
 		slog.Error("startup config error", "error", err)
 		return 1
 	}
 	// envx.Secret: the token may arrive via PLEX_TOKEN_FILE, keeping it out
 	// of the container environment and docker inspect.
-	plexToken, err := envx.Secret("PLEX_TOKEN")
+	plexToken, err := envx.Secret(envx.K("PLEX_TOKEN"))
 	if err != nil {
 		slog.Error("startup config error", "error", err)
 		return 1
@@ -116,7 +116,7 @@ func run() int {
 	listenAddr := listenAddr()
 	hosts := hostPolicy(slog.Default())
 
-	caCertPath := envx.String("PLEX_CA_CERT_PATH")
+	caCertPath := envx.String(envx.K("PLEX_CA_CERT_PATH"))
 	// Neither value is logged: a Plex URL copied from Plex Web can carry an
 	// X-Plex-Token query, and a miswired Compose entry can put the token in
 	// the CA path.
