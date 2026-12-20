@@ -134,7 +134,7 @@ func (s *Server) collectSessions(em *emitter, srvName, srvID string, libs []libr
 		em.emit(metrics.DescPlayCount, 1, labelVals...)
 
 		totalPlay := sess.PrevPlayedTime
-		if sess.State == sessions.StatePlaying {
+		if sess.State == plexapi.PlayerPlaying {
 			totalPlay += time.Since(sess.PlayStarted)
 		}
 		em.emit(metrics.DescPlaySeconds, totalPlay.Seconds(), labelVals...)
@@ -142,7 +142,7 @@ func (s *Server) collectSessions(em *emitter, srvName, srvID string, libs []libr
 			// An ended session reads 0 while it waits to be pruned, so its
 			// row keeps the pipeline but it adds no transcode time.
 			transcoding := 1.0
-			if sess.State == sessions.StateStopped {
+			if sess.State == plexapi.PlayerStopped {
 				transcoding = 0
 			}
 			em.emit(metrics.DescSessionVideoTranscode, transcoding,

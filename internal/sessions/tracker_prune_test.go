@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/plexapi/v4"
 )
 
 const prunedSummaryMsg = "pruned expired sessions"
@@ -16,23 +18,23 @@ func TestTrackerPrune(t *testing.T) {
 
 	tracker.mu.Lock()
 	tracker.Sessions["old"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now().Add(-2 * sessionTimeout),
 	}
 	tracker.Sessions["recent"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now(),
 	}
 	tracker.Sessions["playing_fresh"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-2 * sessionTimeout),
 	}
 	tracker.Sessions["playing_stale"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-2 * staleSessionTimeout),
 	}
 	tracker.Sessions["paused_stale"] = Session{
-		State:      State("paused"),
+		State:      plexapi.PlayerPaused,
 		LastUpdate: time.Now().Add(-2 * staleSessionTimeout),
 	}
 	tracker.mu.Unlock()
@@ -68,12 +70,12 @@ func TestTrackerPrune_stale_boundary(t *testing.T) {
 	tracker.mu.Lock()
 	// Under the threshold — kept.
 	tracker.Sessions["under_threshold"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-staleSessionTimeout + time.Minute),
 	}
 	// Past the threshold — pruned.
 	tracker.Sessions["past_threshold"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-staleSessionTimeout - time.Second),
 	}
 	tracker.mu.Unlock()
@@ -91,35 +93,29 @@ func TestTrackerPrune_stale_boundary(t *testing.T) {
 	}
 }
 
-// TestSessionTrackerPrune_exact_timeout_boundary checks the stopped-session
-// timeout edge: a session stopped within sessionTimeout must be kept and one
-// stopped past it must be pruned (the guard is strictly greater-than, so the
-// boundary itself is retained).
+// A stopped session is kept up to and at sessionTimeout and pruned past it:
+// the guard is strictly greater-than. The fake clock holds the boundary
+// exactly.
 func TestSessionTrackerPrune_exact_timeout_boundary(t *testing.T) {
-	tracker := NewTracker()
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewTracker()
+		now := time.Now()
+		tracker.mu.Lock()
+		tracker.Sessions["at_timeout"] = Session{State: plexapi.PlayerStopped, LastUpdate: now.Add(-sessionTimeout)}
+		tracker.Sessions["just_past"] = Session{State: plexapi.PlayerStopped, LastUpdate: now.Add(-sessionTimeout - time.Nanosecond)}
+		tracker.mu.Unlock()
 
-	tracker.mu.Lock()
-	tracker.Sessions["barely_within"] = Session{
-		State:      StateStopped,
-		LastUpdate: time.Now().Add(-sessionTimeout + 100*time.Millisecond),
-	}
-	tracker.Sessions["well_past"] = Session{
-		State:      StateStopped,
-		LastUpdate: time.Now().Add(-sessionTimeout - time.Second),
-	}
-	tracker.mu.Unlock()
+		tracker.prune()
 
-	tracker.prune()
-
-	tracker.mu.Lock()
-	defer tracker.mu.Unlock()
-
-	if _, ok := tracker.Sessions["barely_within"]; !ok {
-		t.Error("barely_within should be kept (within timeout)")
-	}
-	if _, ok := tracker.Sessions["well_past"]; ok {
-		t.Error("well_past should be pruned (past timeout)")
-	}
+		tracker.mu.Lock()
+		defer tracker.mu.Unlock()
+		if _, ok := tracker.Sessions["at_timeout"]; !ok {
+			t.Error("a session stopped exactly sessionTimeout ago was pruned, want it kept")
+		}
+		if _, ok := tracker.Sessions["just_past"]; ok {
+			t.Error("a session stopped a nanosecond past sessionTimeout was kept, want it pruned")
+		}
+	})
 }
 
 func TestTrackerPrune_no_removals_emits_no_summary(t *testing.T) {
@@ -129,7 +125,7 @@ func TestTrackerPrune_no_removals_emits_no_summary(t *testing.T) {
 	tracker.mu.Lock()
 	// A fresh stopped session well within the timeout — not removable.
 	tracker.Sessions["keep"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now(),
 	}
 	tracker.mu.Unlock()
@@ -149,7 +145,7 @@ func TestTrackerPrune_stopped_removal_logs_stopped_count(t *testing.T) {
 	tracker := NewTracker()
 	tracker.mu.Lock()
 	tracker.Sessions["expired"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now().Add(-2 * sessionTimeout),
 	}
 	tracker.mu.Unlock()
@@ -176,7 +172,7 @@ func TestTrackerPrune_stale_removal_logs_stale_count(t *testing.T) {
 	tracker := NewTracker()
 	tracker.mu.Lock()
 	tracker.Sessions["orphan"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-2 * staleSessionTimeout),
 	}
 	tracker.mu.Unlock()
@@ -214,14 +210,14 @@ func TestTracker_logs_a_full_map_once(t *testing.T) {
 	logs := capture.Default(t)
 	tracker := NewTracker()
 	tracker.mu.Lock()
-	tracker.Sessions["ended"] = Session{State: StateStopped, LastUpdate: time.Now().Add(-2 * sessionTimeout)}
+	tracker.Sessions["ended"] = Session{State: plexapi.PlayerStopped, LastUpdate: time.Now().Add(-2 * sessionTimeout)}
 	for i := range maxTrackedSessions - 1 {
-		tracker.Sessions[fmt.Sprintf("s%d", i)] = Session{State: StatePlaying, LastUpdate: time.Now()}
+		tracker.Sessions[fmt.Sprintf("s%d", i)] = Session{State: plexapi.PlayerPlaying, LastUpdate: time.Now()}
 	}
 	tracker.mu.Unlock()
 
 	for i := range 5 {
-		tracker.Update(fmt.Sprintf("new%d", i), StatePlaying, nil, nil)
+		tracker.Update(fmt.Sprintf("new%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 	if got := logs.CountLevel(slog.LevelWarn, "session map full"); got != 1 {
 		t.Errorf("WARN session map full logged %d times for 5 drops, want 1", got)
@@ -241,8 +237,8 @@ func TestTracker_logs_a_full_map_once(t *testing.T) {
 		t.Errorf("session map has room again lacks dropped=5: %v", logs.Records())
 	}
 
-	tracker.Update("fits", StatePlaying, nil, nil)
-	tracker.Update("refused", StatePlaying, nil, nil)
+	tracker.Update("fits", plexapi.PlayerPlaying, nil, nil)
+	tracker.Update("refused", plexapi.PlayerPlaying, nil, nil)
 	if got := logs.CountLevel(slog.LevelWarn, "session map full"); got != 2 {
 		t.Errorf("WARN session map full logged %d times after the map filled again, want 2", got)
 	}

@@ -15,13 +15,13 @@ func TestTrackerUpdate(t *testing.T) {
 	tracker := NewTracker()
 
 	meta := &plexapi.Item{Title: "Test Movie", Type: "movie"}
-	tracker.Update("s1", StatePlaying, meta, nil)
+	tracker.Update("s1", plexapi.PlayerPlaying, meta, nil)
 
 	tracker.mu.Lock()
 	s := tracker.Sessions["s1"]
 	tracker.mu.Unlock()
 
-	if s.State != StatePlaying {
+	if s.State != plexapi.PlayerPlaying {
 		t.Errorf("state = %q, want playing", s.State)
 	}
 	if s.Meta.Title != "Test Movie" {
@@ -43,9 +43,9 @@ func TestTrackerUpdate_stop_accumulates_time(t *testing.T) {
 			Title: "Test",
 			Media: []plexapi.Media{{Bitrate: 1000}},
 		}
-		tracker.Update("s1", StatePlaying, meta, nil)
+		tracker.Update("s1", plexapi.PlayerPlaying, meta, nil)
 		synctest.Sleep(10 * time.Millisecond)
-		tracker.Update("s1", StateStopped, nil, nil)
+		tracker.Update("s1", plexapi.PlayerStopped, nil, nil)
 
 		tracker.mu.Lock()
 		s := tracker.Sessions["s1"]
@@ -61,10 +61,10 @@ func TestTrackerUpdateMetadata(t *testing.T) {
 	tracker := NewTracker()
 
 	meta := &plexapi.Item{Title: "Original"}
-	tracker.Update("s1", StatePlaying, meta, nil)
+	tracker.Update("s1", plexapi.PlayerPlaying, meta, nil)
 
 	newMeta := &plexapi.Item{Title: "Updated"}
-	tracker.Update("s1", StatePlaying, newMeta, nil)
+	tracker.Update("s1", plexapi.PlayerPlaying, newMeta, nil)
 
 	tracker.mu.Lock()
 	s := tracker.Sessions["s1"]
@@ -78,13 +78,13 @@ func TestTrackerUpdateMetadata(t *testing.T) {
 func TestTrackerNilMeta(t *testing.T) {
 	tracker := NewTracker()
 
-	tracker.Update("s1", StatePlaying, nil, nil)
+	tracker.Update("s1", plexapi.PlayerPlaying, nil, nil)
 
 	tracker.mu.Lock()
 	s := tracker.Sessions["s1"]
 	tracker.mu.Unlock()
 
-	if s.State != StatePlaying {
+	if s.State != plexapi.PlayerPlaying {
 		t.Errorf("state = %q, want playing", s.State)
 	}
 }
@@ -119,9 +119,9 @@ func TestSessionTrackerResumeAfterStop(t *testing.T) {
 			Title: "Resume Test",
 			Media: []plexapi.Media{{Bitrate: 2000}},
 		}
-		tracker.Update("s1", StatePlaying, meta, nil)
+		tracker.Update("s1", plexapi.PlayerPlaying, meta, nil)
 		synctest.Sleep(10 * time.Millisecond)
-		tracker.Update("s1", StateStopped, nil, nil)
+		tracker.Update("s1", plexapi.PlayerStopped, nil, nil)
 
 		tracker.mu.Lock()
 		prev := tracker.Sessions["s1"].PrevPlayedTime
@@ -132,9 +132,9 @@ func TestSessionTrackerResumeAfterStop(t *testing.T) {
 		}
 
 		// Resume playing
-		tracker.Update("s1", StatePlaying, nil, nil)
+		tracker.Update("s1", plexapi.PlayerPlaying, nil, nil)
 		synctest.Sleep(25 * time.Millisecond)
-		tracker.Update("s1", StateStopped, nil, nil)
+		tracker.Update("s1", plexapi.PlayerStopped, nil, nil)
 
 		tracker.mu.Lock()
 		after := tracker.Sessions["s1"].PrevPlayedTime
@@ -151,7 +151,7 @@ func TestSessionTrackerMediaMetaUpdate(t *testing.T) {
 
 	meta := &plexapi.Item{Title: "Session", RatingKey: "12345"}
 	mediaMeta := &plexapi.Item{Title: "Media Info", Type: "movie"}
-	tracker.Update("s1", StatePlaying, meta, mediaMeta)
+	tracker.Update("s1", plexapi.PlayerPlaying, meta, mediaMeta)
 
 	tracker.mu.Lock()
 	s := tracker.Sessions["s1"]
@@ -174,7 +174,7 @@ func TestSessionTrackerUpdate_truncates_long_session_key(t *testing.T) {
 	tracker := NewTracker()
 	longKey := strings.Repeat("x", maxSessionKeyLen+20)
 	meta := &plexapi.Item{Title: "Long Key"}
-	tracker.Update(longKey, StatePlaying, meta, nil)
+	tracker.Update(longKey, plexapi.PlayerPlaying, meta, nil)
 
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -192,7 +192,7 @@ func TestSessionTrackerUpdate_rejects_new_when_full(t *testing.T) {
 	tracker := NewTracker()
 
 	for i := range maxTrackedSessions {
-		tracker.Update(fmt.Sprintf("s%d", i), StatePlaying, nil, nil)
+		tracker.Update(fmt.Sprintf("s%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 
 	tracker.mu.Lock()
@@ -204,7 +204,7 @@ func TestSessionTrackerUpdate_rejects_new_when_full(t *testing.T) {
 	}
 
 	// New session should be rejected
-	tracker.Update("new-session", StatePlaying, nil, nil)
+	tracker.Update("new-session", plexapi.PlayerPlaying, nil, nil)
 
 	tracker.mu.Lock()
 	_, exists := tracker.Sessions["new-session"]
@@ -222,17 +222,17 @@ func TestSessionTrackerUpdate_rejects_new_when_full(t *testing.T) {
 func TestTrackerCounts_counts_each_dropped_session(t *testing.T) {
 	tracker := NewTracker()
 	for i := range maxTrackedSessions {
-		tracker.Update(fmt.Sprintf("s%d", i), StatePlaying, nil, nil)
+		tracker.Update(fmt.Sprintf("s%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 	if tracked, dropped := tracker.Counts(); tracked != maxTrackedSessions || dropped != 0 {
 		t.Fatalf("Setup: Counts() = %d, %d at the cap, want %d, 0", tracked, dropped, maxTrackedSessions)
 	}
 
 	for i := range 5 {
-		tracker.Update(fmt.Sprintf("new%d", i), StatePlaying, nil, nil)
+		tracker.Update(fmt.Sprintf("new%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
-	tracker.Update("new0", StatePlaying, nil, nil)
-	tracker.Update("s0", StatePaused, nil, nil)
+	tracker.Update("new0", plexapi.PlayerPlaying, nil, nil)
+	tracker.Update("s0", plexapi.PlayerPaused, nil, nil)
 
 	tracked, dropped := tracker.Counts()
 	if tracked != maxTrackedSessions {
@@ -247,16 +247,16 @@ func TestSessionTrackerUpdate_existing_session_updates_when_full(t *testing.T) {
 	tracker := NewTracker()
 
 	for i := range maxTrackedSessions {
-		tracker.Update(fmt.Sprintf("s%d", i), StatePlaying, nil, nil)
+		tracker.Update(fmt.Sprintf("s%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 
-	tracker.Update("s0", StateStopped, nil, nil)
+	tracker.Update("s0", plexapi.PlayerStopped, nil, nil)
 
 	tracker.mu.Lock()
 	s := tracker.Sessions["s0"]
 	tracker.mu.Unlock()
 
-	if s.State != StateStopped {
+	if s.State != plexapi.PlayerStopped {
 		t.Errorf("existing session state = %q, want stopped (should update even when full)", s.State)
 	}
 }
@@ -268,7 +268,7 @@ func TestUpdateLibraryLabels_normalizes_long_key(t *testing.T) {
 	tracker := NewTracker()
 	longKey := strings.Repeat("a", maxSessionKeyLen+30)
 
-	tracker.Update(longKey, StatePlaying, &plexapi.Item{Title: "LongKey"}, nil)
+	tracker.Update(longKey, plexapi.PlayerPlaying, &plexapi.Item{Title: "LongKey"}, nil)
 
 	truncated := longKey[:maxSessionKeyLen]
 	tracker.mu.Lock()
@@ -300,7 +300,7 @@ func TestUpdateLibraryLabels_short_key_unchanged(t *testing.T) {
 	tracker := NewTracker()
 	shortKey := "short-session-id"
 
-	tracker.Update(shortKey, StatePlaying, &plexapi.Item{Title: "Short"}, nil)
+	tracker.Update(shortKey, plexapi.PlayerPlaying, &plexapi.Item{Title: "Short"}, nil)
 
 	var called bool
 	tracker.UpdateLibraryLabels(shortKey, func(s *Session) {
@@ -344,45 +344,23 @@ func TestNormalizeKey(t *testing.T) {
 	}
 }
 
-func TestParseState(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  string
-		want State
-	}{
-		{"playing", "playing", StatePlaying},
-		{"stopped", "stopped", StateStopped},
-		{"paused", "paused", StatePaused},
-		{"unknown maps to other", "buffering", stateOther},
-		{"empty maps to other", "", stateOther},
-		{"case-sensitive Playing is not playing", "Playing", stateOther},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := ParseState(tc.raw); got != tc.want {
-				t.Errorf("ParseState(%q) = %q, want %q", tc.raw, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestTrackerUpdate_playing_to_paused_accumulates(t *testing.T) {
 	tracker := NewTracker()
 	tracker.mu.Lock()
 	tracker.Sessions["s1"] = Session{
-		State:       StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		PlayStarted: time.Now().Add(-10 * time.Second),
 		LastUpdate:  time.Now(),
 		Meta:        plexapi.Item{Media: []plexapi.Media{{Bitrate: 1000}}},
 	}
 	tracker.mu.Unlock()
 
-	tracker.Update("s1", StatePaused, nil, nil)
+	tracker.Update("s1", plexapi.PlayerPaused, nil, nil)
 
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 	s := tracker.Sessions["s1"]
-	if s.State != StatePaused {
+	if s.State != plexapi.PlayerPaused {
 		t.Errorf("state = %q, want paused", s.State)
 	}
 	if s.PrevPlayedTime == 0 {
@@ -395,13 +373,13 @@ func TestTrackerUpdate_paused_to_playing_resets_playstarted(t *testing.T) {
 	oldStart := time.Now().Add(-time.Hour)
 	tracker.mu.Lock()
 	tracker.Sessions["s1"] = Session{
-		State:       StatePaused,
+		State:       plexapi.PlayerPaused,
 		PlayStarted: oldStart,
 		LastUpdate:  time.Now(),
 	}
 	tracker.mu.Unlock()
 
-	tracker.Update("s1", StatePlaying, nil, nil)
+	tracker.Update("s1", plexapi.PlayerPlaying, nil, nil)
 
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -420,42 +398,42 @@ func TestMarkAbsentStopped(t *testing.T) {
 
 	tests := []struct {
 		name           string
-		state          State
+		state          plexapi.PlayerState
 		meta           plexapi.Item
 		present        []string
-		wantState      State
+		wantState      plexapi.PlayerState
 		wantTimeBanked bool
 	}{
 		{
 			name:           "absent playing with media banks play time",
-			state:          StatePlaying,
+			state:          plexapi.PlayerPlaying,
 			meta:           withMedia,
 			present:        nil,
-			wantState:      StateStopped,
+			wantState:      plexapi.PlayerStopped,
 			wantTimeBanked: true,
 		},
 		{
 			name:           "absent playing without media banks play time",
-			state:          StatePlaying,
+			state:          plexapi.PlayerPlaying,
 			meta:           noMedia,
 			present:        nil,
-			wantState:      StateStopped,
+			wantState:      plexapi.PlayerStopped,
 			wantTimeBanked: true,
 		},
 		{
 			name:           "absent paused transitions to stopped without banking",
-			state:          StatePaused,
+			state:          plexapi.PlayerPaused,
 			meta:           withMedia,
 			present:        nil,
-			wantState:      StateStopped,
+			wantState:      plexapi.PlayerStopped,
 			wantTimeBanked: false,
 		},
 		{
 			name:           "present playing session is left untouched",
-			state:          StatePlaying,
+			state:          plexapi.PlayerPlaying,
 			meta:           withMedia,
 			present:        []string{"s1"},
-			wantState:      StatePlaying,
+			wantState:      plexapi.PlayerPlaying,
 			wantTimeBanked: false,
 		},
 	}
@@ -491,7 +469,7 @@ func TestMarkAbsentStopped_already_stopped_not_rebanked(t *testing.T) {
 	stoppedAt := time.Now().Add(-2 * time.Minute)
 	tracker.mu.Lock()
 	tracker.Sessions["gone"] = Session{
-		State:          StateStopped,
+		State:          plexapi.PlayerStopped,
 		PlayStarted:    time.Now().Add(-10 * time.Minute),
 		LastUpdate:     stoppedAt,
 		PrevPlayedTime: 5 * time.Second,
@@ -515,7 +493,7 @@ func TestMarkAbsentStopped_already_stopped_not_rebanked(t *testing.T) {
 func TestMarkAbsentStopped_normalizes_present_keys(t *testing.T) {
 	tracker := NewTracker()
 	longKey := strings.Repeat("k", maxSessionKeyLen+30)
-	tracker.Update(longKey, StatePlaying, &plexapi.Item{Title: "long"}, nil)
+	tracker.Update(longKey, plexapi.PlayerPlaying, &plexapi.Item{Title: "long"}, nil)
 
 	// Reporting the same long key as present must normalize to the stored
 	// key so the session is not transitioned to stopped.
@@ -524,7 +502,7 @@ func TestMarkAbsentStopped_normalizes_present_keys(t *testing.T) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 	s := tracker.Sessions[normalizeKey(longKey)]
-	if s.State != StatePlaying {
+	if s.State != plexapi.PlayerPlaying {
 		t.Errorf("state = %q, want playing (a present key must be normalized to match the stored key)", s.State)
 	}
 }
@@ -549,7 +527,7 @@ func TestNormalizeKey_continuation_bytes_walk_to_zero(t *testing.T) {
 
 func TestSnapshotSessions_returns_independent_copy(t *testing.T) {
 	tracker := NewTracker()
-	tracker.Update("s1", StatePlaying, nil, nil)
+	tracker.Update("s1", plexapi.PlayerPlaying, nil, nil)
 
 	snap := tracker.SnapshotSessions()
 	if len(snap) != 1 {
@@ -559,7 +537,7 @@ func TestSnapshotSessions_returns_independent_copy(t *testing.T) {
 	// Mutating the returned map must not affect the tracker's: the collector
 	// iterates the snapshot outside the tracker lock, so a shared map would
 	// be a data race.
-	snap["s2"] = Session{State: StatePlaying}
+	snap["s2"] = Session{State: plexapi.PlayerPlaying}
 	delete(snap, "s1")
 
 	tracker.mu.Lock()
@@ -576,13 +554,13 @@ func TestTrackerUpdate_stop_without_media_banks_time(t *testing.T) {
 	tracker := NewTracker()
 	tracker.mu.Lock()
 	tracker.Sessions["s1"] = Session{
-		State:       StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		PlayStarted: time.Now().Add(-10 * time.Second),
 		LastUpdate:  time.Now(),
 	}
 	tracker.mu.Unlock()
 
-	tracker.Update("s1", StateStopped, nil, nil)
+	tracker.Update("s1", plexapi.PlayerStopped, nil, nil)
 
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()

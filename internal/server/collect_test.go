@@ -544,7 +544,7 @@ func TestCollectWithActiveSessions(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted:    time.Now().Add(-5 * time.Second),
 		LastUpdate:     time.Now(),
-		State:          sessions.StatePlaying,
+		State:          plexapi.PlayerPlaying,
 		LibName:        "Movies",
 		LibID:          "1",
 		LibType:        library.TypeMovie,
@@ -805,10 +805,10 @@ func TestCollector_serves_build_info_before_plex_answers(t *testing.T) {
 func TestCollect_session_tracker_fill_and_drops(t *testing.T) {
 	srv := New(nil)
 	for i := range 256 {
-		srv.Sessions.Update(fmt.Sprintf("s%d", i), sessions.StatePlaying, nil, nil)
+		srv.Sessions.Update(fmt.Sprintf("s%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 	for i := range 3 {
-		srv.Sessions.Update(fmt.Sprintf("new%d", i), sessions.StatePlaying, nil, nil)
+		srv.Sessions.Update(fmt.Sprintf("new%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 
 	if got, ok := valueOf(t, srv, metrics.DescSessionsTracked, nil); !ok || got != 256 {

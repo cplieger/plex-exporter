@@ -476,7 +476,7 @@ func TestCollect_every_emitted_family_is_described(t *testing.T) {
 	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)
 	meta := testMeta(t, `{"sessionKey":"s1","Session":{"bandwidth":900},"Media":[{"bitrate":800}]}`)
-	srv.Sessions.Update("s1", sessions.StatePlaying, &meta, nil)
+	srv.Sessions.Update("s1", plexapi.PlayerPlaying, &meta, nil)
 	srv.Sessions.UpdateLibraryLabels("s1", func(ss *sessions.Session) {
 		ss.VideoTranscoding, ss.VideoDecode, ss.VideoEncode = true, "hardware", "hardware"
 	})

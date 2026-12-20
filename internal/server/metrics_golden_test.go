@@ -49,16 +49,16 @@ func goldenServer(t *testing.T) *Server {
 		"Media":[{"bitrate":8000,"videoResolution":"1080","Part":[{"decision":"transcode"}]}]}`)
 	media := testMeta(t, `{"ratingKey":"10","type":"movie","title":"Movie Ten","librarySectionID":1,
 		"Media":[{"videoResolution":"4k"}]}`)
-	srv.Sessions.Update("s1", sessions.StatePlaying, &meta, &media)
+	srv.Sessions.Update("s1", plexapi.PlayerPlaying, &meta, &media)
 	srv.Sessions.UpdateLibraryLabels("s1", func(ss *sessions.Session) {
 		ss.TranscodeType, ss.SubtitleAction = "video", "burn"
 		ss.VideoTranscoding, ss.VideoDecode, ss.VideoEncode = true, "hardware", "software"
 		ss.SourceVideoCodec, ss.TargetVideoCodec = "hevc", "h264"
 	})
 	ep := testMeta(t, `{"sessionKey":"s2","ratingKey":"21","type":"episode","grandparentTitle":"Show","parentTitle":"Season 2","title":"Pilot","index":3}`)
-	srv.Sessions.Update("s2", sessions.StatePlaying, &ep, &ep)
+	srv.Sessions.Update("s2", plexapi.PlayerPlaying, &ep, &ep)
 	time.Sleep(90 * time.Second)
-	srv.Sessions.Update("s2", sessions.StatePaused, nil, nil)
+	srv.Sessions.Update("s2", plexapi.PlayerPaused, nil, nil)
 	time.Sleep(30 * time.Second)
 	now := time.Now()
 	srv.History = history.New(fixedHistory{

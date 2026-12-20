@@ -11,34 +11,6 @@ import (
 	"github.com/cplieger/plexapi/v4"
 )
 
-// State is a normalised session playback state derived from the Plex
-// /status/sessions Player.State string.
-type State string
-
-// State values observed from Plex session polling.
-const (
-	StatePlaying State = "playing"
-	StateStopped State = "stopped"
-	StatePaused  State = "paused"
-	stateOther   State = "other"
-)
-
-// ParseState maps a raw Plex wire-protocol state string to a typed
-// State constant. An unknown value maps to the State "other" so the state
-// machine handles it intentionally rather than silently.
-func ParseState(raw string) State {
-	switch State(raw) {
-	case StatePlaying:
-		return StatePlaying
-	case StateStopped:
-		return StateStopped
-	case StatePaused:
-		return StatePaused
-	default:
-		return stateOther
-	}
-}
-
 // sessionTimeout bounds how long a stopped session may remain in the
 // tracker map before prune reclaims it.
 const sessionTimeout = time.Minute
@@ -81,7 +53,8 @@ type Session struct {
 	VideoEncode      string
 	SourceVideoCodec string
 	TargetVideoCodec string
-	State            State
+	// An empty State means Plex sent none of plexapi's four words.
+	State            plexapi.PlayerState
 	Meta             plexapi.Item
 	MediaMeta        plexapi.Item
 	PrevPlayedTime   time.Duration
@@ -169,7 +142,7 @@ func (s *Session) bankPlayTime(now time.Time) {
 // cached metadata on the tracked session. On a playing→non-playing
 // transition the elapsed play time is banked into PrevPlayedTime to keep
 // plex_play_seconds_total monotonic.
-func (t *Tracker) Update(id string, newState State, meta, mediaMeta *plexapi.Item) {
+func (t *Tracker) Update(id string, newState plexapi.PlayerState, meta, mediaMeta *plexapi.Item) {
 	id = normalizeKey(id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -197,10 +170,10 @@ func (t *Tracker) Update(id string, newState State, meta, mediaMeta *plexapi.Ite
 		}
 	}
 
-	if s.State == StatePlaying && newState != StatePlaying {
+	if s.State == plexapi.PlayerPlaying && newState != plexapi.PlayerPlaying {
 		s.bankPlayTime(time.Now())
 	}
-	if s.State != StatePlaying && newState == StatePlaying {
+	if s.State != plexapi.PlayerPlaying && newState == plexapi.PlayerPlaying {
 		s.PlayStarted = time.Now()
 	}
 
@@ -210,7 +183,7 @@ func (t *Tracker) Update(id string, newState State, meta, mediaMeta *plexapi.Ite
 }
 
 // MarkAbsentStopped transitions every tracked session whose key is not in
-// presentKeys to StateStopped, so a stream that vanished from the poll
+// presentKeys to stopped, so a stream that vanished from the poll
 // moves onto the 60s stopped-prune path instead of lingering to the
 // 5-minute stale timeout. A session already stopped is left untouched; a
 // playing session banks its elapsed play time on the implicit
@@ -228,13 +201,13 @@ func (t *Tracker) MarkAbsentStopped(presentKeys []string) {
 			continue
 		}
 		s := t.Sessions[k]
-		if s.State == StateStopped {
+		if s.State == plexapi.PlayerStopped {
 			continue
 		}
-		if s.State == StatePlaying {
+		if s.State == plexapi.PlayerPlaying {
 			s.bankPlayTime(now)
 		}
-		s.State = StateStopped
+		s.State = plexapi.PlayerStopped
 		s.LastUpdate = now
 		t.Sessions[k] = s
 	}
@@ -251,10 +224,10 @@ func (t *Tracker) prune() {
 		s := t.Sessions[k]
 		remove := false
 		switch {
-		case s.State == StateStopped && time.Since(s.LastUpdate) > sessionTimeout:
+		case s.State == plexapi.PlayerStopped && time.Since(s.LastUpdate) > sessionTimeout:
 			remove = true
 			pruned++
-		case s.State != StateStopped && time.Since(s.LastUpdate) > staleSessionTimeout:
+		case s.State != plexapi.PlayerStopped && time.Since(s.LastUpdate) > staleSessionTimeout:
 			slog.Warn("pruning stale non-stopped session",
 				"id", k, "state", s.State, "idle", time.Since(s.LastUpdate))
 			remove = true

@@ -7,6 +7,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
+	"github.com/cplieger/plexapi/v4"
 )
 
 func TestCollectSessionsPlaying(t *testing.T) {
@@ -21,7 +22,7 @@ func TestCollectSessionsPlaying(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted:    time.Now().Add(-10 * time.Second),
 		LastUpdate:     time.Now(),
-		State:          sessions.StatePlaying,
+		State:          plexapi.PlayerPlaying,
 		LibName:        "Movies",
 		LibID:          "1",
 		LibType:        library.TypeMovie,
@@ -37,12 +38,16 @@ func TestCollectSessionsPlaying(t *testing.T) {
 	if len(ms) != 4 {
 		t.Errorf("collectSessions produced %d metrics, want 4", len(ms))
 	}
+	secs := byFamily(ms)[metrics.DescPlaySeconds.Name]
+	if len(secs) != 1 || secs[0].value < 10 || secs[0].value > 60 {
+		t.Errorf("play_seconds = %v, want one sample of about 10 (a playing session counts the time since it started)", secs)
+	}
 }
 
 func TestCollectSessionsSkipsZeroPlayStarted(t *testing.T) {
 	tracker := sessions.NewTracker()
 	tracker.Sessions["s1"] = sessions.Session{
-		State:      sessions.StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now(),
 		// playStarted is zero — should be skipped
 	}
@@ -62,7 +67,7 @@ func TestCollectSessionsLibraryLookup(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted:    time.Now().Add(-5 * time.Second),
 		LastUpdate:     time.Now(),
-		State:          sessions.StateStopped,
+		State:          plexapi.PlayerStopped,
 		Meta:           meta,
 		MediaMeta:      mediaMeta,
 		PrevPlayedTime: 5 * time.Second,
@@ -84,7 +89,7 @@ func TestCollectSessionsUnknownLibrary(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-1 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		Meta:        meta,
 		MediaMeta:   mediaMeta,
 	}
@@ -104,7 +109,7 @@ func TestCollectSessionsPendingTranscodeNormalized(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted:   time.Now().Add(-1 * time.Second),
 		LastUpdate:    time.Now(),
-		State:         sessions.StatePlaying,
+		State:         plexapi.PlayerPlaying,
 		TranscodeType: metrics.ValPending, // should be normalized to "none"
 		LibName:       "Movies",
 		LibID:         "1",
@@ -132,7 +137,7 @@ func TestCollectSessionsEpisodeLabels(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-3 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "TV Shows",
 		LibID:       "2",
 		LibType:     library.TypeShow,
@@ -164,7 +169,7 @@ func TestCollectSessionsMultipleSessions(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-5 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "Movies",
 		LibID:       "1",
 		LibType:     library.TypeMovie,
@@ -174,7 +179,7 @@ func TestCollectSessionsMultipleSessions(t *testing.T) {
 	tracker.Sessions["s2"] = sessions.Session{
 		PlayStarted: time.Now().Add(-2 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "Movies",
 		LibID:       "1",
 		LibType:     library.TypeMovie,
@@ -207,7 +212,7 @@ func TestCollectSessions_stream_labels_from_media(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted:    time.Now().Add(-5 * time.Second),
 		LastUpdate:     time.Now(),
-		State:          sessions.StatePlaying,
+		State:          plexapi.PlayerPlaying,
 		LibName:        "Movies",
 		LibID:          "1",
 		LibType:        library.TypeMovie,
@@ -278,7 +283,7 @@ func TestCollectSessions_no_media_uses_defaults(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-1 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "Movies",
 		LibID:       "1",
 		LibType:     library.TypeMovie,
@@ -323,7 +328,7 @@ func TestCollectSessions_local_true_label(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-1 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "Movies",
 		LibID:       "1",
 		LibType:     library.TypeMovie,
@@ -353,7 +358,7 @@ func TestCollectSessions_library_lookup_sets_labels(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-1 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "PresetLib",
 		LibID:       "42",
 		LibType:     "movie",
@@ -366,7 +371,7 @@ func TestCollectSessions_library_lookup_sets_labels(t *testing.T) {
 	tracker.Sessions["s2"] = sessions.Session{
 		PlayStarted: time.Now().Add(-1 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		Meta:        meta,
 		MediaMeta:   mediaMeta2,
 	}
@@ -380,8 +385,10 @@ func TestCollectSessions_library_lookup_sets_labels(t *testing.T) {
 	}
 
 	// Find each session's metric by the session label
+	seen := map[string]bool{}
 	for _, m := range playMetrics {
 		labels := m.labels
+		seen[labels["session"]] = true
 		switch labels["session"] {
 		case "s1":
 			if labels["library"] != "PresetLib" {
@@ -399,6 +406,9 @@ func TestCollectSessions_library_lookup_sets_labels(t *testing.T) {
 			}
 		}
 	}
+	if !seen["s1"] || !seen["s2"] {
+		t.Errorf("play_count sessions = %v, want s1 and s2", seen)
+	}
 }
 
 func TestCollectSessions_bandwidth_only_when_positive(t *testing.T) {
@@ -412,7 +422,7 @@ func TestCollectSessions_bandwidth_only_when_positive(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted: time.Now().Add(-1 * time.Second),
 		LastUpdate:  time.Now(),
-		State:       sessions.StatePlaying,
+		State:       plexapi.PlayerPlaying,
 		LibName:     "Movies",
 		LibID:       "1",
 		LibType:     library.TypeMovie,
@@ -436,13 +446,19 @@ func TestCollectSessions_play_seconds_stopped_uses_prev(t *testing.T) {
 	tracker.Sessions["s1"] = sessions.Session{
 		PlayStarted:    time.Now().Add(-1000 * time.Second),
 		LastUpdate:     time.Now(),
-		State:          sessions.StateStopped,
+		State:          plexapi.PlayerStopped,
 		LibName:        "Movies",
 		LibID:          "1",
 		LibType:        library.TypeMovie,
 		Meta:           meta,
 		MediaMeta:      mediaMeta,
 		PrevPlayedTime: 5 * time.Second,
+		// A video transcode that ended with the session keeps its row at 0.
+		VideoTranscoding: true,
+		VideoDecode:      "software",
+		VideoEncode:      "software",
+		SourceVideoCodec: "hevc",
+		TargetVideoCodec: "h264",
 	}
 
 	srv := &Server{Name: "Srv", ID: "id1", Sessions: tracker}
@@ -459,5 +475,8 @@ func TestCollectSessions_play_seconds_stopped_uses_prev(t *testing.T) {
 	}
 	if val < 4 {
 		t.Errorf("play_seconds = %v, want ~5 (prevPlayedTime)", val)
+	}
+	if tc := byDesc[metrics.DescSessionVideoTranscode.Name]; len(tc) != 1 || tc[0].value != 0 {
+		t.Errorf("video transcode samples = %v, want one at 0 for the stopped session", tc)
 	}
 }
