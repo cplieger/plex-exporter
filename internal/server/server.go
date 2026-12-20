@@ -612,12 +612,12 @@ func (s *Server) RunSessionPollLoop(ctx context.Context) {
 	}
 }
 
-// sessionWork pairs an active session with its parsed playback state.
+// sessionWork pairs an active session with its player state.
 // keyUsable is false when the library refuses its rating key, which gates
 // the metadata read only: the session is still tracked.
 type sessionWork struct {
 	sess      *plexapi.Item
-	state     sessions.State
+	state     plexapi.PlayerState
 	keyUsable bool
 }
 
@@ -682,11 +682,11 @@ func (s *Server) buildSessionWork(activeSessions []plexapi.Item) []sessionWork {
 			s.recordError(metrics.ErrorInvalidRatingKey)
 			keyUsable = false
 		}
-		playerState := ""
-		if m.Player != nil {
-			playerState = m.Player.State
+		var state plexapi.PlayerState
+		if m.Player != nil && m.Player.State.Known() {
+			state = m.Player.State
 		}
-		work = append(work, sessionWork{sess: m, state: sessions.ParseState(playerState), keyUsable: keyUsable})
+		work = append(work, sessionWork{sess: m, state: state, keyUsable: keyUsable})
 	}
 	return work
 }

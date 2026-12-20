@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // These benchmarks feed the weekly benchmark tracker. A scrape's cost scales
@@ -51,7 +52,7 @@ func benchServer(tb testing.TB, n int) *Server {
 		tracker.Sessions[fmt.Sprintf("s%d", i)] = sessions.Session{
 			PlayStarted:    now.Add(-time.Duration(i+1) * time.Second),
 			LastUpdate:     now,
-			State:          sessions.StatePlaying,
+			State:          plexapi.PlayerPlaying,
 			LibName:        "Movies",
 			LibID:          "1",
 			LibType:        library.TypeMovie,

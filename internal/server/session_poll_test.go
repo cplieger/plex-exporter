@@ -66,7 +66,7 @@ func TestRefreshSessions_basic_playing_session(t *testing.T) {
 	if !ok {
 		t.Fatal("session 's1' not found in tracker")
 	}
-	if s.State != sessions.StatePlaying {
+	if s.State != plexapi.PlayerPlaying {
 		t.Errorf("state = %q, want playing", s.State)
 	}
 	if s.LibName != "Movies" {
@@ -138,7 +138,7 @@ func TestRefreshSessions_with_transcode_session(t *testing.T) {
 	if !ok {
 		t.Fatal("session 's2' not found in tracker")
 	}
-	if s.State != sessions.StatePlaying {
+	if s.State != plexapi.PlayerPlaying {
 		t.Errorf("state = %q, want playing", s.State)
 	}
 	if s.TranscodeType != metrics.ValVideo {
@@ -417,7 +417,7 @@ func TestRefreshSessions_metadata_fetch_failure_still_updates_tracker(t *testing
 		t.Fatalf("expected 1 session, got %d", len(snap))
 	}
 	s := snap["s6"]
-	if s.State != sessions.StatePaused {
+	if s.State != plexapi.PlayerPaused {
 		t.Errorf("state = %q, want paused", s.State)
 	}
 }
@@ -471,10 +471,10 @@ func TestRefreshSessions_multiple_sessions(t *testing.T) {
 	if len(snap) != 2 {
 		t.Fatalf("expected 2 sessions, got %d", len(snap))
 	}
-	if snap["sa"].State != sessions.StatePlaying {
+	if snap["sa"].State != plexapi.PlayerPlaying {
 		t.Errorf("sa state = %q, want playing", snap["sa"].State)
 	}
-	if snap["sb"].State != sessions.StatePaused {
+	if snap["sb"].State != plexapi.PlayerPaused {
 		t.Errorf("sb state = %q, want paused", snap["sb"].State)
 	}
 	// sb has audio transcode (audioDecision=transcode, dts→aac)
@@ -566,7 +566,7 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 	// Poll 1: s1 is actively playing.
 	srv.refreshSessions(t.Context())
 	snap := srv.Sessions.SnapshotSessions()
-	if snap["s1"].State != sessions.StatePlaying {
+	if snap["s1"].State != plexapi.PlayerPlaying {
 		t.Fatalf("after poll 1: s1 state = %q, want playing", snap["s1"].State)
 	}
 
@@ -580,7 +580,7 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 	if !ok {
 		t.Fatal("after poll 2: s1 should still be tracked (stopped, not yet pruned)")
 	}
-	if s.State != sessions.StateStopped {
+	if s.State != plexapi.PlayerStopped {
 		t.Errorf("after poll 2: s1 state = %q, want stopped (vanished session must be reconciled)", s.State)
 	}
 }
@@ -802,7 +802,7 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 			if !ok {
 				t.Fatalf("metadata/700 answered %d %q: session s7 not tracked, want tracked without library labels", test.status, test.body)
 			}
-			if s.State != sessions.StatePlaying {
+			if s.State != plexapi.PlayerPlaying {
 				t.Errorf("metadata/700 answered %d %q: state = %q, want playing", test.status, test.body, s.State)
 			}
 			if s.LibName != "" {
@@ -868,7 +868,7 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 			}
 			work := []sessionWork{{
 				sess:      &plexapi.Item{SessionKey: "s1", RatingKey: "700"},
-				state:     sessions.StatePlaying,
+				state:     plexapi.PlayerPlaying,
 				keyUsable: true,
 			}}
 
@@ -901,7 +901,7 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 	for _, key := range []string{"700", "701", "702"} {
 		work = append(work, sessionWork{
 			sess:      &plexapi.Item{SessionKey: "s" + key, RatingKey: key},
-			state:     sessions.StatePlaying,
+			state:     plexapi.PlayerPlaying,
 			keyUsable: true,
 		})
 	}
@@ -931,12 +931,12 @@ func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *
 
 	srv := New(newTestClient(t, ts))
 	sess := &plexapi.Item{SessionKey: "s1", RatingKey: "700", Type: "movie"}
-	srv.Sessions.Update("s1", sessions.StatePlaying, sess, &plexapi.Item{RatingKey: "700", Title: "Film"})
+	srv.Sessions.Update("s1", plexapi.PlayerPlaying, sess, &plexapi.Item{RatingKey: "700", Title: "Film"})
 	srv.Sessions.UpdateLibraryLabels("s1", func(ss *sessions.Session) { ss.LibName = "Movies" })
 
 	srv.fetchSessionMedia(t.Context(), []sessionWork{{
 		sess:      sess,
-		state:     sessions.StatePlaying,
+		state:     plexapi.PlayerPlaying,
 		keyUsable: true,
 	}})
 
@@ -944,5 +944,34 @@ func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *
 	defer srv.mu.Unlock()
 	if n := srv.ErrorCounts["metadata_fetch"]; n != 0 {
 		t.Errorf("metadata_fetch errors = %v, want 0: the deadline cut no read short", n)
+	}
+}
+
+// A player's state reaches the tracker only as one of plexapi's four words.
+// Any other word, a word in another case and a session with no player reach
+// it empty, which the tracker reads as neither playing nor stopped.
+func TestBuildSessionWork_keeps_only_known_player_states(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		player *plexapi.Player
+		want   plexapi.PlayerState
+	}{
+		{"playing", &plexapi.Player{State: "playing"}, plexapi.PlayerPlaying},
+		{"paused", &plexapi.Player{State: "paused"}, plexapi.PlayerPaused},
+		{"buffering", &plexapi.Player{State: "buffering"}, plexapi.PlayerBuffering},
+		{"stopped", &plexapi.Player{State: "stopped"}, plexapi.PlayerStopped},
+		{"another word", &plexapi.Player{State: "seeking"}, ""},
+		{"another case", &plexapi.Player{State: "Playing"}, ""},
+		{"no player", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := New(nil).buildSessionWork([]plexapi.Item{{SessionKey: "s1", RatingKey: "700", Player: tc.player}})
+			if len(work) != 1 {
+				t.Fatalf("buildSessionWork kept %d sessions, want 1", len(work))
+			}
+			if work[0].state != tc.want {
+				t.Errorf("state = %q, want %q", work[0].state, tc.want)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/plexapi/v4"
 )
 
 const prunedSummaryMsg = "pruned expired sessions"
@@ -16,23 +17,23 @@ func TestTrackerPrune(t *testing.T) {
 
 	tracker.mu.Lock()
 	tracker.Sessions["old"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now().Add(-2 * sessionTimeout),
 	}
 	tracker.Sessions["recent"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now(),
 	}
 	tracker.Sessions["playing_fresh"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-2 * sessionTimeout),
 	}
 	tracker.Sessions["playing_stale"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-2 * staleSessionTimeout),
 	}
 	tracker.Sessions["paused_stale"] = Session{
-		State:      State("paused"),
+		State:      plexapi.PlayerPaused,
 		LastUpdate: time.Now().Add(-2 * staleSessionTimeout),
 	}
 	tracker.mu.Unlock()
@@ -68,12 +69,12 @@ func TestTrackerPrune_stale_boundary(t *testing.T) {
 	tracker.mu.Lock()
 	// Under the threshold — kept.
 	tracker.Sessions["under_threshold"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-staleSessionTimeout + time.Minute),
 	}
 	// Past the threshold — pruned.
 	tracker.Sessions["past_threshold"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-staleSessionTimeout - time.Second),
 	}
 	tracker.mu.Unlock()
@@ -100,11 +101,11 @@ func TestSessionTrackerPrune_exact_timeout_boundary(t *testing.T) {
 
 	tracker.mu.Lock()
 	tracker.Sessions["barely_within"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now().Add(-sessionTimeout + 100*time.Millisecond),
 	}
 	tracker.Sessions["well_past"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now().Add(-sessionTimeout - time.Second),
 	}
 	tracker.mu.Unlock()
@@ -129,7 +130,7 @@ func TestTrackerPrune_no_removals_emits_no_summary(t *testing.T) {
 	tracker.mu.Lock()
 	// A fresh stopped session well within the timeout — not removable.
 	tracker.Sessions["keep"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now(),
 	}
 	tracker.mu.Unlock()
@@ -149,7 +150,7 @@ func TestTrackerPrune_stopped_removal_logs_stopped_count(t *testing.T) {
 	tracker := NewTracker()
 	tracker.mu.Lock()
 	tracker.Sessions["expired"] = Session{
-		State:      StateStopped,
+		State:      plexapi.PlayerStopped,
 		LastUpdate: time.Now().Add(-2 * sessionTimeout),
 	}
 	tracker.mu.Unlock()
@@ -176,7 +177,7 @@ func TestTrackerPrune_stale_removal_logs_stale_count(t *testing.T) {
 	tracker := NewTracker()
 	tracker.mu.Lock()
 	tracker.Sessions["orphan"] = Session{
-		State:      StatePlaying,
+		State:      plexapi.PlayerPlaying,
 		LastUpdate: time.Now().Add(-2 * staleSessionTimeout),
 	}
 	tracker.mu.Unlock()
@@ -214,14 +215,14 @@ func TestTracker_logs_a_full_map_once(t *testing.T) {
 	logs := capture.Default(t)
 	tracker := NewTracker()
 	tracker.mu.Lock()
-	tracker.Sessions["ended"] = Session{State: StateStopped, LastUpdate: time.Now().Add(-2 * sessionTimeout)}
+	tracker.Sessions["ended"] = Session{State: plexapi.PlayerStopped, LastUpdate: time.Now().Add(-2 * sessionTimeout)}
 	for i := range maxTrackedSessions - 1 {
-		tracker.Sessions[fmt.Sprintf("s%d", i)] = Session{State: StatePlaying, LastUpdate: time.Now()}
+		tracker.Sessions[fmt.Sprintf("s%d", i)] = Session{State: plexapi.PlayerPlaying, LastUpdate: time.Now()}
 	}
 	tracker.mu.Unlock()
 
 	for i := range 5 {
-		tracker.Update(fmt.Sprintf("new%d", i), StatePlaying, nil, nil)
+		tracker.Update(fmt.Sprintf("new%d", i), plexapi.PlayerPlaying, nil, nil)
 	}
 	if got := logs.CountLevel(slog.LevelWarn, "session map full"); got != 1 {
 		t.Errorf("WARN session map full logged %d times for 5 drops, want 1", got)
@@ -241,8 +242,8 @@ func TestTracker_logs_a_full_map_once(t *testing.T) {
 		t.Errorf("session map has room again lacks dropped=5: %v", logs.Records())
 	}
 
-	tracker.Update("fits", StatePlaying, nil, nil)
-	tracker.Update("refused", StatePlaying, nil, nil)
+	tracker.Update("fits", plexapi.PlayerPlaying, nil, nil)
+	tracker.Update("refused", plexapi.PlayerPlaying, nil, nil)
 	if got := logs.CountLevel(slog.LevelWarn, "session map full"); got != 2 {
 		t.Errorf("WARN session map full logged %d times after the map filled again, want 2", got)
 	}
