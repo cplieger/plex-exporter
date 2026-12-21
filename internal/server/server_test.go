@@ -36,6 +36,14 @@ func libraryProviders(dirs string) plextest.Answer {
 		"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content","Directory":[` + dirs + `]}]}]}}`}
 }
 
+func requested(fp *fakePlex, method, path string) bool {
+	return slices.ContainsFunc(fp.Requests(), func(line string) bool {
+		target, ok := strings.CutPrefix(line, method+" ")
+		target, _, _ = strings.Cut(target, "?")
+		return ok && target == path
+	})
+}
+
 func newRefreshPlex(t *testing.T, dirs string) *fakePlex {
 	t.Helper()
 	fp := newFakePlex(t)
@@ -663,12 +671,12 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		since     time.Duration
-		listed    bool
 		count     float64
+		listed    bool
 		published bool
 	}{
-		{"read 20 minutes ago", 20 * time.Minute, true, 2, true},
-		{"read 5 minutes ago", 5 * time.Minute, false, 0, false},
+		{"read 20 minutes ago", 20 * time.Minute, 2, true, true},
+		{"read 5 minutes ago", 5 * time.Minute, 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
@@ -681,10 +689,13 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 				t.Fatalf("refresh() error: %v", err)
 			}
 
-			listed := slices.ContainsFunc(fp.Requests(), func(line string) bool {
-				return strings.HasPrefix(line, "GET /library/sections/1/all?")
-			})
-			if listed != tc.listed {
+			srv.mu.Lock()
+			libs := srv.Libraries
+			srv.mu.Unlock()
+			if len(libs) != 1 || libs[0].ID != "1" || libs[0].Name != "Movies" {
+				t.Fatalf("libraries = %+v, want only Movies (1)", libs)
+			}
+			if listed := requested(fp, "GET", "/library/sections/1/all"); listed != tc.listed {
 				t.Errorf("Movies item count read = %t, want %t", listed, tc.listed)
 			}
 			if got, published := libItemsGauge(t, srv, "Movies"); got != tc.count || published != tc.published {
@@ -698,18 +709,18 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 // ran out under it, the case where its gauges keep serving old values.
 func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 	cases := []struct {
-		answer        plextest.Answer
 		name          string
-		slowRoute     string
-		cancel        bool
+		slowPath      string
+		answer        plextest.Answer
 		wantResources float64
 		wantBandwidth float64
+		cancel        bool
 	}{
-		{name: "resources past the deadline", slowRoute: resourcesRoute, wantResources: 1, wantBandwidth: 1},
-		{name: "bandwidth past the deadline", slowRoute: bandwidthRoute, wantBandwidth: 1},
+		{name: "resources past the deadline", slowPath: "/statistics/resources", wantResources: 1, wantBandwidth: 1},
+		{name: "bandwidth past the deadline", slowPath: "/statistics/bandwidth", wantBandwidth: 1},
 		{name: "no Plex Pass", answer: notServed},
 		{name: "a server error", answer: plextest.Answer{Status: http.StatusInternalServerError, Unmarked: true}},
-		{name: "a shutdown is no deadline miss", slowRoute: resourcesRoute, cancel: true},
+		{name: "a shutdown is no deadline miss", slowPath: "/statistics/resources", cancel: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -723,8 +734,8 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 				}
 				fp.Answer(resourcesRoute, resources)
 				fp.Answer(bandwidthRoute, bandwidth)
-				if tc.slowRoute != "" {
-					fp.Hang(tc.slowRoute)
+				if tc.slowPath != "" {
+					fp.Hang("GET " + tc.slowPath + "?*")
 				}
 				srv := New(fp.client(t))
 
@@ -736,9 +747,8 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 				srv.refreshResources(ctx)
 				srv.refreshBandwidth(ctx)
 
-				held := strings.TrimSuffix(tc.slowRoute, "*")
-				if reached := slices.ContainsFunc(fp.Requests(), func(line string) bool { return strings.HasPrefix(line, held) }); tc.slowRoute != "" && !tc.cancel && !reached {
-					t.Errorf("no request reached the held route %s", tc.slowRoute)
+				if tc.slowPath != "" && !tc.cancel && !requested(fp, "GET", tc.slowPath) {
+					t.Errorf("no request reached the held route %s", tc.slowPath)
 				}
 				for fetch, want := range map[string]float64{"resources": tc.wantResources, "bandwidth": tc.wantBandwidth} {
 					got, ok := valueOf(t, srv, metrics.DescRefreshDeadlineExceeded, map[string]string{"fetch": fetch})

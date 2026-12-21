@@ -1,6 +1,7 @@
 package plex
 
 import (
+	"cmp"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -155,10 +156,8 @@ func TestClient_Retries_nil_safe(t *testing.T) {
 	}
 }
 
-// A section as large as the documented 500,000-item read limit is paged on
-// rather than refused at the first answer.
 func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
-	const advertised = 500_000
+	const advertised = 500_000 // the documented library read limit
 	fp := plextest.New(t)
 	fp.Queue("GET /library/sections/1/all?*",
 		plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d,"Metadata":[{"ratingKey":"1"}]}}`, advertised)},
@@ -181,7 +180,7 @@ func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request line %q: %v", line, err)
 		}
-		starts = append(starts, u.Query().Get("X-Plex-Container-Start"))
+		starts = append(starts, cmp.Or(u.Query().Get("X-Plex-Container-Start"), "0"))
 	}
 	if !slices.Equal(starts, []string{"0", "1"}) {
 		t.Errorf("page starts = %q, want [0 1]: the second page follows the first row", starts)

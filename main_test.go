@@ -114,8 +114,6 @@ func newStartPlex(t *testing.T) *plextest.Server {
 	return fp
 }
 
-// refusingPlex is newStartPlex whose providers read answers refusal until
-// up is called.
 func refusingPlex(t *testing.T, refusal plextest.Answer) (url string, up func()) {
 	t.Helper()
 	fp := newStartPlex(t)
