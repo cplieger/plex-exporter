@@ -12,7 +12,7 @@ require (
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.5
 	github.com/cplieger/go/slogx v1.2.0-dev.6
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
-	github.com/cplieger/plexapi/v4 v4.0.0-dev.34
+	github.com/cplieger/plexapi/v4 v4.0.0-dev.35
 	golang.org/x/sync v0.25.0
 	pgregory.net/rapid v1.3.0
 )
