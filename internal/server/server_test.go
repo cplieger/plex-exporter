@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -18,7 +19,6 @@ import (
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// The keys of the reads a refresh makes with a query.
 const (
 	providersRoute = "GET /media/providers?*"
 	resourcesRoute = "GET /statistics/resources?*"
@@ -28,18 +28,14 @@ const (
 var (
 	noResources = plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[]}}`}
 	noBandwidth = plextest.Answer{Body: `{"MediaContainer":{"StatisticsBandwidth":[]}}`}
+	unmarked404 = plextest.Answer{Status: http.StatusNotFound, Unmarked: true}
 )
 
-// libraryProviders is the /media/providers answer of server "Plex" (id1)
-// whose library provider lists dirs, Directory rows in Plex's JSON.
 func libraryProviders(dirs string) plextest.Answer {
 	return plextest.Answer{Body: `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
 		"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content","Directory":[` + dirs + `]}]}]}}`}
 }
 
-// newRefreshPlex is a fake Plex that one Refresh reads in full: its library
-// provider lists dirs, both statistics routes answer no sample, and it
-// serves none of the background routes.
 func newRefreshPlex(t *testing.T, dirs string) *fakePlex {
 	t.Helper()
 	fp := newFakePlex(t)
@@ -187,20 +183,19 @@ func TestRefreshStatistics_quiet_on_a_404_and_name_a_refused_token(t *testing.T)
 		name    string
 		fetch   metrics.ErrorType
 		refresh func(*Server, context.Context)
-		status  int
-		marker  bool
+		answer  plextest.Answer
 		want    float64
 	}{
-		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, http.StatusNotFound, false, 0},
-		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, http.StatusNotFound, true, 0},
-		{"resources, a token Plex refused", "resources", (*Server).refreshResources, http.StatusUnauthorized, true, 1},
-		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, http.StatusNotFound, false, 0},
-		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, http.StatusNotFound, true, 0},
-		{"bandwidth, a token Plex refused", "bandwidth", (*Server).refreshBandwidth, http.StatusUnauthorized, true, 1},
+		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, unmarked404, 0},
+		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, notServed, 0},
+		{"resources, a token Plex refused", "resources", (*Server).refreshResources, plextest.Answer{Status: http.StatusUnauthorized}, 1},
+		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, unmarked404, 0},
+		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, notServed, 0},
+		{"bandwidth, a token Plex refused", "bandwidth", (*Server).refreshBandwidth, plextest.Answer{Status: http.StatusUnauthorized}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := newFakePlex(t)
-			fp.Answer("GET /statistics/"+string(tc.fetch)+"?*", plextest.Answer{Status: tc.status, Unmarked: !tc.marker})
+			fp.Answer("GET /statistics/"+string(tc.fetch)+"?*", tc.answer)
 			srv := New(fp.client(t))
 			tc.refresh(srv, t.Context())
 
@@ -348,6 +343,7 @@ func TestRefresh_populates_server_state(t *testing.T) {
 		{"hostCpuUtilization":50.0,"hostMemoryUtilization":70.0}
 	]}}`})
 	srv := New(fp.client(t))
+	srv.LastItemsRefresh = time.Now()
 
 	err := srv.Refresh(t.Context())
 	if err != nil {
@@ -423,6 +419,7 @@ func TestRefresh_filters_non_library_providers(t *testing.T) {
 		]
 	}}`})
 	srv := New(fp.client(t))
+	srv.LastItemsRefresh = time.Now()
 
 	err := srv.Refresh(t.Context())
 	if err != nil {
@@ -432,8 +429,8 @@ func TestRefresh_filters_non_library_providers(t *testing.T) {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 
-	if len(srv.Libraries) != 1 {
-		t.Errorf("libraries count = %d, want 1", len(srv.Libraries))
+	if len(srv.Libraries) != 1 || srv.Libraries[0].ID != "1" || srv.Libraries[0].Name != "Movies" {
+		t.Errorf("libraries = %+v, want only Movies (1): the timeline feature and the VOD provider are no libraries", srv.Libraries)
 	}
 }
 
@@ -475,6 +472,7 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { srv.RunRefreshLoop(ctx); close(done) }()
+		synctest.Wait()
 
 		// Cancel before the 5s ticker fires.
 		cancel()
@@ -661,17 +659,16 @@ func TestRefresh_prevItems_preserves_known_counts_only(t *testing.T) {
 	}
 }
 
-// The library item counts are read when the last read is over 15 minutes
-// old, and not before.
 func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		since time.Duration
-		count int64
-		known bool
+		name      string
+		since     time.Duration
+		listed    bool
+		count     float64
+		published bool
 	}{
-		{"read 20 minutes ago", 20 * time.Minute, 2, true},
-		{"read 5 minutes ago", 5 * time.Minute, 0, false},
+		{"read 20 minutes ago", 20 * time.Minute, true, 2, true},
+		{"read 5 minutes ago", 5 * time.Minute, false, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
@@ -684,13 +681,14 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 				t.Fatalf("refresh() error: %v", err)
 			}
 
-			srv.mu.Lock()
-			defer srv.mu.Unlock()
-			if len(srv.Libraries) != 1 {
-				t.Fatalf("libraries count = %d, want 1", len(srv.Libraries))
+			listed := slices.ContainsFunc(fp.Requests(), func(line string) bool {
+				return strings.HasPrefix(line, "GET /library/sections/1/all?")
+			})
+			if listed != tc.listed {
+				t.Errorf("Movies item count read = %t, want %t", listed, tc.listed)
 			}
-			if got := srv.Libraries[0]; got.ItemsCount != tc.count || got.ItemsKnown != tc.known {
-				t.Errorf("Movies items = (%d, known %t), want (%d, known %t)", got.ItemsCount, got.ItemsKnown, tc.count, tc.known)
+			if got, published := libItemsGauge(t, srv, "Movies"); got != tc.count || published != tc.published {
+				t.Errorf("plex_library_items{library=Movies} = %v (published %t), want %v (published %t)", got, published, tc.count, tc.published)
 			}
 		})
 	}
@@ -700,52 +698,58 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 // ran out under it, the case where its gauges keep serving old values.
 func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 	cases := []struct {
+		answer        plextest.Answer
 		name          string
 		slowRoute     string
-		status        int
-		marker        bool
 		cancel        bool
 		wantResources float64
 		wantBandwidth float64
 	}{
 		{name: "resources past the deadline", slowRoute: resourcesRoute, wantResources: 1, wantBandwidth: 1},
 		{name: "bandwidth past the deadline", slowRoute: bandwidthRoute, wantBandwidth: 1},
-		{name: "no Plex Pass", status: http.StatusNotFound, marker: true},
-		{name: "a server error", status: http.StatusInternalServerError},
+		{name: "no Plex Pass", answer: notServed},
+		{name: "a server error", answer: plextest.Answer{Status: http.StatusInternalServerError, Unmarked: true}},
 		{name: "a shutdown is no deadline miss", slowRoute: resourcesRoute, cancel: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fp := newFakePlex(t)
-			resources, bandwidth := noResources, noBandwidth
-			if tc.status != 0 {
-				resources = plextest.Answer{Status: tc.status, Unmarked: !tc.marker}
-				bandwidth = resources
-			}
-			fp.Answer(resourcesRoute, resources)
-			fp.Answer(bandwidthRoute, bandwidth)
-			if tc.slowRoute != "" {
-				fp.Hang(tc.slowRoute)
-			}
-			srv := New(fp.client(t))
-
-			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-			defer cancel()
-			if tc.cancel {
-				cancel()
-			}
-			srv.refreshResources(ctx)
-			srv.refreshBandwidth(ctx)
-
-			for fetch, want := range map[string]float64{"resources": tc.wantResources, "bandwidth": tc.wantBandwidth} {
-				got, ok := valueOf(t, srv, metrics.DescRefreshDeadlineExceeded, map[string]string{"fetch": fetch})
-				if !ok {
-					t.Errorf("no plex_refresh_deadline_exceeded_total{fetch=%q} sample", fetch)
+			// The bubble's clock moves only once every read is blocked, so the
+			// budget ends at the held read and never under a slow runner.
+			synctest.Test(t, func(t *testing.T) {
+				fp := newFakePlex(t)
+				resources, bandwidth := noResources, noBandwidth
+				if tc.answer.Status != 0 {
+					resources, bandwidth = tc.answer, tc.answer
 				}
-				if got != want {
-					t.Errorf("plex_refresh_deadline_exceeded_total{fetch=%q} = %v, want %v", fetch, got, want)
+				fp.Answer(resourcesRoute, resources)
+				fp.Answer(bandwidthRoute, bandwidth)
+				if tc.slowRoute != "" {
+					fp.Hang(tc.slowRoute)
 				}
-			}
+				srv := New(fp.client(t))
+
+				ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+				defer cancel()
+				if tc.cancel {
+					cancel()
+				}
+				srv.refreshResources(ctx)
+				srv.refreshBandwidth(ctx)
+
+				held := strings.TrimSuffix(tc.slowRoute, "*")
+				if reached := slices.ContainsFunc(fp.Requests(), func(line string) bool { return strings.HasPrefix(line, held) }); tc.slowRoute != "" && !tc.cancel && !reached {
+					t.Errorf("no request reached the held route %s", tc.slowRoute)
+				}
+				for fetch, want := range map[string]float64{"resources": tc.wantResources, "bandwidth": tc.wantBandwidth} {
+					got, ok := valueOf(t, srv, metrics.DescRefreshDeadlineExceeded, map[string]string{"fetch": fetch})
+					if !ok {
+						t.Errorf("no plex_refresh_deadline_exceeded_total{fetch=%q} sample", fetch)
+					}
+					if got != want {
+						t.Errorf("plex_refresh_deadline_exceeded_total{fetch=%q} = %v, want %v", fetch, got, want)
+					}
+				}
+			})
 		})
 	}
 }
@@ -767,7 +771,7 @@ func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 		t.Errorf("plex_exporter_errors_total{type=refresh} = %v, want 10", got)
 	}
 
-	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusNotFound})
+	fp.Answer(providersRoute, notServed)
 	for range 3 {
 		srv.refreshTick(t.Context())
 	}

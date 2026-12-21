@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -154,10 +155,10 @@ func TestClient_Retries_nil_safe(t *testing.T) {
 	}
 }
 
-// A section advertising more rows than plexapi's default cap but fewer than
-// the walk's own bound is paged on rather than refused at the first answer.
+// A section as large as the documented 500,000-item read limit is paged on
+// rather than refused at the first answer.
 func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
-	const advertised = plexapi.DefaultMaxListRows + 1
+	const advertised = 500_000
 	fp := plextest.New(t)
 	fp.Queue("GET /library/sections/1/all?*",
 		plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d,"Metadata":[{"ratingKey":"1"}]}}`, advertised)},
@@ -173,5 +174,16 @@ func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
 	ire, ok := errors.AsType[*plexapi.IncompleteReadError](end)
 	if !ok || ire.Stop != plexapi.StopBelowTotal {
 		t.Errorf("walk end = %v, want StopBelowTotal from the second page, not the row cap", end)
+	}
+	var starts []string
+	for _, line := range fp.Requests() {
+		u, err := url.Parse(strings.TrimPrefix(line, "GET "))
+		if err != nil {
+			t.Fatalf("request line %q: %v", line, err)
+		}
+		starts = append(starts, u.Query().Get("X-Plex-Container-Start"))
+	}
+	if !slices.Equal(starts, []string{"0", "1"}) {
+		t.Errorf("page starts = %q, want [0 1]: the second page follows the first row", starts)
 	}
 }
