@@ -1,7 +1,7 @@
 # Synced from cplieger/ci/.github/workflow-templates/ci.yml — DO NOT EDIT.
 # No paths-ignore: a workflow skipped by a path filter leaves the required
-# ci / validate pending forever, so the meta ci.yaml gates its heavy jobs on a
-# real code change instead.
+# ci / validate pending forever, so the meta ci.yaml skips its heavy jobs on a
+# pull request that changes only docs instead.
 name: CI
 
 # Both branches stay listed: a repo that has not adopted a dev branch keeps
@@ -18,8 +18,8 @@ permissions:
 
 # Cancel superseded runs on the same ref for PR events only: rapid pushes to a
 # PR branch otherwise stack full CI batteries that compete for the account's
-# 20 concurrent-job budget. Pushes to main queue instead of cancelling, so
-# every main commit keeps a complete validation run.
+# 20 concurrent-job budget. A push never cancels the running one, but GitHub
+# keeps one pending run per group, so a newer push replaces a pending one.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: cplieger/ci/.github/workflows/ci.yaml@12f3f34a66c35cd80087b8f96d66ae9e81e8d6cf # v3
+    uses: cplieger/ci/.github/workflows/ci.yaml@b45ac7cfe3c9014b55245167df9a09ad8f264b0b # v3
     with:
       runner: ${{ vars.CI_RUNNER }}
       go-test-timeout: ${{ vars.GO_TEST_TIMEOUT }}
