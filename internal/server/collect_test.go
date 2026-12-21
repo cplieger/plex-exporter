@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -16,6 +15,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
 	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 	"pgregory.net/rapid"
 )
 
@@ -720,12 +720,9 @@ func TestCollect_blind_start_emits_only_exporter_metrics(t *testing.T) {
 	// it has never learned who the server is, so it publishes only its own
 	// metrics and no server-scoped series (which would carry an empty
 	// identity and land on a series no alert or dashboard matches).
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newFakePlex(t)
+	fp.Answer(providersRoute, failed)
+	srv := New(fp.client(t))
 	if err := srv.Refresh(t.Context()); err == nil {
 		t.Fatal("Refresh() error = nil, want an error from a server answering 500")
 	}
@@ -823,19 +820,12 @@ func TestCollect_plex_pass_gauges_absent_until_read(t *testing.T) {
 	// Host CPU/memory publish only once /statistics/resources has answered,
 	// and transmit bytes only once /statistics/bandwidth has: both 404 without
 	// Plex Pass, and a value nothing read must not be published as 0.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/statistics/resources" {
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[
-				{"hostCpuUtilization":25.0,"hostMemoryUtilization":50.0},
-				{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}
-			]}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newFakePlex(t)
+	fp.Answer(resourcesRoute, plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[
+		{"hostCpuUtilization":25.0,"hostMemoryUtilization":50.0},
+		{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}
+	]}}`})
+	srv := New(fp.client(t))
 	srv.ID = "id1"
 	srv.Name = "Srv"
 
@@ -880,25 +870,10 @@ func TestCollect_host_gauges_go_absent_when_a_statistics_read_answers_nothing(t 
 	// The gauges carry what the last read found, so a read that answered
 	// nothing withdraws them: serving the last good value on makes a dead
 	// Plex Pass read look like a healthy host.
-	var answers atomic.Bool
-	answers.Store(true)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !answers.Load() {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		switch r.URL.Path {
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[{"bytes":100,"at":1000}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newFakePlex(t)
+	fp.Answer(resourcesRoute, plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}]}}`})
+	fp.Answer(bandwidthRoute, plextest.Answer{Body: `{"MediaContainer":{"StatisticsBandwidth":[{"bytes":100,"at":1000}]}}`})
+	srv := New(fp.client(t))
 	srv.ID, srv.Name = "id1", "Srv"
 	hostGauges := []*metrics.Desc{metrics.DescHostCPU, metrics.DescHostMem, metrics.DescTransmitBytes}
 
@@ -911,7 +886,7 @@ func TestCollect_host_gauges_go_absent_when_a_statistics_read_answers_nothing(t 
 		}
 	}
 
-	answers.Store(false)
+	fp.unserved(resourcesRoute, bandwidthRoute)
 	srv.refreshResources(t.Context())
 	srv.refreshBandwidth(t.Context())
 	byDesc = byFamily(gatherSamples(t, srv.collect))
@@ -926,38 +901,20 @@ func TestCollect_identity_persists_across_failed_refresh(t *testing.T) {
 	// Identity is overwritten only by a successful providers fetch, so a
 	// Refresh that fails after one that worked keeps plex_server_info on the
 	// earlier identity while plex_http_reachable reads 0.
-	var fail atomic.Bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fail.Load() {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"TestPlex","machineIdentifier":"abc123","version":"1.40.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie","durationTotal":1000,"storageTotal":2000}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"TestPlex","machineIdentifier":"abc123",
-				"version":"1.40.0","platform":"Linux","platformVersion":"6.1"
-			}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newRefreshPlex(t, "")
+	fp.Answer(providersRoute, plextest.Answer{Body: `{"MediaContainer":{
+		"friendlyName":"TestPlex","machineIdentifier":"abc123","version":"1.40.0",
+		"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
+			{"type":"content","Directory":[
+				{"title":"Movies","id":"1","type":"movie","durationTotal":1000,"storageTotal":2000}
+			]}
+		]}]
+	}}`})
+	fp.SetIdentity(&plexapi.ServerIdentity{
+		FriendlyName: "TestPlex", MachineIdentifier: "abc123", Version: "1.40.0", Platform: "Linux", PlatformVersion: "6.1",
+	})
+	fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+	srv := New(fp.client(t))
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("first Refresh() error = %v, want nil", err)
 	}
@@ -968,7 +925,7 @@ func TestCollect_identity_persists_across_failed_refresh(t *testing.T) {
 	srv.mu.Lock()
 	srv.LastProvidersRefresh = time.Time{}
 	srv.mu.Unlock()
-	fail.Store(true)
+	fp.Answer(providersRoute, failed)
 	if err := srv.Refresh(t.Context()); err == nil {
 		t.Fatal("second Refresh() error = nil, want an error from a server answering 500")
 	}

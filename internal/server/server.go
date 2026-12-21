@@ -452,8 +452,7 @@ func (s *Server) writeBackItemCounts(libs []library.Library) {
 
 // tryItemCount fetches a library section's item count, reporting whether the
 // query ANSWERED: (0, true) is a section that really holds no items, (0,
-// false) is one whose count could not be read. A negative total is refused
-// like a transport error rather than published as a gauge value.
+// false) is one whose count could not be read.
 func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType int) (count int64, answered bool) {
 	count, err := s.Client.CountSectionItems(ctx, plexapi.RatingKey(libID), metadataType)
 	if err != nil {
@@ -464,12 +463,6 @@ func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType in
 		} else {
 			s.recordDeadlineMiss(ctx, "library_items")
 		}
-		return 0, false
-	}
-	if count < 0 {
-		slog.Warn("library item count: negative total reported, ignoring",
-			"library_id", libID, "type_param", metadataType, "count", count)
-		s.recordError(metrics.ErrorLibraryItems)
 		return 0, false
 	}
 	return count, true

@@ -4,43 +4,54 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"strings"
+	"net/url"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
+	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-func TestRefreshLibraryItems_counts_by_type(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/library/sections/1/all":
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":150}}`)
-		case "/library/sections/2/all":
-			// Show library with type=4 (episodes)
-			if r.URL.Query().Get("type") == "4" {
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":500}}`)
-				return
-			}
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":25}}`)
-		case "/library/sections/3/all":
-			// Artist library: type=10 (tracks) first
-			if r.URL.Query().Get("type") == "10" {
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":2000}}`)
-				return
-			}
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":100}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
+// countRoute is the key of plexapi's item count of section for metadata
+// type typ, 0 for the section's own type. The fake lists no artist section,
+// so an artist library's counts are scripted on it.
+func countRoute(section string, typ int) string {
+	q := url.Values{"X-Plex-Container-Start": {"0"}, "X-Plex-Container-Size": {"1"}}
+	if typ > 0 {
+		q.Set("type", strconv.Itoa(typ))
+	}
+	return "GET /library/sections/" + section + "/all?" + q.Encode()
+}
 
-	client := newTestClient(t, ts)
-	srv := New(client)
+func total(n int) plextest.Answer {
+	return plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d}}`, n)}
+}
+
+var failed = plextest.Answer{Status: http.StatusInternalServerError}
+
+// stock is n items of type typ, with rating keys from first on.
+func stock(typ string, first, n int) []plexapi.Item {
+	out := make([]plexapi.Item, n)
+	for i := range out {
+		out[i] = plexapi.Item{RatingKey: strconv.Itoa(first + i), Type: typ}
+	}
+	return out
+}
+
+func TestRefreshLibraryItems_counts_by_type(t *testing.T) {
+	fp := newFakePlex(t)
+	fp.SetSections(
+		plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie},
+		plexapi.Section{Key: "2", Title: "TV Shows", Type: plexapi.SectionTypeShow},
+	)
+	fp.SetItems("1", stock("movie", 1, 150)...)
+	fp.SetItems("2", slices.Concat(stock("show", 1001, 25), stock(plexapi.TypeEpisode, 2001, 500))...)
+	fp.Answer(countRoute("3", 10), total(2000))
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie},
 		{ID: "2", Name: "TV Shows", Type: library.TypeShow},
@@ -64,21 +75,14 @@ func TestRefreshLibraryItems_counts_by_type(t *testing.T) {
 }
 
 func TestRefreshLibraryItems_writeback_boundary(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/library/sections/1/all"):
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":100}}`)
-		case strings.HasPrefix(r.URL.Path, "/library/sections/2/all"):
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":200}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.SetSections(
+		plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie},
+		plexapi.Section{Key: "2", Title: "TV", Type: plexapi.SectionTypeShow},
+	)
+	fp.SetItems("1", stock("movie", 1, 100)...)
+	fp.SetItems("2", stock(plexapi.TypeEpisode, 1001, 200)...)
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie},
 		{ID: "2", Name: "TV", Type: library.TypeShow},
@@ -98,196 +102,52 @@ func TestRefreshLibraryItems_writeback_boundary(t *testing.T) {
 }
 
 func TestRefreshLibraryItems_no_libraries_is_noop(t *testing.T) {
-	var hit bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hit = true
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	srv := New(fp.client(t))
 	srv.Libraries = nil
 
 	srv.refreshLibraryItems(t.Context())
 
-	if hit {
-		t.Error("refreshLibraryItems made an HTTP call with no libraries")
+	if got := fp.Requests(); len(got) != 0 {
+		t.Errorf("requests = %q, want none with no libraries", got)
 	}
 	if len(srv.Libraries) != 0 {
 		t.Errorf("libraries count = %d, want 0", len(srv.Libraries))
 	}
 }
 
-func TestRefreshLibraryItems_artist_fallback_to_type7(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/library/sections/1/all" {
-			switch r.URL.Query().Get("type") {
-			case "10":
-				// type=10 returns 0 — trigger fallback
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":0}}`)
-			case "7":
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":350}}`)
-			default:
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":50}}`)
+// An artist library counts tracks (type 10) first, then type 7, then the
+// section's default; a zero or a failed read moves on to the next.
+func TestRefreshLibraryItems_artist_fallback(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		tracks, seven, deflt plextest.Answer
+		want                 int64
+	}{
+		{"tracks zero", total(0), total(350), total(50), 350},
+		{"tracks failed", failed, total(777), total(50), 777},
+		{"tracks and type 7 zero", total(0), total(0), total(99), 99},
+		{"tracks and type 7 failed", failed, failed, total(42), 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newFakePlex(t)
+			fp.Answer(countRoute("1", 10), tc.tracks)
+			fp.Answer(countRoute("1", 7), tc.seven)
+			fp.Answer(countRoute("1", 0), tc.deflt)
+			srv := New(fp.client(t))
+			srv.Libraries = []library.Library{
+				{ID: "1", Name: "Music", Type: library.TypeArtist},
 			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
 
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Music", Type: library.TypeArtist},
-	}
+			srv.refreshLibraryItems(t.Context())
 
-	srv.refreshLibraryItems(t.Context())
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	if srv.Libraries[0].ItemsCount != 350 {
-		t.Errorf("Music ItemsCount = %d, want 350 (type=7 fallback)", srv.Libraries[0].ItemsCount)
-	}
-}
-
-func TestRefreshLibraryItems_artist_type10_error_falls_back(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/library/sections/1/all" {
-			switch r.URL.Query().Get("type") {
-			case "10":
-				w.WriteHeader(http.StatusInternalServerError)
-			case "7":
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":777}}`)
-			default:
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":50}}`)
+			srv.mu.Lock()
+			got := srv.Libraries[0]
+			srv.mu.Unlock()
+			if got.ItemsCount != tc.want || !got.ItemsKnown {
+				t.Errorf("Music = (%d, known %t), want (%d, known true)", got.ItemsCount, got.ItemsKnown, tc.want)
 			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Music", Type: library.TypeArtist},
-	}
-
-	srv.refreshLibraryItems(t.Context())
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	if srv.Libraries[0].ItemsCount != 777 {
-		t.Errorf("Music ItemsCount = %d, want 777 (type=10 error, type=7 fallback)", srv.Libraries[0].ItemsCount)
-	}
-}
-
-func TestRefreshLibraryItems_artist_type10_returns_zero_falls_to_type7(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/library/sections/1/all" {
-			switch r.URL.Query().Get("type") {
-			case "10":
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":0}}`)
-			case "7":
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":500}}`)
-			default:
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":10}}`)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Music", Type: library.TypeArtist},
-	}
-
-	srv.refreshLibraryItems(t.Context())
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	// type=10 returned 0, so should fall back to type=7 which returns 500
-	if srv.Libraries[0].ItemsCount != 500 {
-		t.Errorf("Music ItemsCount = %d, want 500 (type=10 returned 0, should use type=7)", srv.Libraries[0].ItemsCount)
-	}
-}
-
-func TestRefreshLibraryItems_artist_type7_returns_zero_falls_to_default(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/library/sections/1/all" {
-			switch r.URL.Query().Get("type") {
-			case "10":
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":0}}`)
-			case "7":
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":0}}`)
-			default:
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":99}}`)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Music", Type: library.TypeArtist},
-	}
-
-	srv.refreshLibraryItems(t.Context())
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	if srv.Libraries[0].ItemsCount != 99 {
-		t.Errorf("Music ItemsCount = %d, want 99 (both type queries returned 0, default path)", srv.Libraries[0].ItemsCount)
-	}
-}
-
-func TestRefreshLibraryItems_artist_both_fail_uses_default_path(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/library/sections/1/all" {
-			switch r.URL.Query().Get("type") {
-			case "10":
-				w.WriteHeader(http.StatusInternalServerError)
-			case "7":
-				w.WriteHeader(http.StatusInternalServerError)
-			default:
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":42}}`)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Music", Type: library.TypeArtist},
-	}
-
-	srv.refreshLibraryItems(t.Context())
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	if srv.Libraries[0].ItemsCount != 42 {
-		t.Errorf("Music ItemsCount = %d, want 42 (both type queries failed, default path)", srv.Libraries[0].ItemsCount)
+		})
 	}
 }
 
@@ -295,21 +155,14 @@ func TestRefreshLibraryItems_artist_both_fail_uses_default_path(t *testing.T) {
 // pins tryItemCount's error arm rather than the library's refusal, which
 // TestBuild_skips_a_section_id_plexapi_refuses owns.
 func TestFillItemCount_a_key_plexapi_refuses_counts_one_error_and_no_fetch(t *testing.T) {
-	var hit bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hit = true
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	srv := New(fp.client(t))
 	lb := library.Library{ID: "not-numeric", Name: "Bad Section", Type: library.TypeMovie}
 
 	srv.fillItemCount(t.Context(), &lb)
 
-	if hit {
-		t.Error("fillItemCount issued an HTTP fetch for a section id plexapi.RatingKey.Validate refuses; the read must fail before a request is built")
+	if got := fp.Requests(); len(got) != 0 {
+		t.Errorf("requests = %q, want none: the read of a section id plexapi.RatingKey.Validate refuses must fail before a request is built", got)
 	}
 	if lb.ItemsCount != 0 {
 		t.Errorf("ItemsCount = %d, want 0 (a refused section id was never read)", lb.ItemsCount)
@@ -329,34 +182,13 @@ func TestFillItemCount_a_key_plexapi_refuses_counts_one_error_and_no_fetch(t *te
 // all, so Refresh's counter is the only sign it was dropped; the refusal
 // itself is TestBuild_skips_a_section_id_plexapi_refuses's subject.
 func TestRefresh_a_refused_library_id_counts_one_library_items_error(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie"},
-						{"title":"Zero","id":"0","type":"movie"}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"platform":"Linux","platformVersion":"6.1"
-			}}`)
-		case "/library/sections/1/all":
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":150}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
+	fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"},{"title":"Zero","id":"0","type":"movie"}`)
+	fp.SetIdentity(&plexapi.ServerIdentity{
+		FriendlyName: "Plex", MachineIdentifier: "id1", Version: "1.0", Platform: "Linux", PlatformVersion: "6.1",
 	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+	fp.SetItems("1", stock("movie", 1, 150)...)
+	srv := New(fp.client(t))
 
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh() error: %v", err)
@@ -391,16 +223,9 @@ func TestRefreshLibraryItems_successful_zero_is_published_as_zero(t *testing.T) 
 	// A library emptied to exactly zero items answers 0, and that answer is
 	// authoritative: it replaces the last count read and reaches the gauge as 0
 	// rather than leaving the stale value in place forever.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/library/sections/1/all" {
-			fmt.Fprint(w, `{"MediaContainer":{"totalSize":0}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newFakePlex(t)
+	fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+	srv := New(fp.client(t))
 	srv.ID = "id1"
 	srv.Name = "Srv"
 	srv.Libraries = []library.Library{
@@ -429,12 +254,9 @@ func TestRefreshLibraryItems_successful_zero_is_published_as_zero(t *testing.T) 
 func TestRefreshLibraryItems_fetch_failure_keeps_previous_count(t *testing.T) {
 	// A query that fails is not an answer, so the previous count stands and the
 	// gauge does not move: an outage must never read as a collapse.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newFakePlex(t)
+	fp.Answer("GET /library/sections/1/all?*", failed)
+	srv := New(fp.client(t))
 	srv.ID = "id1"
 	srv.Name = "Srv"
 	srv.Libraries = []library.Library{
@@ -463,12 +285,9 @@ func TestRefreshLibraryItems_fetch_failure_keeps_previous_count(t *testing.T) {
 func TestRefreshLibraryItems_unread_library_publishes_nothing(t *testing.T) {
 	// A library whose count has never been read is not published as a zero, so
 	// a fetch failing from the very first refresh emits no series at all.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	fp := newFakePlex(t)
+	fp.Answer("GET /library/sections/1/all?*", failed)
+	srv := New(fp.client(t))
 	srv.ID = "id1"
 	srv.Name = "Srv"
 	srv.Libraries = []library.Library{
@@ -486,20 +305,11 @@ func TestRefreshLibraryItems_a_spent_deadline_skips_one_read_per_library(t *test
 	// plex_refresh_deadline_exceeded_total counts reads skipped, and
 	// PlexExporterRefreshIncomplete's threshold is built on one item count per
 	// library (docs/monitoring.md, alerts/promql.yaml). An artist library has
-	// three metadata types to try, each of which fails without reaching Plex
-	// once the deadline is spent.
-	release := make(chan struct{})
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("type") == "10" {
-			<-release
-			return
-		}
-		fmt.Fprint(w, `{"MediaContainer":{"totalSize":1}}`)
-	}))
-	defer ts.Close()
-	defer close(release)
-
-	srv := New(newTestClient(t, ts))
+	// three metadata types to try; once the tracks read has spent the
+	// deadline, the other two never reach Plex.
+	fp := newFakePlex(t)
+	fp.Hang(countRoute("1", 10))
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Music", Type: library.TypeArtist},
 	}
@@ -512,27 +322,5 @@ func TestRefreshLibraryItems_a_spent_deadline_skips_one_read_per_library(t *test
 	defer srv.mu.Unlock()
 	if n := srv.deadlineMisses["library_items"]; n != 1 {
 		t.Errorf("library_items deadline misses = %v, want 1 for one library whose count read ran out of time", n)
-	}
-}
-
-func TestTryItemCount_negative_total_is_not_an_answer(t *testing.T) {
-	// An item count cannot be negative, so a section reporting one is refused
-	// like a transport error rather than published as a gauge value.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"MediaContainer":{"totalSize":-5}}`)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
-
-	count, answered := srv.tryItemCount(t.Context(), "1", 0)
-	if answered || count != 0 {
-		t.Errorf("tryItemCount() = (%d, %t), want (0, false) for a negative total", count, answered)
-	}
-	srv.mu.Lock()
-	errs := srv.ErrorCounts["library_items"]
-	srv.mu.Unlock()
-	if errs != 1 {
-		t.Errorf("ErrorCounts[library_items] = %v, want 1", errs)
 	}
 }

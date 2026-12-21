@@ -1,51 +1,47 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
+	"github.com/cplieger/plexapi/v4"
 )
 
-// sessionsFixture is a /status/sessions answer: a hardware transcode, a
-// software transcode of the same source, and a direct play.
-const sessionsFixture = `{"MediaContainer":{"Metadata":[
-	{"sessionKey":"hw","ratingKey":"1","type":"movie","title":"A",
-	 "Player":{"product":"Plex Web","state":"playing"},"User":{"title":"u"},
-	 "Media":[{"Part":[{"decision":"transcode"}]}],
-	 "TranscodeSession":{"videoDecision":"transcode","sourceVideoCodec":"hevc","videoCodec":"h264",
-	  "transcodeHwRequested":true,"transcodeHwDecoding":"vaapi","transcodeHwEncoding":"vaapi"}},
-	{"sessionKey":"sw","ratingKey":"1","type":"movie","title":"A",
-	 "Player":{"product":"Plex for Roku","state":"playing"},"User":{"title":"u"},
-	 "Media":[{"Part":[{"decision":"transcode"}]}],
-	 "TranscodeSession":{"videoDecision":"transcode","sourceVideoCodec":"hevc","videoCodec":"h264","transcodeHwRequested":false}},
-	{"sessionKey":"dp","ratingKey":"1","type":"movie","title":"A",
-	 "Player":{"product":"Infuse","state":"playing"},"User":{"title":"u"},
-	 "Media":[{"Part":[{"decision":"directplay"}]}]}]}}`
+// played is session id playing item 1 on product, with Part decision.
+func played(id, product, decision string, ts *plexapi.TranscodeSession) plexapi.Item {
+	return plexapi.Item{
+		SessionKey: id, RatingKey: "1", Type: "movie", Title: "A",
+		Player:           &plexapi.Player{Product: product, State: plexapi.PlayerPlaying},
+		User:             &plexapi.SessionUser{Title: "u"},
+		Media:            []plexapi.Media{{Part: []plexapi.Part{{Decision: decision}}}},
+		TranscodeSession: ts,
+	}
+}
 
 func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
-	var gone atomic.Bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			if gone.Load() {
-				fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"sessionKey":"hw","ratingKey":"1","type":"movie",
-					"Player":{"state":"playing"},"Media":[{"Part":[{"decision":"directplay"}]}]}]}}`)
-				return
-			}
-			fmt.Fprint(w, sessionsFixture)
-		case "/library/metadata/1":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"movie","title":"A","librarySectionID":"1"}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer ts.Close()
-	srv := New(newTestClient(t, ts))
+	hwRequested := new(plexapi.FlexBool)
+	if err := json.Unmarshal([]byte("true"), hwRequested); err != nil {
+		t.Fatal(err)
+	}
+	fp := newFakePlex(t)
+	// A hardware transcode, a software transcode of the same source, and a
+	// direct play.
+	fp.SetSessions(
+		played("hw", "Plex Web", "transcode", &plexapi.TranscodeSession{
+			VideoDecision: "transcode", SourceVideoCodec: "hevc", VideoCodec: "h264",
+			TranscodeHwRequested: hwRequested, TranscodeHwDecoding: "vaapi", TranscodeHwEncoding: "vaapi",
+		}),
+		played("sw", "Plex for Roku", "transcode", &plexapi.TranscodeSession{
+			VideoDecision: "transcode", SourceVideoCodec: "hevc", VideoCodec: "h264",
+			TranscodeHwRequested: new(plexapi.FlexBool),
+		}),
+		played("dp", "Infuse", "directplay", nil),
+	)
+	fp.SetItems("1", plexapi.Item{RatingKey: "1", Type: "movie", Title: "A", LibrarySectionID: 1})
+	srv := New(fp.client(t))
 	srv.Name, srv.ID = "srv", "mid"
 	srv.Libraries = []library.Library{{ID: "1", Name: "Movies", Type: library.TypeMovie}}
 	srv.refreshSessions(t.Context())
@@ -60,7 +56,11 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 	}
 
 	// The hardware session drops to direct play and the software one ends.
-	gone.Store(true)
+	fp.SetSessions(plexapi.Item{
+		SessionKey: "hw", RatingKey: "1", Type: "movie",
+		Player: &plexapi.Player{State: plexapi.PlayerPlaying},
+		Media:  []plexapi.Media{{Part: []plexapi.Part{{Decision: "directplay"}}}},
+	})
 	srv.refreshSessions(t.Context())
 	for _, s := range series(t, srv, metrics.DescSessionVideoTranscode) {
 		if s.labels["session"] == "hw" {

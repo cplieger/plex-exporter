@@ -8,14 +8,12 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +23,23 @@ import (
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
+
+// optionalRoutes are the reads Refresh makes besides the providers and the
+// identity.
+var optionalRoutes = []string{
+	resourcesRoute, bandwidthRoute, "GET /updater/status", "GET /:/prefs", "GET /library/sections", "GET /activities",
+}
+
+// newBackgroundPlex is newRefreshPlex with each key of markerless answering
+// a 404 no Plex wrote.
+func newBackgroundPlex(t *testing.T, dirs string, markerless ...string) *fakePlex {
+	t.Helper()
+	fp := newRefreshPlex(t, dirs)
+	for _, key := range markerless {
+		fp.Answer(key, unmarked404)
+	}
+	return fp
+}
 
 var twoSections = []plexapi.Section{
 	{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie, ScannedAt: new(plexapi.FlexInt64(1700000000))},
@@ -326,27 +341,13 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 	t.Cleanup(func() { backgroundDeadline = saved })
 	for _, hang := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hang=%v", hang), func(t *testing.T) {
-			release := make(chan struct{})
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/media/providers":
-					fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
-				case "/":
-					fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
-				case "/activities":
-					if hang {
-						<-release
-					}
-					w.WriteHeader(http.StatusNotFound)
-				case "/library/sections":
-					fmt.Fprint(w, `{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"}]}}`)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer ts.Close()
-			defer close(release)
-			srv := New(newTestClient(t, ts))
+			fp := newBackgroundPlex(t, "")
+			fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+			fp.Answer("GET /activities", unmarked404)
+			if hang {
+				fp.Hang("GET /activities")
+			}
+			srv := New(fp.client(t))
 			srv.Pace = nil
 			if err := srv.Refresh(t.Context()); err != nil {
 				t.Fatalf("Refresh() error = %v, want nil", err)
@@ -1049,26 +1050,13 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
 	t.Cleanup(func() { refreshBudget = saved })
-	release := make(chan struct{})
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
-		case "/statistics/resources":
-			// Held until the test ends, so the budget is spent before the
-			// first background read and every one of them runs without it.
-			<-release
-		default:
-			// Markerless, so each background read reads the operator fault it
-			// records and not the unserved route it degrades on.
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer ts.Close()
-	defer close(release)
-	srv := New(newTestClient(t, ts))
+	// Markerless, so each background read reads the operator fault it
+	// records and not the unserved route it degrades on.
+	fp := newBackgroundPlex(t, "", optionalRoutes...)
+	// Held until the test ends, so the budget is spent before the first
+	// background read and every one of them runs without it.
+	fp.Hang(resourcesRoute)
+	srv := New(fp.client(t))
 	srv.Pace = nil
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
@@ -1106,26 +1094,11 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
 	t.Cleanup(func() { refreshBudget = saved })
-	release := make(chan struct{})
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1",`+
-				`"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content",`+
-				`"Directory":[{"title":"Movies","id":"1","type":"movie"}]}]}]}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
-		case "/library/sections/1/all":
-			// Held until the test ends, so the item-count read runs on until
-			// the budget it shares with Refresh is spent.
-			<-release
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer ts.Close()
-	defer close(release)
-	srv := New(newTestClient(t, ts))
+	fp := newBackgroundPlex(t, `{"title":"Movies","id":"1","type":"movie"}`, optionalRoutes...)
+	// Held until the test ends, so the item-count read runs on until the
+	// budget it shares with Refresh is spent.
+	fp.Hang("GET /library/sections/1/all?*")
+	srv := New(fp.client(t))
 	srv.Pace = nil
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
@@ -1318,33 +1291,15 @@ func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 // an ErrRouteNotServed out of Refresh as an operator fault on that basis, so a
 // markered 404 on any optional read must leave the refresh healthy.
 func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
-	optional := []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"}
-	var mu sync.Mutex
-	asked := map[string]bool{}
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","friendlyName":"f","version":"1"}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"machineIdentifier":"m","platform":"Linux"}}`)
-		default:
-			mu.Lock()
-			asked[r.URL.Path] = true
-			mu.Unlock()
-			w.Header().Set("X-Plex-Protocol", "1.0")
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer ts.Close()
-	srv := New(newTestClient(t, ts))
+	fp := newBackgroundPlex(t, "")
+	fp.unserved(optionalRoutes...)
+	srv := New(fp.client(t))
 	srv.Pace = nil
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh() error = %v, want nil", err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, path := range optional {
-		if !asked[path] {
+	for _, path := range []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"} {
+		if !requested(fp, "GET", path) {
 			t.Errorf("Refresh never read %s, so its 404 is unpinned here", path)
 		}
 	}

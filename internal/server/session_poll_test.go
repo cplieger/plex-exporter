@@ -2,11 +2,8 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,43 +12,48 @@ import (
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/sessions"
 	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// TestRefreshSessions_basic_playing_session carries the live /status/sessions
-// wire shape: Plex quotes Media.id, Part.id and Stream.id on this endpoint but
-// sends them bare on /library/metadata/<key>, so both forms appear below.
-func TestRefreshSessions_basic_playing_session(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s1",
-				"ratingKey":"100",
-				"type":"movie",
-				"title":"Test Movie",
-				"Player":{"device":"Chrome","product":"Plex Web","state":"playing","local":true},
-				"Session":{"location":"lan","bandwidth":5000},
-				"User":{"title":"testuser"},
-				"Media":[{"id":"55","videoResolution":"1080","bitrate":8000,
-					"Part":[{"id":"66","decision":"copy","Stream":[{"id":"77","streamType":2}]}]}]
-			}]}}`)
-		case "/library/metadata/100":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"ratingKey":"100",
-				"type":"movie",
-				"title":"Test Movie",
-				"librarySectionID":"1",
-				"Media":[{"id":55,"videoResolution":"1080","Part":[{"id":66}]}]
-			}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
+// playingRow is session id playing item key, as /status/sessions lists it.
+func playingRow(id, key string, state plexapi.PlayerState) plexapi.Item {
+	return plexapi.Item{
+		SessionKey: id, RatingKey: key, Type: "movie",
+		Player: &plexapi.Player{Device: "TV", State: state},
+		User:   &plexapi.SessionUser{Title: "u1"},
+	}
+}
 
-	client := newTestClient(t, ts)
-	srv := New(client)
+// reads counts the fake's requests equal to line.
+func reads(fp *fakePlex, line string) int {
+	n := 0
+	for _, l := range fp.Requests() {
+		if l == line {
+			n++
+		}
+	}
+	return n
+}
+
+// Plex quotes Media.id, Part.id and Stream.id on /status/sessions and sends
+// them bare on /library/metadata/<key>; the fake writes each route's form.
+func TestRefreshSessions_basic_playing_session(t *testing.T) {
+	fp := newFakePlex(t)
+	fp.SetSessions(plexapi.Item{
+		SessionKey: "s1", RatingKey: "100", Type: "movie", Title: "Test Movie",
+		Player:  &plexapi.Player{Device: "Chrome", Product: "Plex Web", State: plexapi.PlayerPlaying, Local: true},
+		Session: &plexapi.SessionBandwidth{Location: "lan", Bandwidth: 5000},
+		User:    &plexapi.SessionUser{Title: "testuser"},
+		Media: []plexapi.Media{{
+			ID: 55, VideoResolution: "1080", Bitrate: 8000,
+			Part: []plexapi.Part{{ID: 66, Decision: "copy", Stream: []plexapi.Stream{{ID: 77, StreamType: plexapi.StreamTypeAudio}}}},
+		}},
+	})
+	fp.SetItems("1", plexapi.Item{
+		RatingKey: "100", Type: "movie", Title: "Test Movie", LibrarySectionID: 1,
+		Media: []plexapi.Media{{ID: 55, VideoResolution: "1080", Part: []plexapi.Part{{ID: 66}}}},
+	})
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie},
 	}
@@ -84,46 +86,23 @@ func TestRefreshSessions_basic_playing_session(t *testing.T) {
 }
 
 func TestRefreshSessions_with_transcode_session(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s2",
-				"ratingKey":"200",
-				"type":"movie",
-				"title":"Transcode Movie",
-				"Player":{"device":"Roku","product":"Plex for Roku","state":"playing","local":false},
-				"Session":{"location":"wan","bandwidth":3000},
-				"User":{"title":"viewer"},
-				"Media":[{"videoResolution":"720","bitrate":4000,"Part":[{"decision":"transcode"}]}],
-				"TranscodeSession":{
-					"key":"/transcode/sessions/abc123",
-					"videoDecision":"transcode",
-					"audioDecision":"copy",
-					"subtitleDecision":"burn",
-					"sourceVideoCodec":"hevc",
-					"sourceAudioCodec":"eac3",
-					"videoCodec":"h264",
-					"audioCodec":"eac3",
-					"container":"mkv"
-				}
-			}]}}`)
-		case "/library/metadata/200":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"movie",
-				"title":"Transcode Movie",
-				"librarySectionID":"1",
-				"Media":[{"videoResolution":"1080"}]
-			}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
+	fp := newFakePlex(t)
+	fp.SetSessions(plexapi.Item{
+		SessionKey: "s2", RatingKey: "200", Type: "movie", Title: "Transcode Movie",
+		Player:  &plexapi.Player{Device: "Roku", Product: "Plex for Roku", State: plexapi.PlayerPlaying},
+		Session: &plexapi.SessionBandwidth{Location: "wan", Bandwidth: 3000},
+		User:    &plexapi.SessionUser{Title: "viewer"},
+		Media:   []plexapi.Media{{VideoResolution: "720", Bitrate: 4000, Part: []plexapi.Part{{Decision: "transcode"}}}},
+		TranscodeSession: &plexapi.TranscodeSession{
+			VideoDecision: "transcode", AudioDecision: "copy", SubtitleDecision: "burn",
+			SourceVideoCodec: "hevc", SourceAudioCodec: "eac3", VideoCodec: "h264", AudioCodec: "eac3",
+		},
 	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp.SetItems("1", plexapi.Item{
+		RatingKey: "200", Type: "movie", Title: "Transcode Movie", LibrarySectionID: 1,
+		Media: []plexapi.Media{{VideoResolution: "1080"}},
+	})
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie},
 	}
@@ -150,42 +129,16 @@ func TestRefreshSessions_with_transcode_session(t *testing.T) {
 }
 
 func TestRefreshSessions_both_transcode(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s3",
-				"ratingKey":"300",
-				"type":"movie",
-				"title":"Both Transcode",
-				"Player":{"device":"TV","state":"playing"},
-				"User":{"title":"u1"},
-				"Media":[{"Part":[{"decision":"transcode"}]}],
-				"TranscodeSession":{
-					"key":"/transcode/sessions/def456",
-					"videoDecision":"transcode",
-					"audioDecision":"transcode",
-					"subtitleDecision":"copy",
-					"sourceVideoCodec":"hevc",
-					"sourceAudioCodec":"dts",
-					"videoCodec":"h264",
-					"audioCodec":"aac",
-					"container":"mkv"
-				}
-			}]}}`)
-		case "/library/metadata/300":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"movie","title":"Both Transcode"
-			}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	row := playingRow("s3", "300", plexapi.PlayerPlaying)
+	row.Media = []plexapi.Media{{Part: []plexapi.Part{{Decision: "transcode"}}}}
+	row.TranscodeSession = &plexapi.TranscodeSession{
+		VideoDecision: "transcode", AudioDecision: "transcode", SubtitleDecision: "copy",
+		SourceVideoCodec: "hevc", SourceAudioCodec: "dts", VideoCodec: "h264", AudioCodec: "aac",
+	}
+	fp.SetSessions(row)
+	fp.SetItems("1", plexapi.Item{RatingKey: "300", Type: "movie", Title: "Both Transcode"})
+	srv := New(fp.client(t))
 
 	srv.refreshSessions(t.Context())
 
@@ -200,31 +153,12 @@ func TestRefreshSessions_both_transcode(t *testing.T) {
 }
 
 func TestRefreshSessions_no_transcode_session(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s4",
-				"ratingKey":"400",
-				"type":"movie",
-				"title":"Direct Play",
-				"Player":{"device":"AppleTV","state":"playing","local":true},
-				"User":{"title":"u2"},
-				"Media":[{"videoResolution":"4k","Part":[{"decision":"directplay"}]}]
-			}]}}`)
-		case "/library/metadata/400":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"type":"movie","title":"Direct Play"
-			}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	row := playingRow("s4", "400", plexapi.PlayerPlaying)
+	row.Media = []plexapi.Media{{VideoResolution: "4k", Part: []plexapi.Part{{Decision: "directplay"}}}}
+	fp.SetSessions(row)
+	fp.SetItems("1", plexapi.Item{RatingKey: "400", Type: "movie", Title: "Direct Play"})
+	srv := New(fp.client(t))
 
 	srv.refreshSessions(t.Context())
 
@@ -239,18 +173,7 @@ func TestRefreshSessions_no_transcode_session(t *testing.T) {
 }
 
 func TestRefreshSessions_empty_response(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/status/sessions" {
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	srv := New(newFakePlex(t).client(t))
 
 	srv.refreshSessions(t.Context())
 
@@ -280,25 +203,9 @@ func TestRefreshSessions_invalid_rating_key_keeps_the_session(t *testing.T) {
 		{"zero", "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/status/sessions" {
-					fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{
-						"sessionKey":"s5",
-						"ratingKey":%q,
-						"type":"movie",
-						"title":"Refused Key",
-						"Player":{"device":"Chrome","product":"Plex Web","state":"playing","local":true},
-						"User":{"title":"u3"}
-					}]}}`, tc.ratingKey)
-					return
-				}
-				w.WriteHeader(http.StatusNotFound)
-			})
-			ts := httptest.NewServer(handler)
-			defer ts.Close()
-
-			client := newTestClient(t, ts)
-			srv := New(client)
+			fp := newFakePlex(t)
+			fp.SetSessions(playingRow("s5", tc.ratingKey, plexapi.PlayerPlaying))
+			srv := New(fp.client(t))
 			srv.Name, srv.ID = "srv", "mid"
 
 			srv.refreshSessions(t.Context())
@@ -320,6 +227,9 @@ func TestRefreshSessions_invalid_rating_key_keeps_the_session(t *testing.T) {
 			if fetchCount != 0 {
 				t.Errorf("errorCounts[metadata_fetch] = %v, want 0: the key never reached a read", fetchCount)
 			}
+			if n := fp.metadataReads(0); n != 0 {
+				t.Errorf("metadata reads = %d, want 0", n)
+			}
 		})
 	}
 }
@@ -329,23 +239,10 @@ func TestRefreshSessions_invalid_rating_key_keeps_the_session(t *testing.T) {
 // escape would carry terminal control.
 func TestRefreshSessions_rejected_rating_key_is_sanitised_in_the_log(t *testing.T) {
 	logs := capture.Default(t)
-	body := `{"MediaContainer":{"Metadata":[{
-		"sessionKey":"s5",
-		"ratingKey":"1\n2\u001b[31m` + strings.Repeat("9", 2*maxLabelLen) + `",
-		"Player":{"state":"playing"},
-		"User":{"title":"u3"}
-	}]}}`
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/status/sessions" {
-			fmt.Fprint(w, body)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
+	fp := newFakePlex(t)
+	fp.SetSessions(playingRow("s5", "1\n2\x1b[31m"+strings.Repeat("9", 2*maxLabelLen), plexapi.PlayerPlaying))
+	srv := New(fp.client(t))
 
-	srv := New(newTestClient(t, ts))
 	srv.refreshSessions(t.Context())
 
 	key, ok := logs.AttrValueExact("session poll: invalid rating key", "key")
@@ -361,14 +258,9 @@ func TestRefreshSessions_rejected_rating_key_is_sanitised_in_the_log(t *testing.
 }
 
 func TestRefreshSessions_fetch_error_records_error(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.Answer("GET /status/sessions", plextest.Answer{Status: http.StatusInternalServerError})
+	srv := New(fp.client(t))
 	srv.SetSessionsReachable(true) // seed true so the error branch's flip to false is observable
 
 	srv.refreshSessions(t.Context())
@@ -386,29 +278,10 @@ func TestRefreshSessions_fetch_error_records_error(t *testing.T) {
 }
 
 func TestRefreshSessions_metadata_fetch_failure_still_updates_tracker(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s6",
-				"ratingKey":"600",
-				"type":"movie",
-				"title":"Metadata Fail",
-				"Player":{"device":"TV","state":"paused"},
-				"User":{"title":"u4"},
-				"Media":[{"Part":[{"decision":"copy"}]}]
-			}]}}`)
-		case "/library/metadata/600":
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.SetSessions(playingRow("s6", "600", plexapi.PlayerPaused))
+	fp.Answer("GET /library/metadata/600", plextest.Answer{Status: http.StatusInternalServerError})
+	srv := New(fp.client(t))
 
 	srv.refreshSessions(t.Context())
 
@@ -423,47 +296,20 @@ func TestRefreshSessions_metadata_fetch_failure_still_updates_tracker(t *testing
 }
 
 func TestRefreshSessions_multiple_sessions(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[
-				{
-					"sessionKey":"sa",
-					"ratingKey":"10",
-					"Player":{"state":"playing"},
-					"User":{"title":"u1"},
-					"Media":[{"Part":[{"decision":"directplay"}]}]
-				},
-				{
-					"sessionKey":"sb",
-					"ratingKey":"20",
-					"Player":{"state":"paused"},
-					"User":{"title":"u2"},
-					"Media":[{"Part":[{"decision":"transcode"}]}],
-					"TranscodeSession":{
-						"key":"/transcode/sessions/xyz",
-						"videoDecision":"copy",
-						"audioDecision":"transcode",
-						"subtitleDecision":"",
-						"sourceVideoCodec":"h264",
-						"sourceAudioCodec":"dts",
-						"videoCodec":"h264",
-						"audioCodec":"aac",
-						"container":"mkv"
-					}
-				}
-			]}}`)
-		case "/library/metadata/10", "/library/metadata/20":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"type":"movie","title":"M"}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	sa := playingRow("sa", "10", plexapi.PlayerPlaying)
+	sa.Media = []plexapi.Media{{Part: []plexapi.Part{{Decision: "directplay"}}}}
+	sb := playingRow("sb", "20", plexapi.PlayerPaused)
+	sb.Media = []plexapi.Media{{Part: []plexapi.Part{{Decision: "transcode"}}}}
+	sb.TranscodeSession = &plexapi.TranscodeSession{
+		VideoDecision: "copy", AudioDecision: "transcode",
+		SourceVideoCodec: "h264", SourceAudioCodec: "dts", VideoCodec: "h264", AudioCodec: "aac",
+	}
+	fp.SetSessions(sa, sb)
+	fp.SetItems("1",
+		plexapi.Item{RatingKey: "10", Type: "movie", Title: "M"},
+		plexapi.Item{RatingKey: "20", Type: "movie", Title: "M"})
+	srv := New(fp.client(t))
 
 	srv.refreshSessions(t.Context())
 
@@ -484,14 +330,7 @@ func TestRefreshSessions_multiple_sessions(t *testing.T) {
 }
 
 func TestRunSessionPollLoop_cancels_cleanly(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	srv := New(newFakePlex(t).client(t))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -537,28 +376,10 @@ func TestFillSessionLibrary(t *testing.T) {
 }
 
 func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
-	var pollCount int
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			pollCount++
-			if pollCount == 1 {
-				fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"sessionKey":"s1","ratingKey":"100","type":"movie","Player":{"device":"TV","state":"playing"},"User":{"title":"u1"},"Media":[{"bitrate":8000,"Part":[{"decision":"copy"}]}]}]}}`)
-				return
-			}
-			// Second poll: s1 has vanished from /status/sessions.
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
-		case "/library/metadata/100":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"100","type":"movie","title":"Vanish Test","librarySectionID":"1"}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.SetSessions(playingRow("s1", "100", plexapi.PlayerPlaying))
+	fp.SetItems("1", plexapi.Item{RatingKey: "100", Type: "movie", Title: "Vanish Test", LibrarySectionID: 1})
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie},
 	}
@@ -574,6 +395,7 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 	// (the MarkAbsentStopped path) so it lands on the 60s stopped-prune timer
 	// instead of the 5m stale-orphan path. It stays tracked because
 	// refreshSessions itself does not prune.
+	fp.SetSessions()
 	srv.refreshSessions(t.Context())
 	snap = srv.Sessions.SnapshotSessions()
 	s, ok := snap["s1"]
@@ -591,71 +413,26 @@ func TestRefreshSessions_vanished_session_marked_stopped(t *testing.T) {
 // reused), and a rating-key change (episode auto-advance within one
 // session) invalidates the cache and refetches.
 func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
-	var (
-		mu        sync.Mutex
-		metaHits  = map[string]int{}
-		pollCount int
-	)
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			mu.Lock()
-			pollCount++
-			key := "100"
-			if pollCount >= 3 {
-				key = "101" // episode auto-advance: same session, new rating key
-			}
-			mu.Unlock()
-			fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s1",
-				"ratingKey":"%s",
-				"type":"episode",
-				"Player":{"device":"TV","state":"playing"},
-				"User":{"title":"u1"},
-				"Media":[{"Part":[{"decision":"directplay"}]}]
-			}]}}`, key)
-		case "/library/metadata/100":
-			mu.Lock()
-			metaHits["100"]++
-			mu.Unlock()
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"ratingKey":"100","type":"episode","title":"Episode One","librarySectionID":"1"
-			}]}}`)
-		case "/library/metadata/101":
-			mu.Lock()
-			metaHits["101"]++
-			mu.Unlock()
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"ratingKey":"101","type":"episode","title":"Episode Two","librarySectionID":"1"
-			}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	const read100, read101 = "GET /library/metadata/100", "GET /library/metadata/101"
+	fp := newFakePlex(t)
+	fp.SetItems("1",
+		plexapi.Item{RatingKey: "100", Type: "episode", Title: "Episode One", LibrarySectionID: 1},
+		plexapi.Item{RatingKey: "101", Type: "episode", Title: "Episode Two", LibrarySectionID: 1})
+	fp.SetSessions(playingRow("s1", "100", plexapi.PlayerPlaying))
+	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Shows", Type: library.TypeShow},
 	}
 
 	// Poll 1: first sight of s1/100 fetches metadata.
 	srv.refreshSessions(t.Context())
-	mu.Lock()
-	got := metaHits["100"]
-	mu.Unlock()
-	if got != 1 {
+	if got := reads(fp, read100); got != 1 {
 		t.Fatalf("after poll 1: metadata/100 hits = %d, want 1", got)
 	}
 
 	// Poll 2: same session, same rating key -- cached, no refetch.
 	srv.refreshSessions(t.Context())
-	mu.Lock()
-	got = metaHits["100"]
-	mu.Unlock()
-	if got != 1 {
+	if got := reads(fp, read100); got != 1 {
 		t.Errorf("after poll 2: metadata/100 hits = %d, want 1 (cached)", got)
 	}
 	snap := srv.Sessions.SnapshotSessions()
@@ -663,12 +440,11 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 		t.Errorf("after poll 2: MediaMeta.Title = %q, want Episode One (cache preserved)", title)
 	}
 
-	// Poll 3: rating key advances to 101 -- cache invalidated, refetch.
+	// Poll 3: episode auto-advance, the same session on rating key 101 --
+	// cache invalidated, refetch.
+	fp.SetSessions(playingRow("s1", "101", plexapi.PlayerPlaying))
 	srv.refreshSessions(t.Context())
-	mu.Lock()
-	h100, h101 := metaHits["100"], metaHits["101"]
-	mu.Unlock()
-	if h100 != 1 || h101 != 1 {
+	if h100, h101 := reads(fp, read100), reads(fp, read101); h100 != 1 || h101 != 1 {
 		t.Errorf("after poll 3: metadata hits = 100:%d 101:%d, want 100:1 101:1", h100, h101)
 	}
 	snap = srv.Sessions.SnapshotSessions()
@@ -686,37 +462,10 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 // metadata until the labels resolve, instead of caching the unresolved state
 // for the session's lifetime.
 func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
-	var (
-		mu       sync.Mutex
-		metaHits int
-	)
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/status/sessions":
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"sessionKey":"s1",
-				"ratingKey":"100",
-				"type":"movie",
-				"Player":{"device":"TV","state":"playing"},
-				"User":{"title":"u1"},
-				"Media":[{"Part":[{"decision":"directplay"}]}]
-			}]}}`)
-		case "/library/metadata/100":
-			mu.Lock()
-			metaHits++
-			mu.Unlock()
-			fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-				"ratingKey":"100","type":"movie","title":"M","librarySectionID":"1"
-			}]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.SetSessions(playingRow("s1", "100", plexapi.PlayerPlaying))
+	fp.SetItems("1", plexapi.Item{RatingKey: "100", Type: "movie", Title: "M", LibrarySectionID: 1})
+	srv := New(fp.client(t))
 	// Degraded start: the library list is not known yet.
 	srv.refreshSessions(t.Context())
 	snap := srv.Sessions.SnapshotSessions()
@@ -730,10 +479,7 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 		{ID: "1", Name: "Movies", Type: library.TypeMovie},
 	}
 	srv.refreshSessions(t.Context())
-	mu.Lock()
-	got := metaHits
-	mu.Unlock()
-	if got != 2 {
+	if got := reads(fp, "GET /library/metadata/100"); got != 2 {
 		t.Errorf("metadata hits = %d, want 2 (unresolved labels force refetch)", got)
 	}
 	snap = srv.Sessions.SnapshotSessions()
@@ -749,42 +495,19 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 // same way: Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The
 // session stays tracked with its state, without library labels.
 func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
-	tests := map[string]struct {
-		body   string
-		status int
-	}{
-		"not_found":       {status: http.StatusNotFound},
-		"empty_container": {status: http.StatusOK, body: `{"MediaContainer":{"Metadata":[]}}`},
+	tests := map[string]*plextest.Answer{
+		// The fake holds no item 700, so it answers Plex's marked 404.
+		"not_found":       nil,
+		"empty_container": {Body: `{"MediaContainer":{"Metadata":[]}}`},
 	}
-	for name, test := range tests {
+	for name, answer := range tests {
 		t.Run(name, func(t *testing.T) {
-			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/status/sessions":
-					fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{
-						"sessionKey":"s7",
-						"ratingKey":"700",
-						"type":"movie",
-						"title":"Vanished Item",
-						"Player":{"device":"TV","state":"playing"},
-						"User":{"title":"u5"},
-						"Media":[{"Part":[{"decision":"copy"}]}]
-					}]}}`)
-				case "/library/metadata/700":
-					// Without the marker a 404 is a *plexapi.StatusError, a
-					// different disposition from the one this test pins.
-					w.Header().Set("X-Plex-Protocol", "1.0")
-					w.WriteHeader(test.status)
-					fmt.Fprint(w, test.body)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			})
-			ts := httptest.NewServer(handler)
-			defer ts.Close()
-
-			client := newTestClient(t, ts)
-			srv := New(client)
+			fp := newFakePlex(t)
+			fp.SetSessions(playingRow("s7", "700", plexapi.PlayerPlaying))
+			if answer != nil {
+				fp.Answer("GET /library/metadata/700", *answer)
+			}
+			srv := New(fp.client(t))
 			srv.Libraries = []library.Library{
 				{ID: "1", Name: "Movies", Type: library.TypeMovie},
 			}
@@ -795,18 +518,18 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 			errCount := srv.ErrorCounts["metadata_fetch"]
 			srv.mu.Unlock()
 			if errCount != 1 {
-				t.Errorf("metadata/700 answered %d %q: errorCounts[metadata_fetch] = %v, want 1", test.status, test.body, errCount)
+				t.Errorf("errorCounts[metadata_fetch] = %v, want 1", errCount)
 			}
 			snap := srv.Sessions.SnapshotSessions()
 			s, ok := snap["s7"]
 			if !ok {
-				t.Fatalf("metadata/700 answered %d %q: session s7 not tracked, want tracked without library labels", test.status, test.body)
+				t.Fatal("session s7 not tracked, want tracked without library labels")
 			}
 			if s.State != plexapi.PlayerPlaying {
-				t.Errorf("metadata/700 answered %d %q: state = %q, want playing", test.status, test.body, s.State)
+				t.Errorf("state = %q, want playing", s.State)
 			}
 			if s.LibName != "" {
-				t.Errorf("metadata/700 answered %d %q: libName = %q, want empty (no metadata to match a library)", test.status, test.body, s.LibName)
+				t.Errorf("libName = %q, want empty (no metadata to match a library)", s.LibName)
 			}
 		})
 	}
@@ -816,12 +539,7 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 // caller leaving and not Plex failing: it withdraws the reachability gauge and
 // records no collection error.
 func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[]}}`)
-	}))
-	defer ts.Close()
-
-	srv := New(newTestClient(t, ts))
+	srv := New(newFakePlex(t).client(t))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -835,6 +553,18 @@ func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
 	if srv.SessionsReachable {
 		t.Error("SessionsReachable = true, want false: the poll read nothing")
 	}
+}
+
+// filmPlex is a fake holding the films keys name.
+func filmPlex(t *testing.T, keys ...string) *fakePlex {
+	t.Helper()
+	fp := newFakePlex(t)
+	items := make([]plexapi.Item, len(keys))
+	for i, key := range keys {
+		items[i] = plexapi.Item{RatingKey: key, Type: "movie", Title: "Film"}
+	}
+	fp.SetItems("1", items...)
+	return fp
 }
 
 // The poll's own 30s deadline is a Plex too slow to answer, which the metadata
@@ -851,16 +581,13 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 		{"poll deadline", time.Nanosecond, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"700","title":"Film"}]}}`)
-			}))
-			defer ts.Close()
+			fp := filmPlex(t, "700")
 
 			saved := sessionFetchDeadline
 			sessionFetchDeadline = tc.deadline
 			t.Cleanup(func() { sessionFetchDeadline = saved })
 
-			srv := New(newTestClient(t, ts))
+			srv := New(fp.client(t))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.callerEnded {
@@ -887,16 +614,13 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 // metadata reads were still queued behind it; counting per read would report
 // a deadline miss as that many reads Plex failed.
 func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"MediaContainer":{"Metadata":[{"ratingKey":"700","title":"Film"}]}}`)
-	}))
-	defer ts.Close()
+	fp := filmPlex(t, "700", "701", "702")
 
 	saved := sessionFetchDeadline
 	sessionFetchDeadline = time.Nanosecond
 	t.Cleanup(func() { sessionFetchDeadline = saved })
 
-	srv := New(newTestClient(t, ts))
+	srv := New(fp.client(t))
 	var work []sessionWork
 	for _, key := range []string{"700", "701", "702"} {
 		work = append(work, sessionWork{
@@ -920,16 +644,13 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 // its rating key, so no read is issued and the clock alone is left. Guarding
 // the arm on the context instead counts a fault no read suffered.
 func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		t.Errorf("read of %s: the session's metadata is already cached", r.URL.Path)
-	}))
-	defer ts.Close()
+	fp := filmPlex(t, "700")
 
 	saved := sessionFetchDeadline
 	sessionFetchDeadline = time.Nanosecond
 	t.Cleanup(func() { sessionFetchDeadline = saved })
 
-	srv := New(newTestClient(t, ts))
+	srv := New(fp.client(t))
 	sess := &plexapi.Item{SessionKey: "s1", RatingKey: "700", Type: "movie"}
 	srv.Sessions.Update("s1", plexapi.PlayerPlaying, sess, &plexapi.Item{RatingKey: "700", Title: "Film"})
 	srv.Sessions.UpdateLibraryLabels("s1", func(ss *sessions.Session) { ss.LibName = "Movies" })
@@ -940,6 +661,9 @@ func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *
 		keyUsable: true,
 	}})
 
+	if got := fp.Requests(); len(got) != 0 {
+		t.Errorf("requests = %q, want none: the session's metadata is already cached", got)
+	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 	if n := srv.ErrorCounts["metadata_fetch"]; n != 0 {
