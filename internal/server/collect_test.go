@@ -842,7 +842,9 @@ func TestCollect_plex_pass_gauges_absent_until_read(t *testing.T) {
 		}
 	}
 
+	fp.Answer(bandwidthRoute, notServed)
 	srv.refreshResources(t.Context())
+	srv.refreshBandwidth(t.Context())
 
 	byDesc = byFamily(gatherSamples(t, srv.collect))
 

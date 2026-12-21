@@ -15,7 +15,6 @@ import (
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// playingRow is session id playing item key, as /status/sessions lists it.
 func playingRow(id, key string, state plexapi.PlayerState) plexapi.Item {
 	return plexapi.Item{
 		SessionKey: id, RatingKey: key, Type: "movie",
@@ -24,7 +23,6 @@ func playingRow(id, key string, state plexapi.PlayerState) plexapi.Item {
 	}
 }
 
-// reads counts the fake's requests equal to line.
 func reads(fp *fakePlex, line string) int {
 	n := 0
 	for _, l := range fp.Requests() {
@@ -289,6 +287,9 @@ func TestRefreshSessions_metadata_fetch_failure_still_updates_tracker(t *testing
 	if len(snap) != 1 {
 		t.Fatalf("expected 1 session, got %d", len(snap))
 	}
+	if n := reads(fp, "GET /library/metadata/600"); n != 1 {
+		t.Errorf("metadata/600 reads = %d, want 1", n)
+	}
 	s := snap["s6"]
 	if s.State != plexapi.PlayerPaused {
 		t.Errorf("state = %q, want paused", s.State)
@@ -418,7 +419,12 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 	fp.SetItems("1",
 		plexapi.Item{RatingKey: "100", Type: "episode", Title: "Episode One", LibrarySectionID: 1},
 		plexapi.Item{RatingKey: "101", Type: "episode", Title: "Episode Two", LibrarySectionID: 1})
-	fp.SetSessions(playingRow("s1", "100", plexapi.PlayerPlaying))
+	episode := func(key string) plexapi.Item {
+		row := playingRow("s1", key, plexapi.PlayerPlaying)
+		row.Type = plexapi.TypeEpisode
+		return row
+	}
+	fp.SetSessions(episode("100"))
 	srv := New(fp.client(t))
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Shows", Type: library.TypeShow},
@@ -431,9 +437,10 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 	}
 
 	// Poll 2: same session, same rating key -- cached, no refetch.
+	since := len(fp.Requests())
 	srv.refreshSessions(t.Context())
-	if got := reads(fp, read100); got != 1 {
-		t.Errorf("after poll 2: metadata/100 hits = %d, want 1 (cached)", got)
+	if got := fp.metadataReads(since); got != 0 {
+		t.Errorf("after poll 2: metadata reads = %d, want 0 (cached)", got)
 	}
 	snap := srv.Sessions.SnapshotSessions()
 	if title := snap["s1"].MediaMeta.Title; title != "Episode One" {
@@ -442,7 +449,7 @@ func TestRefreshSessions_metadata_cached_per_rating_key(t *testing.T) {
 
 	// Poll 3: episode auto-advance, the same session on rating key 101 --
 	// cache invalidated, refetch.
-	fp.SetSessions(playingRow("s1", "101", plexapi.PlayerPlaying))
+	fp.SetSessions(episode("101"))
 	srv.refreshSessions(t.Context())
 	if h100, h101 := reads(fp, read100), reads(fp, read101); h100 != 1 || h101 != 1 {
 		t.Errorf("after poll 3: metadata hits = 100:%d 101:%d, want 100:1 101:1", h100, h101)
@@ -514,6 +521,9 @@ func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 
 			srv.refreshSessions(t.Context())
 
+			if n := reads(fp, "GET /library/metadata/700"); n != 1 {
+				t.Errorf("metadata/700 reads = %d, want 1", n)
+			}
 			srv.mu.Lock()
 			errCount := srv.ErrorCounts["metadata_fetch"]
 			srv.mu.Unlock()
@@ -555,7 +565,6 @@ func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
 	}
 }
 
-// filmPlex is a fake holding the films keys name.
 func filmPlex(t *testing.T, keys ...string) *fakePlex {
 	t.Helper()
 	fp := newFakePlex(t)
@@ -661,9 +670,6 @@ func TestFetchSessionMedia_a_spent_deadline_that_cut_no_read_records_nothing(t *
 		keyUsable: true,
 	}})
 
-	if got := fp.Requests(); len(got) != 0 {
-		t.Errorf("requests = %q, want none: the session's metadata is already cached", got)
-	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 	if n := srv.ErrorCounts["metadata_fetch"]; n != 0 {

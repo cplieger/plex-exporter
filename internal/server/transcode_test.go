@@ -2,7 +2,7 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/cplieger/plex-exporter/internal/library"
@@ -10,7 +10,6 @@ import (
 	"github.com/cplieger/plexapi/v4"
 )
 
-// played is session id playing item 1 on product, with Part decision.
 func played(id, product, decision string, ts *plexapi.TranscodeSession) plexapi.Item {
 	return plexapi.Item{
 		SessionKey: id, RatingKey: "1", Type: "movie", Title: "A",
@@ -51,7 +50,7 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 		got[s.labels["session"]] = s.labels["decode"] + "/" + s.labels["encode"] + " " + s.labels["source_codec"] + ">" + s.labels["target_codec"]
 	}
 	want := map[string]string{"hw": "hardware/hardware hevc>h264", "sw": "software/software hevc>h264"}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
+	if !maps.Equal(got, want) {
 		t.Errorf("video transcode series = %v, want %v", got, want)
 	}
 
@@ -62,14 +61,13 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 		Media:  []plexapi.Media{{Part: []plexapi.Part{{Decision: "directplay"}}}},
 	})
 	srv.refreshSessions(t.Context())
-	for _, s := range series(t, srv, metrics.DescSessionVideoTranscode) {
-		if s.labels["session"] == "hw" {
-			t.Errorf("session hw still has a video transcode series after it stopped transcoding: %v", s.labels)
-		}
-		// An ended session keeps its row for a minute; it must not keep
-		// adding transcode time while it waits to be pruned.
-		if s.labels["session"] == "sw" && s.value != 0 {
-			t.Errorf("ended session sw: video transcode value = %v, want 0", s.value)
-		}
+	// An ended session keeps its row for a minute; it must not keep adding
+	// transcode time while it waits to be pruned.
+	left := series(t, srv, metrics.DescSessionVideoTranscode)
+	if len(left) != 1 {
+		t.Fatalf("video transcode series after the second poll = %v, want only the ended session sw", left)
+	}
+	if s := left[0]; s.labels["session"] != "sw" || s.labels["decode"] != "software" || s.labels["encode"] != "software" || s.value != 0 {
+		t.Errorf("video transcode series = %v (value %v), want session sw, software/software, value 0", s.labels, s.value)
 	}
 }

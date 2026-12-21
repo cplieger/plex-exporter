@@ -24,14 +24,10 @@ import (
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// optionalRoutes are the reads Refresh makes besides the providers and the
-// identity.
 var optionalRoutes = []string{
 	resourcesRoute, bandwidthRoute, "GET /updater/status", "GET /:/prefs", "GET /library/sections", "GET /activities",
 }
 
-// newBackgroundPlex is newRefreshPlex with each key of markerless answering
-// a 404 no Plex wrote.
 func newBackgroundPlex(t *testing.T, dirs string, markerless ...string) *fakePlex {
 	t.Helper()
 	fp := newRefreshPlex(t, dirs)
@@ -343,14 +339,18 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 		t.Run(fmt.Sprintf("hang=%v", hang), func(t *testing.T) {
 			fp := newBackgroundPlex(t, "")
 			fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
-			fp.Answer("GET /activities", unmarked404)
 			if hang {
 				fp.Hang("GET /activities")
+			} else {
+				fp.Answer("GET /activities", unmarked404)
 			}
 			srv := New(fp.client(t))
 			srv.Pace = nil
 			if err := srv.Refresh(t.Context()); err != nil {
 				t.Fatalf("Refresh() error = %v, want nil", err)
+			}
+			if !requested(fp, "GET", "/activities") {
+				t.Fatal("Refresh never read /activities")
 			}
 			srv.mu.Lock()
 			n := srv.ErrorCounts["activities_fetch"]
@@ -1061,8 +1061,14 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 	}
+	if !requested(fp, "GET", "/statistics/resources") {
+		t.Fatal("Setup: Refresh never read /statistics/resources, so the budget was not spent on it")
+	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
+	if n := srv.deadlineMisses[string(metrics.ErrorResources)]; n != 1 {
+		t.Fatalf("Setup: resources deadline misses = %v, want 1: the held read has to spend the budget", n)
+	}
 	if len(backgroundReads) != len(backgroundErrorTypes) {
 		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
 	}
@@ -1298,7 +1304,8 @@ func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh() error = %v, want nil", err)
 	}
-	for _, path := range []string{"/statistics/resources", "/statistics/bandwidth", "/updater/status", "/:/prefs", "/library/sections", "/activities"} {
+	for _, key := range optionalRoutes {
+		path := strings.TrimSuffix(strings.TrimPrefix(key, "GET "), "?*")
 		if !requested(fp, "GET", path) {
 			t.Errorf("Refresh never read %s, so its 404 is unpinned here", path)
 		}

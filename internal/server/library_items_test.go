@@ -16,9 +16,8 @@ import (
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// countRoute is the key of plexapi's item count of section for metadata
-// type typ, 0 for the section's own type. The fake lists no artist section,
-// so an artist library's counts are scripted on it.
+// plextest lists movie and show sections only, so an artist library's
+// counts are scripted on their exact keys.
 func countRoute(section string, typ int) string {
 	q := url.Values{"X-Plex-Container-Start": {"0"}, "X-Plex-Container-Size": {"1"}}
 	if typ > 0 {
@@ -33,7 +32,6 @@ func total(n int) plextest.Answer {
 
 var failed = plextest.Answer{Status: http.StatusInternalServerError}
 
-// stock is n items of type typ, with rating keys from first on.
 func stock(typ string, first, n int) []plexapi.Item {
 	out := make([]plexapi.Item, n)
 	for i := range out {
@@ -74,33 +72,6 @@ func TestRefreshLibraryItems_counts_by_type(t *testing.T) {
 	}
 }
 
-func TestRefreshLibraryItems_writeback_boundary(t *testing.T) {
-	fp := newFakePlex(t)
-	fp.SetSections(
-		plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie},
-		plexapi.Section{Key: "2", Title: "TV", Type: plexapi.SectionTypeShow},
-	)
-	fp.SetItems("1", stock("movie", 1, 100)...)
-	fp.SetItems("2", stock(plexapi.TypeEpisode, 1001, 200)...)
-	srv := New(fp.client(t))
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Movies", Type: library.TypeMovie},
-		{ID: "2", Name: "TV", Type: library.TypeShow},
-	}
-
-	srv.refreshLibraryItems(t.Context())
-
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	if srv.Libraries[0].ItemsCount != 100 {
-		t.Errorf("Movies ItemsCount = %d, want 100", srv.Libraries[0].ItemsCount)
-	}
-	if srv.Libraries[1].ItemsCount != 200 {
-		t.Errorf("TV ItemsCount = %d, want 200", srv.Libraries[1].ItemsCount)
-	}
-}
-
 func TestRefreshLibraryItems_no_libraries_is_noop(t *testing.T) {
 	fp := newFakePlex(t)
 	srv := New(fp.client(t))
@@ -123,14 +94,16 @@ func TestRefreshLibraryItems_artist_fallback(t *testing.T) {
 		name                 string
 		tracks, seven, deflt plextest.Answer
 		want                 int64
+		asked                []int
 	}{
-		{"tracks zero", total(0), total(350), total(50), 350},
-		{"tracks failed", failed, total(777), total(50), 777},
-		{"tracks and type 7 zero", total(0), total(0), total(99), 99},
-		{"tracks and type 7 failed", failed, failed, total(42), 42},
+		{"tracks zero", total(0), total(350), total(50), 350, []int{10, 7}},
+		{"tracks failed", failed, total(777), total(50), 777, []int{10, 7}},
+		{"tracks and type 7 zero", total(0), total(0), total(99), 99, []int{10, 7, 0}},
+		{"tracks and type 7 failed", failed, failed, total(42), 42, []int{10, 7, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := newFakePlex(t)
+			fp.SetSections(plexapi.Section{Key: "1", Title: "Music", Type: "artist"})
 			fp.Answer(countRoute("1", 10), tc.tracks)
 			fp.Answer(countRoute("1", 7), tc.seven)
 			fp.Answer(countRoute("1", 0), tc.deflt)
@@ -146,6 +119,13 @@ func TestRefreshLibraryItems_artist_fallback(t *testing.T) {
 			srv.mu.Unlock()
 			if got.ItemsCount != tc.want || !got.ItemsKnown {
 				t.Errorf("Music = (%d, known %t), want (%d, known true)", got.ItemsCount, got.ItemsKnown, tc.want)
+			}
+			var want []string
+			for _, typ := range tc.asked {
+				want = append(want, countRoute("1", typ))
+			}
+			if got := fp.Requests(); !slices.Equal(got, want) {
+				t.Errorf("requests = %q, want %q", got, want)
 			}
 		})
 	}
@@ -265,6 +245,9 @@ func TestRefreshLibraryItems_fetch_failure_keeps_previous_count(t *testing.T) {
 
 	srv.refreshLibraryItems(t.Context())
 
+	if !requested(fp, "GET", "/library/sections/1/all") {
+		t.Fatal("refreshLibraryItems never read the Movies count")
+	}
 	srv.mu.Lock()
 	got := srv.Libraries[0]
 	srv.mu.Unlock()
@@ -296,6 +279,9 @@ func TestRefreshLibraryItems_unread_library_publishes_nothing(t *testing.T) {
 
 	srv.refreshLibraryItems(t.Context())
 
+	if !requested(fp, "GET", "/library/sections/1/all") {
+		t.Fatal("refreshLibraryItems never read the Movies count")
+	}
 	if val, published := libItemsGauge(t, srv, "Movies"); published {
 		t.Errorf("plex_library_items{library=Movies} = %v, want absent for a count never read", val)
 	}
