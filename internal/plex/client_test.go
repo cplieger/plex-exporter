@@ -1,7 +1,7 @@
 package plex
 
 import (
-	"context"
+	"cmp"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -10,26 +10,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
 // The HTTP transport (retry, redirects, status mapping) is
 // github.com/cplieger/plexapi/v4 and is tested there; these tests
 // pin only the exporter's adapter layer on top of it.
-
-func newTestClient(serverURL string, token masked.Secret, hc *http.Client) (*Client, error) {
-	api, err := plexapi.New(serverURL, token, plexapi.WithHTTPClient(hc))
-	if err != nil {
-		return nil, err
-	}
-	return &Client{Client: api}, nil
-}
 
 func TestNewClient_invalid_url_returns_error(t *testing.T) {
 	for _, u := range []string{"ftp://plex:32400", "http://", "://bad"} {
@@ -141,20 +134,14 @@ func TestNewClient_sends_through_the_given_proxy(t *testing.T) {
 }
 
 func TestNewClient_counts_retries(t *testing.T) {
-	var calls atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) < 3 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer ts.Close()
-	c, err := NewClient(Options{ServerURL: ts.URL, Token: masked.NewSecret("tok")})
+	fp := plextest.New(t)
+	busy := plextest.Answer{Status: http.StatusServiceUnavailable}
+	fp.Queue("GET /", busy, busy, plextest.Answer{Body: `{"MediaContainer":{"machineIdentifier":"m"}}`})
+	c, err := NewClient(Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Get(t.Context(), "/x", nil); err != nil {
+	if _, err := c.Identity(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.Retries(); got != 2 {
@@ -169,103 +156,13 @@ func TestClient_Retries_nil_safe(t *testing.T) {
 	}
 }
 
-func TestGet_populates_StatusError(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer ts.Close()
-	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := c.Get(t.Context(), "/x", nil)
-	var statusErr *plexapi.StatusError
-	if !errors.As(got, &statusErr) || statusErr.Code != http.StatusUnauthorized {
-		t.Errorf("err = %v, want *plexapi.StatusError 401", got)
-	}
-	if !plexapi.IsConfigError(got) {
-		t.Error("401 should classify as a config error")
-	}
-}
-
-func TestCountSectionItems(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if q.Get("X-Plex-Container-Size") != "1" || q.Get("X-Plex-Container-Start") != "0" || q.Get("type") != "4" {
-			t.Errorf("missing container paging params: %v", r.URL.RawQuery)
-		}
-		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":4360}}`))
-	}))
-	defer ts.Close()
-	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := c.CountSectionItems(t.Context(), plexapi.RatingKey("1"), 4)
-	if err != nil || got != 4360 {
-		t.Errorf("CountSectionItems = (%d, %v), want 4360", got, err)
-	}
-}
-
-func TestCountSectionItems_propagates_error(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer ts.Close()
-	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.CountSectionItems(t.Context(), plexapi.RatingKey("1"), 0); err == nil {
-		t.Error("nil error on 502")
-	}
-}
-
-func TestCountSectionItems_rejects_non_numeric_section(t *testing.T) {
-	c, err := newTestClient("http://plex:32400", masked.NewSecret("tok"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.CountSectionItems(t.Context(), plexapi.RatingKey("1; DROP"), 4); err == nil {
-		t.Error("non-numeric section id accepted")
-	}
-}
-
-func TestGet_timeout_bounds_stalled_request(t *testing.T) {
-	release := make(chan struct{})
-	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		<-release
-	}))
-	defer ts.Close()
-	defer close(release) // must unblock the handler before ts.Close, which waits on it
-	c, err := newTestClient(ts.URL, masked.NewSecret("tok"), ts.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if err := c.Get(ctx, "/x", nil); err == nil {
-		t.Fatal("stalled Get returned nil error")
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("stalled Get took %v, deadline not honored", elapsed)
-	}
-}
-
-// A section advertising more rows than plexapi's default cap but fewer than
-// the walk's own bound is paged on rather than refused at the first answer.
 func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
-	const advertised = plexapi.DefaultMaxListRows + 1
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("X-Plex-Container-Start") != "0" {
-			fmt.Fprintf(w, `{"MediaContainer":{"totalSize":%d,"Metadata":[]}}`, advertised)
-			return
-		}
-		fmt.Fprintf(w, `{"MediaContainer":{"totalSize":%d,"Metadata":[{"ratingKey":"1"}]}}`, advertised)
-	}))
-	defer ts.Close()
-	c, err := NewClient(Options{ServerURL: ts.URL, Token: masked.NewSecret("tok")})
+	const advertised = 500_000 // the documented library read limit
+	fp := plextest.New(t)
+	fp.Queue("GET /library/sections/1/all?*",
+		plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d,"Metadata":[{"ratingKey":"1"}]}}`, advertised)},
+		plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d,"Metadata":[]}}`, advertised)})
+	c, err := NewClient(Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,5 +173,16 @@ func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
 	ire, ok := errors.AsType[*plexapi.IncompleteReadError](end)
 	if !ok || ire.Stop != plexapi.StopBelowTotal {
 		t.Errorf("walk end = %v, want StopBelowTotal from the second page, not the row cap", end)
+	}
+	var starts []string
+	for _, line := range fp.Requests() {
+		u, err := url.Parse(strings.TrimPrefix(line, "GET "))
+		if err != nil {
+			t.Fatalf("request line %q: %v", line, err)
+		}
+		starts = append(starts, cmp.Or(u.Query().Get("X-Plex-Container-Start"), "0"))
+	}
+	if !slices.Equal(starts, []string{"0", "1"}) {
+		t.Errorf("page starts = %q, want [0 1]: the second page follows the first row", starts)
 	}
 }

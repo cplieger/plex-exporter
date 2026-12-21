@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -17,30 +16,6 @@ import (
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
-
-// testToken is the credential of the clients built on a test's own handler.
-// The leading "$" mimics an unexpanded env-var placeholder the repo
-// secret-scan regex excludes.
-const testToken = "$fixture-test-token"
-
-func newTestClient(t testing.TB, ts *httptest.Server) *plex.Client {
-	t.Helper()
-	return newTestClientAt(t, ts.URL, ts.Client())
-}
-
-func newTestClientAt(t testing.TB, serverURL string, hc *http.Client) *plex.Client {
-	t.Helper()
-	return clientOf(t, serverURL, testToken, hc)
-}
-
-func clientOf(t testing.TB, serverURL, token string, hc *http.Client) *plex.Client {
-	t.Helper()
-	api, err := plexapi.New(serverURL, masked.NewSecret(token), plexapi.WithHTTPClient(hc))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &plex.Client{Client: api}
-}
 
 // notServed is Plex's answer on a route the server does not serve.
 var notServed = plextest.Answer{Status: http.StatusNotFound, Body: "<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>"}
@@ -82,7 +57,11 @@ func (fp *fakePlex) unserved(keys ...string) {
 
 func (fp *fakePlex) client(t testing.TB) *plex.Client {
 	t.Helper()
-	return clientOf(t, "http://plex.test", plextest.Token, &http.Client{Transport: fp})
+	api, err := plexapi.New("http://plex.test", masked.NewSecret(plextest.Token), plexapi.WithHTTPClient(&http.Client{Transport: fp}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &plex.Client{Client: api}
 }
 
 // metadataReads counts the item-by-key reads among the fake's requests
