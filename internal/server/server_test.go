@@ -676,33 +676,35 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 		listed    bool
 		published bool
 	}{
-		{"read 20 minutes ago", 20 * time.Minute, 2, true, true},
-		{"read 5 minutes ago", 5 * time.Minute, 0, false, false},
+		{"read just over 15 minutes ago", 15*time.Minute + time.Nanosecond, 2, true, true},
+		{"read 15 minutes ago", 15 * time.Minute, 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
-			fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
-			fp.SetItems("1", movieRow(1, 10), movieRow(2, 10))
-			srv := New(fp.client(t))
-			srv.Pace = nil
-			srv.LastItemsRefresh = time.Now().Add(-tc.since)
+			synctest.Test(t, func(t *testing.T) {
+				fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
+				fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+				fp.SetItems("1", movieRow(1, 10), movieRow(2, 10))
+				srv := New(fp.client(t))
+				srv.Pace = nil
+				srv.LastItemsRefresh = time.Now().Add(-tc.since)
 
-			if err := srv.Refresh(t.Context()); err != nil {
-				t.Fatalf("refresh() error: %v", err)
-			}
+				if err := srv.Refresh(t.Context()); err != nil {
+					t.Fatalf("refresh() error: %v", err)
+				}
 
-			srv.mu.Lock()
-			libs := srv.Libraries
-			srv.mu.Unlock()
-			if len(libs) != 1 || libs[0].ID != "1" || libs[0].Name != "Movies" {
-				t.Fatalf("libraries = %+v, want only Movies (1)", libs)
-			}
-			if listed := requested(fp, "GET", "/library/sections/1/all"); listed != tc.listed {
-				t.Errorf("Movies item count read = %t, want %t", listed, tc.listed)
-			}
-			if got, published := libItemsGauge(t, srv, "Movies"); got != tc.count || published != tc.published {
-				t.Errorf("plex_library_items{library=Movies} = %v (published %t), want %v (published %t)", got, published, tc.count, tc.published)
-			}
+				srv.mu.Lock()
+				libs := srv.Libraries
+				srv.mu.Unlock()
+				if len(libs) != 1 || libs[0].ID != "1" || libs[0].Name != "Movies" {
+					t.Fatalf("libraries = %+v, want only Movies (1)", libs)
+				}
+				if listed := requested(fp, "GET", "/library/sections/1/all"); listed != tc.listed {
+					t.Errorf("Movies item count read = %t, want %t", listed, tc.listed)
+				}
+				if got, published := libItemsGauge(t, srv, "Movies"); got != tc.count || published != tc.published {
+					t.Errorf("plex_library_items{library=Movies} = %v (published %t), want %v (published %t)", got, published, tc.count, tc.published)
+				}
+			})
 		})
 	}
 }
@@ -747,14 +749,28 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 
 				ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					srv.refreshResources(ctx)
+					srv.refreshBandwidth(ctx)
+					close(done)
+				}()
 				if tc.cancel {
+					synctest.Wait()
 					cancel()
 				}
-				srv.refreshResources(ctx)
-				srv.refreshBandwidth(ctx)
+				<-done
 
-				if tc.slowPath != "" && !tc.cancel && !requested(fp, "GET", tc.slowPath) {
+				if tc.slowPath != "" && !requested(fp, "GET", tc.slowPath) {
 					t.Errorf("no request reached the held route %s", tc.slowPath)
+				}
+				if tc.cancel {
+					srv.mu.Lock()
+					resources, bandwidth := srv.ErrorCounts[metrics.ErrorResources], srv.ErrorCounts[metrics.ErrorBandwidth]
+					srv.mu.Unlock()
+					if resources != 0 || bandwidth != 0 {
+						t.Errorf("resources and bandwidth errors = %v and %v, want 0: a shutdown during a held read is no failed read", resources, bandwidth)
+					}
 				}
 				for fetch, want := range map[string]float64{"resources": tc.wantResources, "bandwidth": tc.wantBandwidth} {
 					got, ok := valueOf(t, srv, metrics.DescRefreshDeadlineExceeded, map[string]string{"fetch": fetch})

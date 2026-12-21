@@ -202,8 +202,15 @@ var (
 	howItWorksTurn    = regexp.MustCompile(`A refresh read waits for its turn inside its (\d+)-second limit\.`)
 )
 
-// wholeSeconds writes d the way docs/how-it-works.md states a bound.
-func wholeSeconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
+// wholeSeconds writes d the way docs/how-it-works.md states a bound; a d
+// that is not whole seconds is written as d.String(), which no stated figure
+// matches.
+func wholeSeconds(d time.Duration) string {
+	if d%time.Second != 0 {
+		return d.String()
+	}
+	return strconv.Itoa(int(d.Seconds()))
+}
 
 // docs/how-it-works.md is where an operator reads how long a refresh and a
 // poll may take and how many endpoints a background pass covers, and every

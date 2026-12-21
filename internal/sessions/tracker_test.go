@@ -109,10 +109,10 @@ func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
 		defer cancel()
 		done := make(chan struct{})
 		go func() { tracker.RunPruneLoop(ctx); close(done) }()
-		time.Sleep(pruneInterval - time.Nanosecond)
+		time.Sleep(time.Minute - time.Nanosecond)
 		synctest.Wait()
 		if !pending("s1") {
-			t.Fatal("RunPruneLoop pruned before its first tick")
+			t.Fatal("RunPruneLoop pruned before its first one-minute tick")
 		}
 
 		time.Sleep(time.Nanosecond)
@@ -122,10 +122,10 @@ func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
 		}
 
 		stale("s2")
-		time.Sleep(pruneInterval - time.Nanosecond)
+		time.Sleep(time.Minute - time.Nanosecond)
 		synctest.Wait()
 		if !pending("s2") {
-			t.Fatal("RunPruneLoop pruned between its ticks")
+			t.Fatal("RunPruneLoop pruned between its one-minute ticks")
 		}
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()

@@ -1213,9 +1213,8 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 				const passes = 3
 				before := time.Now()
 				for pass := range passes {
-					// Backdating both short-cadence clocks stands for a Plex
-					// answering those reads slower than their own cadence:
-					// every pass finds both due again.
+					// Both short reads are due again on every pass, so the
+					// overdue 15-minute reads have to win their turn by order.
 					now := time.Now()
 					srv.mu.Lock()
 					srv.background.lastSections = now.Add(-sectionsInterval)
@@ -1306,27 +1305,39 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 	})
 }
 
+// The cadences are the ones docs/how-it-works.md states.
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		fp := newFakePlex(t)
-		fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-		srv := newWalkServer(t, fp, movies)
-		const sections = "GET /library/sections"
-		srv.refreshBackground(t.Context())
-		if n := reads(fp, sections); n != 1 {
-			t.Fatalf("Setup: the first pass read /library/sections %d times, want once", n)
-		}
-		time.Sleep(sectionsInterval - time.Nanosecond)
-		srv.refreshBackground(t.Context())
-		if n := reads(fp, sections); n != 1 {
-			t.Errorf("a pass inside the %v cadence read /library/sections again (%d reads), want it left for later", sectionsInterval, n)
-		}
-		time.Sleep(time.Nanosecond)
-		srv.refreshBackground(t.Context())
-		if n := reads(fp, sections); n != 2 {
-			t.Errorf("the pass at the %v cadence made %d /library/sections reads in all, want 2", sectionsInterval, n)
-		}
-	})
+	for _, tc := range []struct {
+		name, line string
+		every      time.Duration
+	}{
+		{"activities", "GET /activities", 30 * time.Second},
+		{"sections", "GET /library/sections", time.Minute},
+		{"updater", "GET /updater/status", 15 * time.Minute},
+		{"prefs", "GET /:/prefs", 15 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fp := newFakePlex(t)
+				fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
+				srv := newWalkServer(t, fp, movies)
+				srv.refreshBackground(t.Context())
+				if n := reads(fp, tc.line); n != 1 {
+					t.Fatalf("Setup: the first pass made %d %q reads, want one", n, tc.line)
+				}
+				time.Sleep(tc.every - time.Nanosecond)
+				srv.refreshBackground(t.Context())
+				if n := reads(fp, tc.line); n != 1 {
+					t.Errorf("a pass inside the %v cadence read %q again (%d reads), want it left for later", tc.every, tc.line, n)
+				}
+				time.Sleep(time.Nanosecond)
+				srv.refreshBackground(t.Context())
+				if n := reads(fp, tc.line); n != 2 {
+					t.Errorf("the pass at the %v cadence made %d %q reads in all, want 2", tc.every, n, tc.line)
+				}
+			})
+		})
+	}
 }
 
 // Server.Refresh owns which reads fail the call. main's operatorFixable reads
