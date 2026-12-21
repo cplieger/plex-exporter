@@ -16,8 +16,8 @@ import (
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// plextest lists movie and show sections only, so an artist library's
-// counts are scripted on their exact keys.
+// plextest models no artist item listing, so an artist library's counts are
+// scripted on their exact keys.
 func countRoute(section string, typ int) string {
 	q := url.Values{"X-Plex-Container-Start": {"0"}, "X-Plex-Container-Size": {"1"}}
 	if typ > 0 {

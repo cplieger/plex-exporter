@@ -61,13 +61,12 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 		Media:  []plexapi.Media{{Part: []plexapi.Part{{Decision: "directplay"}}}},
 	})
 	srv.refreshSessions(t.Context())
-	// An ended session keeps its row for a minute; it must not keep adding
-	// transcode time while it waits to be pruned.
 	left := series(t, srv, metrics.DescSessionVideoTranscode)
 	if len(left) != 1 {
 		t.Fatalf("video transcode series after the second poll = %v, want only the ended session sw", left)
 	}
-	if s := left[0]; s.labels["session"] != "sw" || s.labels["decode"] != "software" || s.labels["encode"] != "software" || s.value != 0 {
-		t.Errorf("video transcode series = %v (value %v), want session sw, software/software, value 0", s.labels, s.value)
+	s := left[0]
+	if got := s.labels["session"] + " " + s.labels["decode"] + "/" + s.labels["encode"] + " " + s.labels["source_codec"] + ">" + s.labels["target_codec"]; got != "sw software/software hevc>h264" || s.value != 0 {
+		t.Errorf("video transcode series = %q (value %v), want %q at value 0", got, s.value, "sw software/software hevc>h264")
 	}
 }

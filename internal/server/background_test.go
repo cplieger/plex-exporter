@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
@@ -337,27 +338,34 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 	t.Cleanup(func() { backgroundDeadline = saved })
 	for _, hang := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hang=%v", hang), func(t *testing.T) {
-			fp := newBackgroundPlex(t, "")
-			fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
-			if hang {
-				fp.Hang("GET /activities")
-			} else {
-				fp.Answer("GET /activities", unmarked404)
-			}
-			srv := New(fp.client(t))
-			srv.Pace = nil
-			if err := srv.Refresh(t.Context()); err != nil {
-				t.Fatalf("Refresh() error = %v, want nil", err)
-			}
-			if !requested(fp, "GET", "/activities") {
-				t.Fatal("Refresh never read /activities")
-			}
-			srv.mu.Lock()
-			n := srv.ErrorCounts["activities_fetch"]
-			srv.mu.Unlock()
-			if n != 1 {
-				t.Errorf("activities_fetch errors = %v, want 1", n)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				fp := newBackgroundPlex(t, "")
+				fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+				if hang {
+					fp.Hang("GET /activities")
+				} else {
+					fp.Answer("GET /activities", unmarked404)
+				}
+				srv := New(fp.client(t))
+				srv.Pace = nil
+				start := time.Now()
+				if err := srv.Refresh(t.Context()); err != nil {
+					t.Fatalf("Refresh() error = %v, want nil", err)
+				}
+				// In the bubble only a held read moves the clock.
+				if took := time.Since(start); (took >= backgroundDeadline) != hang {
+					t.Errorf("Refresh took %v, want the activities read held to its %v deadline only when it hangs", took, backgroundDeadline)
+				}
+				if !requested(fp, "GET", "/activities") {
+					t.Fatal("Refresh never read /activities")
+				}
+				srv.mu.Lock()
+				n := srv.ErrorCounts["activities_fetch"]
+				srv.mu.Unlock()
+				if n != 1 {
+					t.Errorf("activities_fetch errors = %v, want 1", n)
+				}
+			})
 		})
 	}
 }
@@ -1050,43 +1058,45 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
 	t.Cleanup(func() { refreshBudget = saved })
-	// Markerless, so each background read reads the operator fault it
-	// records and not the unserved route it degrades on.
-	fp := newBackgroundPlex(t, "", optionalRoutes...)
-	// Held until the test ends, so the budget is spent before the first
-	// background read and every one of them runs without it.
-	fp.Hang(resourcesRoute)
-	srv := New(fp.client(t))
-	srv.Pace = nil
-	if err := srv.Refresh(t.Context()); err != nil {
-		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
-	}
-	if !requested(fp, "GET", "/statistics/resources") {
-		t.Fatal("Setup: Refresh never read /statistics/resources, so the budget was not spent on it")
-	}
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	if n := srv.deadlineMisses[string(metrics.ErrorResources)]; n != 1 {
-		t.Fatalf("Setup: resources deadline misses = %v, want 1: the held read has to spend the budget", n)
-	}
-	if len(backgroundReads) != len(backgroundErrorTypes) {
-		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
-	}
-	for read, typ := range backgroundErrorTypes {
-		if n := srv.ErrorCounts[typ]; n != 1 {
-			t.Errorf("%s errors = %v, want 1 for the %s read that ran once the budget was spent", typ, n, read)
+	synctest.Test(t, func(t *testing.T) {
+		// Markerless, so each background read reads the operator fault it
+		// records and not the unserved route it degrades on.
+		fp := newBackgroundPlex(t, "", optionalRoutes...)
+		// Held until the test ends, so the budget is spent before the first
+		// background read and every one of them runs without it.
+		fp.Hang(resourcesRoute)
+		srv := New(fp.client(t))
+		srv.Pace = nil
+		if err := srv.Refresh(t.Context()); err != nil {
+			t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 		}
-	}
-	recorded := make([]metrics.ErrorType, 0, len(metrics.ErrorTypes))
-	for _, typ := range metrics.ErrorTypes {
-		if srv.ErrorCounts[typ] > 0 {
-			recorded = append(recorded, typ)
+		if !requested(fp, "GET", "/statistics/resources") {
+			t.Fatal("Setup: Refresh never read /statistics/resources, so the budget was not spent on it")
 		}
-	}
-	slices.Sort(recorded)
-	if want := slices.Sorted(maps.Values(backgroundErrorTypes)); !slices.Equal(recorded, want) {
-		t.Errorf("the types recorded once the budget was spent = %v, want the background reads' %v", recorded, want)
-	}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		if n := srv.deadlineMisses[string(metrics.ErrorResources)]; n != 1 {
+			t.Fatalf("Setup: resources deadline misses = %v, want 1: the held read has to spend the budget", n)
+		}
+		if len(backgroundReads) != len(backgroundErrorTypes) {
+			t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
+		}
+		for read, typ := range backgroundErrorTypes {
+			if n := srv.ErrorCounts[typ]; n != 1 {
+				t.Errorf("%s errors = %v, want 1 for the %s read that ran once the budget was spent", typ, n, read)
+			}
+		}
+		recorded := make([]metrics.ErrorType, 0, len(metrics.ErrorTypes))
+		for _, typ := range metrics.ErrorTypes {
+			if srv.ErrorCounts[typ] > 0 {
+				recorded = append(recorded, typ)
+			}
+		}
+		slices.Sort(recorded)
+		if want := slices.Sorted(maps.Values(backgroundErrorTypes)); !slices.Equal(recorded, want) {
+			t.Errorf("the types recorded once the budget was spent = %v, want the background reads' %v", recorded, want)
+		}
+	})
 }
 
 // A read that runs under refreshBudget classifies its own failures against

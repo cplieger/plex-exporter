@@ -450,9 +450,6 @@ func (s *Server) writeBackItemCounts(libs []library.Library) {
 	}
 }
 
-// tryItemCount fetches a library section's item count, reporting whether the
-// query ANSWERED: (0, true) is a section that really holds no items, (0,
-// false) is one whose count could not be read.
 func (s *Server) tryItemCount(ctx context.Context, libID string, metadataType int) (count int64, answered bool) {
 	count, err := s.Client.CountSectionItems(ctx, plexapi.RatingKey(libID), metadataType)
 	if err != nil {
