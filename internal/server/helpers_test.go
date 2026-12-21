@@ -74,7 +74,6 @@ func (fp *fakePlex) RoundTrip(r *http.Request) (*http.Response, error) {
 	return step(r, fp.Transport())
 }
 
-// unserved answers each key as a server that does not serve that route.
 func (fp *fakePlex) unserved(keys ...string) {
 	for _, key := range keys {
 		fp.Answer(key, notServed)

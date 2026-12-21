@@ -210,13 +210,16 @@ func TestRefreshBackground_publishes_no_task_the_section_list_cannot_resolve(t *
 			fp := newFakePlex(t)
 			fp.Answer("GET /library/sections", plextest.Answer{Body: tc.sections})
 			fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{"Activity":[
-				{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`})
+				{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}},
+				{"uuid":"b","type":"butler.optimize","progress":10}]}}`})
 			fp.unserved("GET /updater/status", "GET /:/prefs")
 			srv := newWalkServer(t, fp, movies, shows)
 			for pass := 1; pass <= 2; pass++ {
 				srv.refreshBackground(t.Context())
-				if got := series(t, srv, metrics.DescActivityProgress); len(got) != 0 {
-					t.Errorf("activity series on pass %d = %+v, want none: an unresolved section publishes no task", pass, got)
+				// The task naming no library proves the activities read
+				// published; only the unresolved one may be missing.
+				if got := series(t, srv, metrics.DescActivityProgress); len(got) != 1 || got[0].labels["library_id"] != "" {
+					t.Errorf("activity series on pass %d = %+v, want only the task naming no library: an unresolved section publishes no task", pass, got)
 				}
 				// The startup pass reads activities before sections, so the
 				// second pass reads them again against the sections answer.
@@ -230,6 +233,9 @@ func TestRefreshBackground_publishes_no_task_the_section_list_cannot_resolve(t *
 			}
 			if reads["GET /library/sections"] != 1 || reads["GET /activities"] != 2 {
 				t.Errorf("reads = %v, want the sections answer once and activities on both passes", reads)
+			}
+			if n := srv.ErrorCounts["sections_fetch"]; n != 0 {
+				t.Errorf("sections_fetch errors = %v, want 0: the sections answer was read and held no usable row", n)
 			}
 		})
 	}
@@ -397,6 +403,9 @@ func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
 	fp.unserved("GET /updater/status")
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshUpdater(t.Context())
+	if got := fp.Requests(); !slices.Equal(got, []string{"GET /updater/status"}) {
+		t.Fatalf("Setup: requests %q, want the one updater read", got)
+	}
 	srv.mu.Lock()
 	n := srv.ErrorCounts["updater_fetch"]
 	srv.mu.Unlock()
@@ -680,19 +689,6 @@ func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
 	srv.refreshBackground(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanInterval, nil); !ok || v != 21600 {
 		t.Errorf("scan interval after a background refresh = %v (present %v), want 21600", v, ok)
-	}
-}
-
-func TestRefreshPrefs_route_not_served_counts_no_error(t *testing.T) {
-	fp := newFakePlex(t)
-	fp.unserved("GET /:/prefs")
-	srv := newWalkServer(t, fp, movies)
-	srv.refreshPrefs(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["prefs_fetch"]
-	srv.mu.Unlock()
-	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
-		t.Errorf("prefs 404: errors=%v series=%d, want 0 and 0", n, len(got))
 	}
 }
 

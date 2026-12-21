@@ -53,8 +53,6 @@ func episodeRow(season, episode, size int) plexapi.Item {
 	}
 }
 
-// moviePage is the exact request line plexapi sends for the movie walk's
-// page at start.
 func moviePage(start int) string {
 	return fmt.Sprintf("GET /library/sections/1/all?X-Plex-Container-Size=%d&X-Plex-Container-Start=%d&includeGuids=1&type=%d", walkPageSize, start, walkTypeMovie)
 }
@@ -79,8 +77,9 @@ const historyRoute = "GET /status/sessions/history/all?*"
 var emptyHistory = plextest.Answer{Body: `{"MediaContainer":{"size":0,"totalSize":0}}`}
 
 // queueHistory answers one full history read with the raw rows of a
-// testdata file in one page, then the counted empty page that ends the walk,
-// and returns the two request lines. 500 is the history reader's page size.
+// testdata file in one page, then the counted empty page that ends the walk.
+// Every other history request answers 500, so only these two pages can
+// succeed. 500 rows is the history reader's page size.
 func queueHistory(t *testing.T, fp *fakePlex, name string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", name))
@@ -95,9 +94,11 @@ func queueHistory(t *testing.T, fp *fakePlex, name string) []string {
 		return fmt.Sprintf("GET /status/sessions/history/all?sort=viewedAt:asc&viewedAt>=0&X-Plex-Container-Start=%d&X-Plex-Container-Size=500", start)
 	}
 	n := len(rows)
-	fp.Queue(page(0), plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"offset":0,"size":%d,"totalSize":%d,"Metadata":%s}}`, n, n, raw)})
-	fp.Queue(page(n), plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"offset":%d,"size":0,"totalSize":%d}}`, n, n)})
-	return []string{page(0), page(n)}
+	first, last := page(0), page(n)
+	fp.Answer(historyRoute, plextest.Answer{Status: http.StatusInternalServerError})
+	fp.Queue(first, plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"offset":0,"size":%d,"totalSize":%d,"Metadata":%s}}`, n, n, raw)})
+	fp.Queue(last, plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"offset":%d,"size":0,"totalSize":%d}}`, n, n)})
+	return []string{first, last}
 }
 
 func neverBytes(t *testing.T, srv *Server, lib string) (float64, bool) {
@@ -186,13 +187,18 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 		t.Fatal("Setup: no 1080 bytes series after the first walk")
 	}
 
+	faulted := 0
 	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 		if r.URL.Path == "/library/sections/1/all" && pageStart(r) > 0 {
+			faulted++
 			return marked(r, http.StatusInternalServerError), nil
 		}
 		return next.RoundTrip(r)
 	})
 	srv.walkPass(t.Context(), false)
+	if faulted != 1 {
+		t.Fatalf("Setup: library 1's later page was faulted %d times, want once", faulted)
+	}
 	if got, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); got != before {
 		t.Errorf("1080 bytes after a failed walk = %v, want the previous %v", got, before)
 	}
@@ -288,9 +294,11 @@ func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *tes
 		fp.SetItems("1", manyMovies(10, walkPageSize+1)...)
 		bootstrap(t, srv, history.StatusComplete)
 		var rebuilt sync.Once
+		ran := false
 		fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 			if r.URL.Path == "/library/sections/1/all" && pageStart(r) > 0 {
 				rebuilt.Do(func() {
+					ran = true
 					if st := srv.History.Bootstrap(t.Context()); st != history.StatusComplete {
 						t.Errorf("Bootstrap() during the walk = %q, want complete", st)
 					}
@@ -299,6 +307,9 @@ func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *tes
 			return next.RoundTrip(r)
 		})
 		srv.walkPass(t.Context(), false)
+		if !ran {
+			t.Fatal("Setup: the walk asked no later page, so no rebuild ran during it")
+		}
 		if got := srv.stampOf("1"); got != 0 {
 			t.Errorf("stamp = %d for a walk spanning a rebuild, want 0", got)
 		}
@@ -531,6 +542,17 @@ func TestWalkPass_skips_libraries_past_the_limit(t *testing.T) {
 	}
 	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 0 {
 		t.Errorf("walk_complete = %v (present %v) with skipped libraries, want 0", v, ok)
+	}
+	listed := map[string]bool{}
+	for _, line := range fp.Requests() {
+		if id, ok := strings.CutPrefix(line, "GET /library/sections/"); ok {
+			listed[strings.SplitN(id, "/", 2)[0]] = true
+		}
+	}
+	for _, l := range libs {
+		if want := l.ID != libs[len(libs)-1].ID; listed[l.ID] != want {
+			t.Errorf("library %s listed %v, want %v: the first %d are walked", l.ID, listed[l.ID], want, maxWalkedLibraries)
+		}
 	}
 }
 
