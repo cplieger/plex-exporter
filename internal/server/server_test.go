@@ -2,12 +2,9 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,24 +14,49 @@ import (
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plex-exporter/internal/sessions"
+	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-func TestRefreshResources_updates_host_metrics(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/statistics/resources" {
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[
-				{"hostCpuUtilization":25.0,"hostMemoryUtilization":50.0},
-				{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}
-			]}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
+// The keys of the reads a refresh makes with a query.
+const (
+	providersRoute = "GET /media/providers?*"
+	resourcesRoute = "GET /statistics/resources?*"
+	bandwidthRoute = "GET /statistics/bandwidth?*"
+)
 
-	client := newTestClient(t, ts)
-	srv := New(client)
+var (
+	noResources = plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[]}}`}
+	noBandwidth = plextest.Answer{Body: `{"MediaContainer":{"StatisticsBandwidth":[]}}`}
+)
+
+// libraryProviders is the /media/providers answer of server "Plex" (id1)
+// whose library provider lists dirs, Directory rows in Plex's JSON.
+func libraryProviders(dirs string) plextest.Answer {
+	return plextest.Answer{Body: `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
+		"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[{"type":"content","Directory":[` + dirs + `]}]}]}}`}
+}
+
+// newRefreshPlex is a fake Plex that one Refresh reads in full: its library
+// provider lists dirs, both statistics routes answer no sample, and it
+// serves none of the background routes.
+func newRefreshPlex(t *testing.T, dirs string) *fakePlex {
+	t.Helper()
+	fp := newFakePlex(t)
+	fp.Answer(providersRoute, libraryProviders(dirs))
+	fp.Answer(resourcesRoute, noResources)
+	fp.Answer(bandwidthRoute, noBandwidth)
+	fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
+	return fp
+}
+
+func TestRefreshResources_updates_host_metrics(t *testing.T) {
+	fp := newFakePlex(t)
+	fp.Answer(resourcesRoute, plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[
+		{"hostCpuUtilization":25.0,"hostMemoryUtilization":50.0},
+		{"hostCpuUtilization":42.0,"hostMemoryUtilization":65.0}
+	]}}`})
+	srv := New(fp.client(t))
 	srv.refreshResources(t.Context())
 
 	srv.mu.Lock()
@@ -76,11 +98,9 @@ func TestRefreshResources_ended_context_logs_the_end_it_had(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := capture.Default(t)
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42,"hostMemoryUtilization":65}]}}`)
-			}))
-			defer ts.Close()
-			srv := New(newTestClient(t, ts))
+			fp := newFakePlex(t)
+			fp.Answer(resourcesRoute, plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[{"hostCpuUtilization":42,"hostMemoryUtilization":65}]}}`})
+			srv := New(fp.client(t))
 
 			srv.refreshResources(tc.ctx)
 
@@ -105,18 +125,9 @@ func TestRefreshResources_ended_context_logs_the_end_it_had(t *testing.T) {
 }
 
 func TestRefreshResources_empty_stats_no_update(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/statistics/resources" {
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.Answer(resourcesRoute, noResources)
+	srv := New(fp.client(t))
 	srv.HostCPU = 0.99
 	srv.refreshResources(t.Context())
 
@@ -138,15 +149,9 @@ func TestRefreshResources_empty_stats_no_update(t *testing.T) {
 }
 
 func TestRefreshResources_404_no_update(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Plex-Protocol", "1.0")
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.unserved(resourcesRoute)
+	srv := New(fp.client(t))
 	srv.HostCPU = 0.11
 	srv.HostMem = 0.22
 	srv.refreshResources(t.Context())
@@ -194,15 +199,9 @@ func TestRefreshStatistics_quiet_on_a_404_and_name_a_refused_token(t *testing.T)
 		{"bandwidth, a token Plex refused", "bandwidth", (*Server).refreshBandwidth, http.StatusUnauthorized, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if tc.marker {
-					w.Header().Set("X-Plex-Protocol", "1.0")
-				}
-				w.WriteHeader(tc.status)
-			}))
-			defer ts.Close()
-
-			srv := New(newTestClient(t, ts))
+			fp := newFakePlex(t)
+			fp.Answer("GET /statistics/"+string(tc.fetch)+"?*", plextest.Answer{Status: tc.status, Unmarked: !tc.marker})
+			srv := New(fp.client(t))
 			tc.refresh(srv, t.Context())
 
 			srv.mu.Lock()
@@ -294,21 +293,14 @@ func TestRefreshBandwidth(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.json == "" || r.URL.Path != "/statistics/bandwidth" {
-					w.WriteHeader(http.StatusNotFound)
-					return
-				}
-				fmt.Fprint(w, tc.json)
-			})
-			ts := httptest.NewServer(handler)
-			defer ts.Close()
-
-			client := newTestClient(t, ts)
-			srv := New(client)
+			fp := newFakePlex(t)
+			srv := New(fp.client(t))
 			srv.LastBandwidthAt = tc.initAt
 			if tc.json == "" {
+				fp.unserved(bandwidthRoute)
 				srv.TransmitBytes = 999
+			} else {
+				fp.Answer(bandwidthRoute, plextest.Answer{Body: tc.json})
 			}
 
 			srv.refreshBandwidth(t.Context())
@@ -337,40 +329,25 @@ func TestRefreshBandwidth(t *testing.T) {
 }
 
 func TestRefresh_populates_server_state(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"TestPlex","machineIdentifier":"abc123","version":"1.40.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie","durationTotal":1000,"storageTotal":2000},
-						{"title":"TV Shows","id":"2","type":"show","durationTotal":3000,"storageTotal":4000},
-						{"title":"Playlists","id":"3","type":"playlist","durationTotal":0,"storageTotal":0}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"TestPlex","machineIdentifier":"abc123",
-				"version":"1.40.0","platform":"Linux","platformVersion":"6.1",
-				"myPlexSubscription":true,"transcoderActiveVideoSessions":2
-			}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[
-				{"hostCpuUtilization":50.0,"hostMemoryUtilization":70.0}
-			]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
+	fp := newRefreshPlex(t, "")
+	fp.Answer(providersRoute, plextest.Answer{Body: `{"MediaContainer":{
+		"friendlyName":"TestPlex","machineIdentifier":"abc123","version":"1.40.0",
+		"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
+			{"type":"content","Directory":[
+				{"title":"Movies","id":"1","type":"movie","durationTotal":1000,"storageTotal":2000},
+				{"title":"TV Shows","id":"2","type":"show","durationTotal":3000,"storageTotal":4000},
+				{"title":"Playlists","id":"3","type":"playlist","durationTotal":0,"storageTotal":0}
+			]}
+		]}]
+	}}`})
+	fp.SetIdentity(&plexapi.ServerIdentity{
+		FriendlyName: "TestPlex", MachineIdentifier: "abc123", Version: "1.40.0", Platform: "Linux", PlatformVersion: "6.1",
+		MyPlexSubscription: true, TranscoderActiveVideoSessions: 2,
 	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp.Answer(resourcesRoute, plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[
+		{"hostCpuUtilization":50.0,"hostMemoryUtilization":70.0}
+	]}}`})
+	srv := New(fp.client(t))
 
 	err := srv.Refresh(t.Context())
 	if err != nil {
@@ -401,35 +378,8 @@ func TestRefresh_populates_server_state(t *testing.T) {
 }
 
 func TestRefresh_preserves_item_counts(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie","durationTotal":100,"storageTotal":200}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"platform":"Linux","platformVersion":"6.1"
-			}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie","durationTotal":100,"storageTotal":200}`)
+	srv := New(fp.client(t))
 
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 500, ItemsKnown: true},
@@ -453,42 +403,26 @@ func TestRefresh_preserves_item_counts(t *testing.T) {
 }
 
 func TestRefresh_filters_non_library_providers(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[
-					{"identifier":"com.plexapp.plugins.library","Feature":[
-						{"type":"content","Directory":[
-							{"title":"Movies","id":"1","type":"movie"}
-						]},
-						{"type":"timeline","Directory":[
-							{"title":"Timeline","id":"99","type":"movie"}
-						]}
-					]},
-					{"identifier":"tv.plex.provider.vod","Feature":[
-						{"type":"content","Directory":[
-							{"title":"VOD","id":"50","type":"movie"}
-						]}
-					]}
-				]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0"}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newRefreshPlex(t, "")
+	fp.Answer(providersRoute, plextest.Answer{Body: `{"MediaContainer":{
+		"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
+		"MediaProvider":[
+			{"identifier":"com.plexapp.plugins.library","Feature":[
+				{"type":"content","Directory":[
+					{"title":"Movies","id":"1","type":"movie"}
+				]},
+				{"type":"timeline","Directory":[
+					{"title":"Timeline","id":"99","type":"movie"}
+				]}
+			]},
+			{"identifier":"tv.plex.provider.vod","Feature":[
+				{"type":"content","Directory":[
+					{"title":"VOD","id":"50","type":"movie"}
+				]}
+			]}
+		]
+	}}`})
+	srv := New(fp.client(t))
 
 	err := srv.Refresh(t.Context())
 	if err != nil {
@@ -504,14 +438,9 @@ func TestRefresh_filters_non_library_providers(t *testing.T) {
 }
 
 func TestRefresh_provider_error_returns_error(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusInternalServerError})
+	srv := New(fp.client(t))
 
 	err := srv.Refresh(t.Context())
 	if err == nil {
@@ -520,26 +449,9 @@ func TestRefresh_provider_error_returns_error(t *testing.T) {
 }
 
 func TestRefresh_server_info_error_returns_error(t *testing.T) {
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie"}
-					]}
-				]}]
-			}}`)
-		default:
-			w.WriteHeader(http.StatusInternalServerError)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
+	fp.Answer("GET /", plextest.Answer{Status: http.StatusInternalServerError})
+	srv := New(fp.client(t))
 
 	err := srv.Refresh(t.Context())
 	if err == nil {
@@ -554,25 +466,11 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 	// Bubbled, which turns the negative timer assertion into a proof. The
 	// synthetic clock only advances when every bubble goroutine is durably
 	// blocked, so cancel() lands before the loop's 5s ticker can fire and
-	// "zero refresh calls" is exact rather than a race the real clock usually
-	// won. httptest.NewTestServer is what makes the bubble legal: it serves
-	// over an in-memory net, where httptest.NewServer's accept goroutine
-	// parks indefinitely on a real socket, never becomes durably blocked, and
-	// so would freeze the bubble's clock.
+	// "no request" is exact rather than a race the real clock usually won.
+	// The fake is built inside the bubble, so it serves in memory.
 	synctest.Test(t, func(t *testing.T) {
-		var hits atomic.Int64
-		ts := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			hits.Add(1)
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-
-		// NewTestServer leaves Server.URL unset and its client routes every
-		// request to the handler regardless of host, so this base URL is a
-		// placeholder that is never dialed -- it only has to satisfy
-		// plexapi's scheme+host check, and a loopback host keeps the
-		// library's plaintext-to-a-remote-host warning out of test output.
-		client := newTestClientAt(t, "http://127.0.0.1:32400", ts.Client())
-		srv := New(client)
+		fp := newFakePlex(t)
+		srv := New(fp.client(t))
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -585,8 +483,8 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("runRefreshLoop did not exit after context cancel")
 		}
-		if n := hits.Load(); n != 0 {
-			t.Errorf("expected 0 refresh calls before first tick, got %d", n)
+		if got := fp.Requests(); len(got) != 0 {
+			t.Errorf("requests before the first tick = %q, want none", got)
 		}
 	})
 }
@@ -695,29 +593,11 @@ func TestSnapshot_false_booleans(t *testing.T) {
 }
 
 func TestRefreshBandwidth_accumulates_across_calls(t *testing.T) {
-	callCount := 0
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/statistics/bandwidth" {
-			callCount++
-			if callCount == 1 {
-				fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[
-					{"bytes":100,"at":2000}
-				]}}`)
-			} else {
-				fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[
-					{"bytes":100,"at":2000},
-					{"bytes":200,"at":3000}
-				]}}`)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newFakePlex(t)
+	fp.Queue(bandwidthRoute,
+		plextest.Answer{Body: `{"MediaContainer":{"StatisticsBandwidth":[{"bytes":100,"at":2000}]}}`},
+		plextest.Answer{Body: `{"MediaContainer":{"StatisticsBandwidth":[{"bytes":100,"at":2000},{"bytes":200,"at":3000}]}}`})
+	srv := New(fp.client(t))
 	srv.LastBandwidthAt = 1000
 
 	srv.refreshBandwidth(t.Context())
@@ -747,34 +627,8 @@ func TestRefresh_prevItems_preserves_known_counts_only(t *testing.T) {
 	// A read count carries across a library-list rebuild, a zero one
 	// included; an unread count stays unread rather than becoming a
 	// published zero.
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie"},
-						{"title":"TV","id":"2","type":"show"},
-						{"title":"Music","id":"3","type":"artist"}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0"}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
+	fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"},{"title":"TV","id":"2","type":"show"},{"title":"Music","id":"3","type":"artist"}`)
+	srv := New(fp.client(t))
 
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 100, ItemsKnown: true},
@@ -807,93 +661,38 @@ func TestRefresh_prevItems_preserves_known_counts_only(t *testing.T) {
 	}
 }
 
-func TestRefresh_items_refresh_triggered_after_15_minutes(t *testing.T) {
-	itemsRequested := false
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie"}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0"}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			if strings.HasPrefix(r.URL.Path, "/library/sections/") {
-				itemsRequested = true
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":42}}`)
-				return
+// The library item counts are read when the last read is over 15 minutes
+// old, and not before.
+func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		since time.Duration
+		count int64
+		known bool
+	}{
+		{"read 20 minutes ago", 20 * time.Minute, 2, true},
+		{"read 5 minutes ago", 5 * time.Minute, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
+			fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
+			fp.SetItems("1", movieRow(1, 10), movieRow(2, 10))
+			srv := New(fp.client(t))
+			srv.LastItemsRefresh = time.Now().Add(-tc.since)
+
+			if err := srv.Refresh(t.Context()); err != nil {
+				t.Fatalf("refresh() error: %v", err)
 			}
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
 
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.LastItemsRefresh = time.Now().Add(-20 * time.Minute)
-
-	err := srv.Refresh(t.Context())
-	if err != nil {
-		t.Fatalf("refresh() error: %v", err)
-	}
-
-	if !itemsRequested {
-		t.Error("items refresh should be triggered when lastItemsRefresh > 15 minutes ago")
-	}
-}
-
-func TestRefresh_items_refresh_skipped_when_recent(t *testing.T) {
-	itemsRequested := false
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{
-				"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0",
-				"MediaProvider":[{"identifier":"com.plexapp.plugins.library","Feature":[
-					{"type":"content","Directory":[
-						{"title":"Movies","id":"1","type":"movie"}
-					]}
-				]}]
-			}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0"}}`)
-		case "/statistics/resources":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-		case "/statistics/bandwidth":
-			fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-		default:
-			if strings.HasPrefix(r.URL.Path, "/library/sections/") {
-				itemsRequested = true
-				fmt.Fprint(w, `{"MediaContainer":{"totalSize":42}}`)
-				return
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			if len(srv.Libraries) != 1 {
+				t.Fatalf("libraries count = %d, want 1", len(srv.Libraries))
 			}
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-	ts := httptest.NewServer(handler)
-	defer ts.Close()
-
-	client := newTestClient(t, ts)
-	srv := New(client)
-	srv.LastItemsRefresh = time.Now().Add(-5 * time.Minute)
-
-	err := srv.Refresh(t.Context())
-	if err != nil {
-		t.Fatalf("refresh() error: %v", err)
-	}
-
-	if itemsRequested {
-		t.Error("items refresh should NOT be triggered when lastItemsRefresh < 15 minutes ago")
+			if got := srv.Libraries[0]; got.ItemsCount != tc.count || got.ItemsKnown != tc.known {
+				t.Errorf("Movies items = (%d, known %t), want (%d, known %t)", got.ItemsCount, got.ItemsKnown, tc.count, tc.known)
+			}
+		})
 	}
 }
 
@@ -902,44 +701,33 @@ func TestRefresh_items_refresh_skipped_when_recent(t *testing.T) {
 func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 	cases := []struct {
 		name          string
-		slowPath      string
+		slowRoute     string
 		status        int
 		marker        bool
 		cancel        bool
 		wantResources float64
 		wantBandwidth float64
 	}{
-		{name: "resources past the deadline", slowPath: "/statistics/resources", wantResources: 1, wantBandwidth: 1},
-		{name: "bandwidth past the deadline", slowPath: "/statistics/bandwidth", wantBandwidth: 1},
+		{name: "resources past the deadline", slowRoute: resourcesRoute, wantResources: 1, wantBandwidth: 1},
+		{name: "bandwidth past the deadline", slowRoute: bandwidthRoute, wantBandwidth: 1},
 		{name: "no Plex Pass", status: http.StatusNotFound, marker: true},
 		{name: "a server error", status: http.StatusInternalServerError},
-		{name: "a shutdown is no deadline miss", slowPath: "/statistics/resources", cancel: true},
+		{name: "a shutdown is no deadline miss", slowRoute: resourcesRoute, cancel: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == tc.slowPath {
-					<-r.Context().Done()
-					return
-				}
-				if tc.status != 0 {
-					if tc.marker {
-						w.Header().Set("X-Plex-Protocol", "1.0")
-					}
-					w.WriteHeader(tc.status)
-					return
-				}
-				switch r.URL.Path {
-				case "/statistics/resources":
-					fmt.Fprint(w, `{"MediaContainer":{"StatisticsResources":[]}}`)
-				case "/statistics/bandwidth":
-					fmt.Fprint(w, `{"MediaContainer":{"StatisticsBandwidth":[]}}`)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer ts.Close()
-			srv := New(newTestClient(t, ts))
+			fp := newFakePlex(t)
+			resources, bandwidth := noResources, noBandwidth
+			if tc.status != 0 {
+				resources = plextest.Answer{Status: tc.status, Unmarked: !tc.marker}
+				bandwidth = resources
+			}
+			fp.Answer(resourcesRoute, resources)
+			fp.Answer(bandwidthRoute, bandwidth)
+			if tc.slowRoute != "" {
+				fp.Hang(tc.slowRoute)
+			}
+			srv := New(fp.client(t))
 
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
@@ -962,32 +750,11 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 	}
 }
 
-// fakeRefreshPlex answers every request with status, or as a Plex server
-// with no libraries while status is 200.
-func fakeRefreshPlex(status *atomic.Int32) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s := int(status.Load()); s != http.StatusOK {
-			w.WriteHeader(s)
-			return
-		}
-		switch r.URL.Path {
-		case "/media/providers":
-			fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0","MediaProvider":[]}}`)
-		case "/":
-			fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0"}}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-}
-
 func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 	logs := capture.Default(t)
-	var status atomic.Int32
-	status.Store(http.StatusUnauthorized)
-	ts := httptest.NewServer(fakeRefreshPlex(&status))
-	defer ts.Close()
-	srv := New(newTestClient(t, ts))
+	fp := newRefreshPlex(t, "")
+	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusUnauthorized})
+	srv := New(fp.client(t))
 	srv.Pace = nil
 
 	for range 10 {
@@ -1000,7 +767,7 @@ func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 		t.Errorf("plex_exporter_errors_total{type=refresh} = %v, want 10", got)
 	}
 
-	status.Store(http.StatusNotFound)
+	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusNotFound})
 	for range 3 {
 		srv.refreshTick(t.Context())
 	}
@@ -1008,7 +775,7 @@ func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 		t.Errorf("WARN refresh failed logged %d times after the error changed, want 2", got)
 	}
 
-	status.Store(http.StatusOK)
+	fp.Answer(providersRoute, libraryProviders(""))
 	srv.refreshTick(t.Context())
 	srv.refreshTick(t.Context())
 	if got := logs.CountLevel(slog.LevelInfo, "refresh recovered"); got != 1 {
@@ -1026,11 +793,9 @@ func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 // only its end, measured from the start.
 func TestStartDegraded_seeds_the_outage(t *testing.T) {
 	logs := capture.Default(t)
-	var status atomic.Int32
-	status.Store(http.StatusUnauthorized)
-	ts := httptest.NewServer(fakeRefreshPlex(&status))
-	defer ts.Close()
-	srv := New(newTestClient(t, ts))
+	fp := newRefreshPlex(t, "")
+	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusUnauthorized})
+	srv := New(fp.client(t))
 	srv.Pace = nil
 
 	err := srv.Refresh(t.Context())
@@ -1049,7 +814,7 @@ func TestStartDegraded_seeds_the_outage(t *testing.T) {
 		t.Errorf("plex_exporter_errors_total{type=refresh} = %v, want 2 (start and tick)", got)
 	}
 
-	status.Store(http.StatusOK)
+	fp.Answer(providersRoute, libraryProviders(""))
 	srv.refreshTick(t.Context())
 	if got := logs.CountLevel(slog.LevelInfo, "refresh recovered"); got != 1 {
 		t.Errorf("INFO refresh recovered logged %d times, want 1", got)

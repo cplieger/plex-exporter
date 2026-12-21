@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
 // runMainEnv makes the test binary run the exporter's run() instead of the
@@ -81,12 +83,9 @@ func TestOperatorFixable(t *testing.T) {
 // read rather than what encoding/json returns for the same bytes.
 func answerErr(t *testing.T, body string) error {
 	t.Helper()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, body)
-	}))
-	t.Cleanup(ts.Close)
-	c, err := plex.NewClient(plex.Options{ServerURL: ts.URL, Token: masked.NewSecret("tok")})
+	fp := plextest.New(t)
+	fp.Answer(providersRoute, plextest.Answer{Body: body})
+	c, err := plex.NewClient(plex.Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
 	if err != nil {
 		t.Fatalf("Setup: NewClient: %v", err)
 	}
@@ -97,26 +96,31 @@ func answerErr(t *testing.T, body string) error {
 	return err
 }
 
-// fakeStartPlex answers every request with status until good is set, then
-// as a Plex server with no libraries.
-type fakeStartPlex struct {
-	status int
-	good   atomic.Bool
+const providersRoute = "GET /media/providers?*"
+
+var emptyProviders = plextest.Answer{Body: `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0","MediaProvider":[]}}`}
+
+// newStartPlex is plextest's fake Plex for an exporter process: a server
+// with no libraries and no Plex Pass that serves none of the background
+// routes. The exporter reaches it at its URL with plextest.Token.
+func newStartPlex(t *testing.T) *plextest.Server {
+	t.Helper()
+	fp := plextest.New(t)
+	fp.SetIdentity(&plexapi.ServerIdentity{FriendlyName: "Plex", MachineIdentifier: "id1", Version: "1.0", Platform: "Linux", PlatformVersion: "6.1"})
+	fp.Answer(providersRoute, emptyProviders)
+	for _, key := range []string{"GET /statistics/resources?*", "GET /statistics/bandwidth?*", "GET /activities", "GET /updater/status", "GET /:/prefs"} {
+		fp.Answer(key, plextest.Answer{Status: http.StatusNotFound})
+	}
+	return fp
 }
 
-func (f *fakeStartPlex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !f.good.Load() {
-		w.WriteHeader(f.status)
-		return
-	}
-	switch r.URL.Path {
-	case "/media/providers":
-		fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0","MediaProvider":[]}}`)
-	case "/":
-		fmt.Fprint(w, `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0","platform":"Linux","platformVersion":"6.1"}}`)
-	default:
-		w.WriteHeader(http.StatusNotFound)
-	}
+// refusingPlex is newStartPlex whose providers read, the first read of
+// every refresh, answers refusal until up is called.
+func refusingPlex(t *testing.T, refusal plextest.Answer) (url string, up func()) {
+	t.Helper()
+	fp := newStartPlex(t)
+	fp.Answer(providersRoute, refusal)
+	return fp.URL(), func() { fp.Answer(providersRoute, emptyProviders) }
 }
 
 // exporterProc is one exporter process started by startExporter.
@@ -280,34 +284,28 @@ func plexUp(body string) bool {
 
 func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 	cases := []struct {
-		plex func(t *testing.T) (url string, fake *fakeStartPlex)
+		plex func(t *testing.T) (url string, up func())
 		name string
 	}{
-		{name: "rejected token", plex: func(t *testing.T) (string, *fakeStartPlex) {
-			f := &fakeStartPlex{status: http.StatusUnauthorized}
-			ts := httptest.NewServer(f)
-			t.Cleanup(ts.Close)
-			return ts.URL, f
+		{name: "rejected token", plex: func(t *testing.T) (string, func()) {
+			return refusingPlex(t, plextest.Answer{Status: http.StatusUnauthorized})
 		}},
-		{name: "not found", plex: func(t *testing.T) (string, *fakeStartPlex) {
-			f := &fakeStartPlex{status: http.StatusNotFound}
-			ts := httptest.NewServer(f)
-			t.Cleanup(ts.Close)
-			return ts.URL, f
+		{name: "not found", plex: func(t *testing.T) (string, func()) {
+			return refusingPlex(t, plextest.Answer{Status: http.StatusNotFound, Unmarked: true})
 		}},
-		{name: "untrusted certificate", plex: func(t *testing.T) (string, *fakeStartPlex) {
-			f := &fakeStartPlex{}
-			f.good.Store(true)
-			ts := httptest.NewTLSServer(f)
+		{name: "untrusted certificate", plex: func(t *testing.T) (string, func()) {
+			ts := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Error("the exporter sent a request to a server whose certificate it does not trust")
+			}))
 			t.Cleanup(ts.Close)
 			return ts.URL, nil
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			plexURL, fake := tc.plex(t)
+			plexURL, up := tc.plex(t)
 			p := startExporter(t, map[string]string{
-				"PLEX_URL": plexURL, "PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t),
+				"PLEX_URL": plexURL, "PLEX_TOKEN": plextest.Token, "LISTEN_ADDR": freeAddr(t),
 			})
 			p.waitMetrics(t, "plex_http_reachable 0 with a refresh error", plexDown)
 			if status, _, ok := p.get(healthzPath); !ok || status != http.StatusOK {
@@ -316,8 +314,8 @@ func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 			if status, _, ok := p.get("/readyz"); !ok || status != http.StatusOK {
 				t.Errorf("/readyz = %d (answered %t), want 200 while Plex refuses", status, ok)
 			}
-			if fake != nil {
-				fake.good.Store(true)
+			if up != nil {
+				up()
 				p.waitMetrics(t, "plex_http_reachable 1 after Plex answers", plexUp)
 			}
 			if code := p.stop(t); code != 0 {
@@ -327,22 +325,23 @@ func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 	}
 }
 
-// A proxy set in the environment carries the Plex requests: the fake Plex
-// answers as the proxy for a host that does not resolve.
+// A proxy set in the environment carries the Plex requests: the proxy
+// forwards the requests for a host that does not resolve to the fake Plex.
 func TestRun_sends_plex_requests_through_the_environment_proxy(t *testing.T) {
+	fp := newStartPlex(t)
 	var proxied atomic.Bool
-	f := &fakeStartPlex{}
-	f.good.Store(true)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Host == "plex.invalid:32400" {
-			proxied.Store(true)
-		}
-		f.ServeHTTP(w, r)
-	}))
-	t.Cleanup(ts.Close)
+	proxy := httptest.NewServer(&httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			if pr.In.URL.Host == "plex.invalid:32400" {
+				proxied.Store(true)
+			}
+		},
+		Transport: fp.Transport(),
+	})
+	t.Cleanup(proxy.Close)
 	p := startExporter(t, map[string]string{
-		"PLEX_URL": "http://plex.invalid:32400", "PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t),
-		"HTTP_PROXY": ts.URL,
+		"PLEX_URL": "http://plex.invalid:32400", "PLEX_TOKEN": plextest.Token, "LISTEN_ADDR": freeAddr(t),
+		"HTTP_PROXY": proxy.URL,
 	})
 	p.waitMetrics(t, "plex_http_reachable 1 through the proxy", plexUp)
 	if !proxied.Load() {
@@ -396,17 +395,14 @@ func TestRun_exits_on_settings_the_user_must_fix(t *testing.T) {
 		}
 	})
 	t.Run("busy port", func(t *testing.T) {
-		f := &fakeStartPlex{}
-		f.good.Store(true)
-		ts := httptest.NewServer(f)
-		t.Cleanup(ts.Close)
+		fp := newStartPlex(t)
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatalf("Setup: listen: %v", err)
 		}
 		t.Cleanup(func() { _ = l.Close() })
 		p := startExporter(t, map[string]string{
-			"PLEX_URL": ts.URL, "PLEX_TOKEN": "test-token", "LISTEN_ADDR": l.Addr().String(),
+			"PLEX_URL": fp.URL(), "PLEX_TOKEN": plextest.Token, "LISTEN_ADDR": l.Addr().String(),
 		})
 		if code := p.exitCode(t); code == 0 {
 			t.Errorf("exit code = 0, want non-zero")
@@ -449,12 +445,9 @@ func readLines(t *testing.T, path, sep string) [][]string {
 // client's handler families, and each exporter family it carries keeps its
 // released TYPE and HELP. measure pins the Go runtime and process families.
 func TestRun_metrics_page_families(t *testing.T) {
-	f := &fakeStartPlex{}
-	f.good.Store(true)
-	ts := httptest.NewServer(f)
-	t.Cleanup(ts.Close)
+	fp := newStartPlex(t)
 	p := startExporter(t, map[string]string{
-		"PLEX_URL": ts.URL, "PLEX_TOKEN": "test-token", "LISTEN_ADDR": freeAddr(t),
+		"PLEX_URL": fp.URL(), "PLEX_TOKEN": plextest.Token, "LISTEN_ADDR": freeAddr(t),
 	})
 	page := p.waitMetrics(t, "plex_http_reachable 1", plexUp)
 	types, helps := pageFamilies(page)
