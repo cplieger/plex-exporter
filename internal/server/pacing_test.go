@@ -21,10 +21,10 @@ import (
 // ceil(1500/500)+1 requests: a reader bounded by request count stops short.
 const shortPage = 300
 
-// pacedServer returns a Server over a fake capping its pages at shortPage,
-// under a real shared pacer, and the start time of each request it sends,
-// so a synctest bubble's fake clock times every request. Call it inside the
-// bubble.
+// pacedServer returns a Server under a real shared pacer, over a fake
+// capping its pages at shortPage, and the start time of each request it
+// sends. Call it inside the synctest bubble, so the bubble's clock stamps
+// every request.
 func pacedServer(t *testing.T) (*fakePlex, *Server, func() []time.Time) {
 	t.Helper()
 	fp := newFakePlex(t)

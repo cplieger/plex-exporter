@@ -18,8 +18,9 @@ import (
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-// testToken is the credential of every test client. The leading "$" mimics
-// an unexpanded env-var placeholder the repo secret-scan regex excludes.
+// testToken is the credential of the clients built on a test's own handler.
+// The leading "$" mimics an unexpanded env-var placeholder the repo
+// secret-scan regex excludes.
 const testToken = "$fixture-test-token"
 
 func newTestClient(t testing.TB, ts *httptest.Server) *plex.Client {
@@ -45,24 +46,18 @@ func clientOf(t testing.TB, serverURL, token string, hc *http.Client) *plex.Clie
 var notServed = plextest.Answer{Status: http.StatusNotFound, Body: "<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>"}
 
 // fakePlex is plextest's fake Plex with an optional step in front of it, for
-// a test that runs its own code between requests.
+// a test that runs its own code between requests. A step answers a request
+// itself or passes it on with next.
 type fakePlex struct {
 	*plextest.Server
 	step func(r *http.Request, next http.RoundTripper) (*http.Response, error)
 	mu   sync.Mutex
 }
 
-// newFakePlex returns a fake whose optional background routes answer as a
-// server that serves none of them, until the test answers them itself.
 func newFakePlex(t testing.TB) *fakePlex {
-	fp := &fakePlex{Server: plextest.New(t)}
-	for _, key := range []string{"GET /activities", "GET /updater/status", "GET /:/prefs"} {
-		fp.Answer(key, notServed)
-	}
-	return fp
+	return &fakePlex{Server: plextest.New(t)}
 }
 
-// setStep puts fn in front of the fake; fn passes a request on with next.
 func (fp *fakePlex) setStep(fn func(r *http.Request, next http.RoundTripper) (*http.Response, error)) {
 	fp.mu.Lock()
 	fp.step = fn
@@ -79,7 +74,13 @@ func (fp *fakePlex) RoundTrip(r *http.Request) (*http.Response, error) {
 	return step(r, fp.Transport())
 }
 
-// client returns a client of the fake, in process.
+// unserved answers each key as a server that does not serve that route.
+func (fp *fakePlex) unserved(keys ...string) {
+	for _, key := range keys {
+		fp.Answer(key, notServed)
+	}
+}
+
 func (fp *fakePlex) client(t testing.TB) *plex.Client {
 	t.Helper()
 	return clientOf(t, "http://plex.test", plextest.Token, &http.Client{Transport: fp})
@@ -111,7 +112,6 @@ func marked(r *http.Request, status int) *http.Response {
 	}
 }
 
-// sectionsOf lists libs as the fake's sections.
 func sectionsOf(libs []library.Library) []plexapi.Section {
 	out := make([]plexapi.Section, len(libs))
 	for i, l := range libs {
@@ -147,7 +147,6 @@ func bootstrap(t *testing.T, srv *Server, want history.Status) {
 	}
 }
 
-// series collects srv once and returns the samples of d.
 func series(t *testing.T, srv *Server, d *metrics.Desc) []sample {
 	t.Helper()
 	return byFamily(gatherSamples(t, srv.collect))[d.Name]
@@ -167,7 +166,6 @@ func valueOf(t *testing.T, srv *Server, d *metrics.Desc, match map[string]string
 	return 0, false
 }
 
-// movieRow is a 1080p movie of one sized part.
 func movieRow(key, size int) plexapi.Item {
 	return plexapi.Item{
 		RatingKey: fmt.Sprint(key), Type: "movie", Title: fmt.Sprintf("Movie %d", key), Year: 2001, AddedAt: 1700000000,

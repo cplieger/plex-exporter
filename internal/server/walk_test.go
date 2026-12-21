@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -44,7 +45,6 @@ func manyMovies(base, n int) []plexapi.Item {
 	return rows
 }
 
-// episodeRow is episode 50 of show 40, sized size bytes.
 func episodeRow(season, episode, size int) plexapi.Item {
 	return plexapi.Item{
 		RatingKey: "50", Type: plexapi.TypeEpisode, GrandparentRatingKey: "40", GrandparentTitle: "Show",
@@ -53,12 +53,18 @@ func episodeRow(season, episode, size int) plexapi.Item {
 	}
 }
 
-// moviePage is the request line of the movie walk's page at start.
+// moviePage is the exact request line plexapi sends for the movie walk's
+// page at start.
 func moviePage(start int) string {
 	return fmt.Sprintf("GET /library/sections/1/all?X-Plex-Container-Size=%d&X-Plex-Container-Start=%d&includeGuids=1&type=%d", walkPageSize, start, walkTypeMovie)
 }
 
-// rowsJSON is items as a scripted answer's Metadata array.
+// pageStart is the start a listing request asks for, 0 when it sends none.
+func pageStart(r *http.Request) int {
+	n, _ := strconv.Atoi(r.URL.Query().Get("X-Plex-Container-Start"))
+	return n
+}
+
 func rowsJSON(t *testing.T, items []plexapi.Item) string {
 	t.Helper()
 	b, err := json.Marshal(items)
@@ -68,16 +74,14 @@ func rowsJSON(t *testing.T, items []plexapi.Item) string {
 	return string(b)
 }
 
-// historyRoute is every history read.
 const historyRoute = "GET /status/sessions/history/all?*"
 
-// emptyHistory is a history that holds no play.
 var emptyHistory = plextest.Answer{Body: `{"MediaContainer":{"size":0,"totalSize":0}}`}
 
 // queueHistory answers one full history read with the raw rows of a
-// testdata file in one page, then the counted empty page that ends the walk.
-// 500 is the history reader's page size.
-func queueHistory(t *testing.T, fp *fakePlex, name string) {
+// testdata file in one page, then the counted empty page that ends the walk,
+// and returns the two request lines. 500 is the history reader's page size.
+func queueHistory(t *testing.T, fp *fakePlex, name string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
@@ -93,6 +97,7 @@ func queueHistory(t *testing.T, fp *fakePlex, name string) {
 	n := len(rows)
 	fp.Queue(page(0), plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"offset":0,"size":%d,"totalSize":%d,"Metadata":%s}}`, n, n, raw)})
 	fp.Queue(page(n), plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"offset":%d,"size":0,"totalSize":%d}}`, n, n)})
+	return []string{page(0), page(n)}
 }
 
 func neverBytes(t *testing.T, srv *Server, lib string) (float64, bool) {
@@ -182,7 +187,7 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	}
 
 	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
-		if r.URL.Path == "/library/sections/1/all" && r.URL.Query().Get("X-Plex-Container-Start") != "0" {
+		if r.URL.Path == "/library/sections/1/all" && pageStart(r) > 0 {
 			return marked(r, http.StatusInternalServerError), nil
 		}
 		return next.RoundTrip(r)
@@ -219,6 +224,9 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	}
 	if srv.History.Visit(901, 0) == 0 {
 		t.Error("Visit(901, 0) = 0, want the play made during the pass kept")
+	}
+	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 1 {
+		t.Errorf("walk_complete = %v (present %v) after the recovered walk, want 1", v, ok)
 	}
 }
 
@@ -281,7 +289,7 @@ func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *tes
 		bootstrap(t, srv, history.StatusComplete)
 		var rebuilt sync.Once
 		fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
-			if r.URL.Path == "/library/sections/1/all" && r.URL.Query().Get("X-Plex-Container-Start") != "0" {
+			if r.URL.Path == "/library/sections/1/all" && pageStart(r) > 0 {
 				rebuilt.Do(func() {
 					if st := srv.History.Bootstrap(t.Context()); st != history.StatusComplete {
 						t.Errorf("Bootstrap() during the walk = %q, want complete", st)
@@ -359,8 +367,17 @@ func TestWalkPass_deleted_item_history_rows_are_counted_apart(t *testing.T) {
 	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
 	fp.SetItems("1", movieRow(10, 500), movieRow(11, 900))
-	queueHistory(t, fp, "history-live-shape.json")
+	lines := queueHistory(t, fp, "history-live-shape.json")
 	bootstrap(t, srv, history.StatusUnconfirmed)
+	var asked []string
+	for _, line := range fp.Requests() {
+		if strings.HasPrefix(line, "GET /status/sessions/history/all") {
+			asked = append(asked, line)
+		}
+	}
+	if !slices.Equal(asked, lines) {
+		t.Fatalf("Setup: history requests %q, want the two scripted pages %q", asked, lines)
+	}
 	srv.walkPass(t.Context(), false)
 	if v, ok := valueOf(t, srv, metrics.DescHistoryUnmatched, nil); !ok || v != 0 {
 		t.Errorf("history_unmatched_rows = %v (present %v), want 0: a row without an item key is a deleted item", v, ok)
@@ -453,11 +470,13 @@ func TestWalkPass_listed_shows_carry_the_show_year(t *testing.T) {
 	if _, ok := valueOf(t, srv, metrics.DescRecentItemAdded, libMatch("2", "rating_key", "50", "year", "2008")); !ok {
 		t.Errorf("recently added show series = %v, want year 2008", series(t, srv, metrics.DescRecentItemAdded))
 	}
+	// A new size proves the second listing was read, not its figures kept.
+	episode.Media[0].Part[0].Size = sized(8)
 	fp.SetItems("2", episode)
 	before := len(fp.Requests())
 	srv.walkPass(t.Context(), false)
-	if _, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("2", "rating_key", "40", "year", "2008")); !ok {
-		t.Errorf("after a second pass largest show 40 series = %v, want year 2008 kept", series(t, srv, metrics.DescTopItemBytes))
+	if v, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("2", "rating_key", "40", "year", "2008")); !ok || v != 8 {
+		t.Errorf("after a second pass largest show 40 series = %v, want 8 bytes and year 2008 kept", series(t, srv, metrics.DescTopItemBytes))
 	}
 	if n := fp.metadataReads(before); n != 0 {
 		t.Errorf("second pass read show metadata %d times, want 0 for a show whose year is known", n)
@@ -482,21 +501,21 @@ func TestWalkPass_failed_show_year_read_is_counted(t *testing.T) {
 func TestWalkPass_title_label_is_bounded(t *testing.T) {
 	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
-	fp.SetItems("1", plexapi.Item{RatingKey: "1", Type: "movie", Title: strings.Repeat("é", 5000) + "\x1b[31m", Media: []plexapi.Media{{Part: []plexapi.Part{{Size: sized(9)}}}}})
+	fp.SetItems("1", plexapi.Item{RatingKey: "1", Type: "movie", Title: "\x1b[31m" + strings.Repeat("é", 5000), Media: []plexapi.Media{{Part: []plexapi.Part{{Size: sized(9)}}}}})
 	srv.walkPass(t.Context(), false)
 	got := series(t, srv, metrics.DescTopItemBytes)
 	if len(got) != 1 {
 		t.Fatalf("top item series = %d, want 1", len(got))
 	}
-	if l := got[0].labels["title"]; len(l) > maxLabelLen || strings.ContainsRune(l, 0x1b) {
-		t.Errorf("title label is %d bytes (escape kept %v), want at most %d and no control runes", len(l), strings.ContainsRune(l, 0x1b), maxLabelLen)
+	if l := got[0].labels["title"]; len(l) > maxLabelLen || strings.ContainsRune(l, 0x1b) || !strings.Contains(l, "é") {
+		t.Errorf("title label is %d bytes (escape kept %v), want at most %d, no control runes and the text after the escape", len(l), strings.ContainsRune(l, 0x1b), maxLabelLen)
 	}
 }
 
 func TestWalkPass_skips_libraries_past_the_limit(t *testing.T) {
 	fp := newFakePlex(t)
 	var libs []library.Library
-	for i := range maxWalkedLibraries + 2 {
+	for i := range maxWalkedLibraries + 1 {
 		libs = append(libs, library.Library{ID: fmt.Sprint(i + 1), Type: library.TypeMovie})
 	}
 	srv := newWalkServer(t, fp, libs...)
@@ -504,8 +523,8 @@ func TestWalkPass_skips_libraries_past_the_limit(t *testing.T) {
 		fp.SetItems(l.ID, movieRow(1000+i, 1))
 	}
 	srv.walkPass(t.Context(), false)
-	if v, _ := valueOf(t, srv, metrics.DescWalkSkipped, nil); v != 2 {
-		t.Errorf("walk_skipped_libraries = %v, want 2", v)
+	if v, _ := valueOf(t, srv, metrics.DescWalkSkipped, nil); v != 1 {
+		t.Errorf("walk_skipped_libraries = %v, want 1", v)
 	}
 	if n := len(series(t, srv, metrics.DescWalkable)); n != maxWalkedLibraries {
 		t.Errorf("walkable series = %d, want %d", n, maxWalkedLibraries)
@@ -565,7 +584,7 @@ func TestWalkPass_row_repeated_across_pages_fails_the_walk(t *testing.T) {
 	var prepended sync.Once
 	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 		resp, err := next.RoundTrip(r)
-		if r.URL.Path == "/library/sections/1/all" && r.URL.Query().Get("X-Plex-Container-Start") == "0" {
+		if r.URL.Path == "/library/sections/1/all" && pageStart(r) == 0 {
 			// The fake wrote this page from the rows it held, so only the
 			// next page reads the shifted ones.
 			prepended.Do(func() { fp.SetItems("1", append([]plexapi.Item{movieRow(99, 1)}, rows...)...) })
