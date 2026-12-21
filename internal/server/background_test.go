@@ -129,8 +129,7 @@ func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
 	}
 }
 
-// A read still in flight when its own deadline fires is a failed read the
-// counter must show: the caller's context is still live.
+// The caller stays live while the read's own deadline expires.
 func TestBackgroundReads_own_deadline_records_an_error(t *testing.T) {
 	for _, tc := range []struct {
 		read  func(*Server, context.Context)
@@ -1241,8 +1240,11 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 					{srv.background.lastUpdater, "/updater/status"},
 					{srv.background.lastPrefs, "/:/prefs"},
 				} {
-					if !requested(fp, "GET", r.path) || r.at.Before(before) {
-						t.Errorf("%s unread after %d passes (stamped %v): a read the budget cuts is delayed, not retired", r.path, passes, r.at)
+					if !requested(fp, "GET", r.path) {
+						t.Errorf("%s unread after %d passes: a read the budget cuts is delayed, not retired", r.path, passes)
+					}
+					if r.at.Before(before) {
+						t.Errorf("%s due clock = %v, unstamped after %d passes", r.path, r.at, passes)
 					}
 				}
 			})
@@ -1291,8 +1293,11 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 			{srv.background.lastUpdater, "GET /updater/status"},
 			{srv.background.lastPrefs, "GET /:/prefs"},
 		} {
-			if !slices.Contains(fp.Requests()[sent:], r.line) || r.at.IsZero() {
-				t.Errorf("the second pass left %q unread (stamped %v): a read the startup budget cuts is delayed one pass, not retired", r.line, r.at)
+			if !slices.Contains(fp.Requests()[sent:], r.line) {
+				t.Errorf("the second pass left %q unread: a read the startup budget cuts is delayed one pass, not retired", r.line)
+			}
+			if r.at.IsZero() {
+				t.Errorf("%q due clock = the zero time after the second pass", r.line)
 			}
 		}
 	})
@@ -1304,14 +1309,23 @@ func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
 		fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
 		srv := newWalkServer(t, fp, movies)
 		fp.SetSections(twoSections...)
-		srv.refreshBackground(t.Context())
-		sent := len(fp.Requests())
-		if !slices.Contains(fp.Requests(), "GET /library/sections") {
-			t.Fatal("Setup: the first pass never read /library/sections")
+		reads := func(lines []string) int {
+			n := 0
+			for _, line := range lines {
+				if line == "GET /library/sections" {
+					n++
+				}
+			}
+			return n
 		}
 		srv.refreshBackground(t.Context())
-		if slices.Contains(fp.Requests()[sent:], "GET /library/sections") {
-			t.Errorf("the second pass read /library/sections again, want one read inside %v", sectionsInterval)
+		sent := len(fp.Requests())
+		if n := reads(fp.Requests()); n != 1 {
+			t.Fatalf("Setup: the first pass read /library/sections %d times, want once", n)
+		}
+		srv.refreshBackground(t.Context())
+		if n := reads(fp.Requests()[sent:]); n != 0 {
+			t.Errorf("the second pass read /library/sections %d times, want none inside %v", n, sectionsInterval)
 		}
 	})
 }

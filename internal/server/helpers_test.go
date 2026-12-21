@@ -51,9 +51,9 @@ func (fp *fakePlex) RoundTrip(r *http.Request) (*http.Response, error) {
 	return step(r, fp.Transport())
 }
 
-// hangUntil holds each "METHOD path" key until its request's context ends,
-// and fails the test for a held round trip that ends on anything but want,
-// so a read Plex refused cannot pass as one a deadline or budget cut.
+// hangUntil holds each "METHOD path" key until its request's context ends
+// and fails the test for a held round trip that ends on anything but want: a
+// fast refusal counts the same error as a read a deadline or budget cut.
 func hangUntil(t *testing.T, fp *fakePlex, want error, keys ...string) {
 	for _, key := range keys {
 		fp.Hang(key)
