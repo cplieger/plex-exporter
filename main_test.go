@@ -84,7 +84,7 @@ func TestOperatorFixable(t *testing.T) {
 func answerErr(t *testing.T, body string) error {
 	t.Helper()
 	fp := plextest.New(t)
-	fp.Answer(providersRoute, plextest.Answer{Body: body})
+	fp.Answer(providersRoute, plextest.Answer{Body: body, Header: http.Header{"Content-Type": {"application/json"}}, Unmarked: true})
 	c, err := plex.NewClient(plex.Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
 	if err != nil {
 		t.Fatalf("Setup: NewClient: %v", err)
@@ -98,24 +98,24 @@ func answerErr(t *testing.T, body string) error {
 
 const providersRoute = "GET /media/providers?*"
 
-var emptyProviders = plextest.Answer{Body: `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0","MediaProvider":[]}}`}
+var (
+	emptyProviders = plextest.Answer{Body: `{"MediaContainer":{"friendlyName":"Plex","machineIdentifier":"id1","version":"1.0","MediaProvider":[]}}`}
+	notServed      = plextest.Answer{Status: http.StatusNotFound, Body: "<html><head><title>Not Found</title></head><body><h1>404 Not Found</h1></body></html>"}
+)
 
-// newStartPlex is plextest's fake Plex for an exporter process: a server
-// with no libraries and no Plex Pass that serves none of the background
-// routes. The exporter reaches it at its URL with plextest.Token.
 func newStartPlex(t *testing.T) *plextest.Server {
 	t.Helper()
 	fp := plextest.New(t)
 	fp.SetIdentity(&plexapi.ServerIdentity{FriendlyName: "Plex", MachineIdentifier: "id1", Version: "1.0", Platform: "Linux", PlatformVersion: "6.1"})
 	fp.Answer(providersRoute, emptyProviders)
 	for _, key := range []string{"GET /statistics/resources?*", "GET /statistics/bandwidth?*", "GET /activities", "GET /updater/status", "GET /:/prefs"} {
-		fp.Answer(key, plextest.Answer{Status: http.StatusNotFound})
+		fp.Answer(key, notServed)
 	}
 	return fp
 }
 
-// refusingPlex is newStartPlex whose providers read, the first read of
-// every refresh, answers refusal until up is called.
+// refusingPlex is newStartPlex whose providers read answers refusal until
+// up is called.
 func refusingPlex(t *testing.T, refusal plextest.Answer) (url string, up func()) {
 	t.Helper()
 	fp := newStartPlex(t)
