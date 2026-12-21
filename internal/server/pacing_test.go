@@ -2,7 +2,7 @@ package server
 
 import (
 	"net/http"
-	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/pacer"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // shortPage is the row count the fake server answers a walkPageSize or
@@ -20,41 +21,32 @@ import (
 // ceil(1500/500)+1 requests: a reader bounded by request count stops short.
 const shortPage = 300
 
-// stampedTransport serves fp in process, recording when each request
-// starts, so a synctest bubble's fake clock times every request.
-type stampedTransport struct {
-	fp *fakePlex
-	at []time.Time
-	mu sync.Mutex
-}
-
-func (s *stampedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	s.mu.Lock()
-	s.at = append(s.at, time.Now())
-	s.mu.Unlock()
-	rec := httptest.NewRecorder()
-	s.fp.ServeHTTP(rec, r)
-	return rec.Result(), nil
-}
-
-func (s *stampedTransport) requests() []time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]time.Time(nil), s.at...)
-}
-
-// pacedServer returns a Server over fp under a real shared pacer, with
-// every request stamped by the returned transport.
-func pacedServer(t *testing.T, fp *fakePlex) (*Server, *stampedTransport) {
+// pacedServer runs a real shared pacer. Call it inside the synctest bubble,
+// so the bubble's clock stamps every request.
+func pacedServer(t *testing.T) (*fakePlex, *Server, func() []time.Time) {
 	t.Helper()
-	tr := &stampedTransport{fp: fp}
-	client := newTestClientAt(t, "http://127.0.0.1:32400", &http.Client{Transport: tr})
+	fp := newFakePlex(t)
+	fp.SetPageCap(shortPage)
+	fp.SetSections(sectionsOf([]library.Library{movies})...)
+	var mu sync.Mutex
+	var at []time.Time
+	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+		mu.Lock()
+		at = append(at, time.Now())
+		mu.Unlock()
+		return next.RoundTrip(r)
+	})
+	client := fp.client(t)
 	srv := New(client)
 	srv.Pace = pacer.New(pacer.DefaultInterval)
 	srv.History = history.New(client, srv.Pace)
 	srv.Name, srv.ID = "srv", "mid"
 	srv.Libraries = []library.Library{movies}
-	return srv, tr
+	return fp, srv, func() []time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(at)
+	}
 }
 
 // busiestSecond returns the most requests that start inside any one-second
@@ -75,10 +67,8 @@ func busiestSecond(at []time.Time) int {
 
 func TestWalkPass_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fp := newFakePlex()
-		fp.pageCap = shortPage
-		fp.libs["1"] = manyMovies(1, 5*shortPage)
-		srv, tr := pacedServer(t, fp)
+		fp, srv, requests := pacedServer(t)
+		fp.SetItems("1", manyMovies(1, 5*shortPage)...)
 		srv.History = nil
 		srv.walkPass(t.Context(), false)
 
@@ -86,7 +76,7 @@ func TestWalkPass_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 		if v, ok := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); !ok || v != 2624250 {
 			t.Errorf("1080 bytes after five %d-row pages = %v (present %v), want 2624250", shortPage, v, ok)
 		}
-		at := tr.requests()
+		at := requests()
 		if len(at) != 5 {
 			t.Errorf("catalog page requests = %d, want 5", len(at))
 		}
@@ -98,19 +88,19 @@ func TestWalkPass_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 
 func TestBootstrap_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fp := newFakePlex()
-		fp.pageCap = shortPage
-		for i := range 5 * shortPage {
-			fp.history = append(fp.history, historyRow{RatingKey: "10", ViewedAt: int64(1700000000 + i)})
+		fp, srv, requests := pacedServer(t)
+		plays := make([]plexapi.HistoryEntry, 5*shortPage)
+		for i := range plays {
+			plays[i] = plexapi.HistoryEntry{RatingKey: "10", ViewedAt: int64(1700000000 + i)}
 		}
-		srv, tr := pacedServer(t, fp)
+		fp.SetHistory(plays...)
 		if st := srv.History.Bootstrap(t.Context()); st != history.StatusUnconfirmed {
 			t.Fatalf("Bootstrap() over five %d-row pages = %q, want unconfirmed", shortPage, st)
 		}
 		if got, want := srv.History.Visit(10, 0), int64(1700000000+5*shortPage-1); got != want {
 			t.Errorf("Visit(10, 0) = %d, want %d from the last page", got, want)
 		}
-		at := tr.requests()
+		at := requests()
 		if len(at) != 6 {
 			t.Errorf("history page requests = %d, want 6: five pages and the rowless answer that ends a history walk", len(at))
 		}

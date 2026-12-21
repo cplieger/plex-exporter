@@ -23,16 +23,18 @@ import (
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/pacer"
 	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
-const twoSections = `{"MediaContainer":{"Directory":[
-	{"key":"1","title":"Movies","type":"movie","scannedAt":1700000000},
-	{"key":"2","title":"TV","type":"show"}]}}`
+var twoSections = []plexapi.Section{
+	{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie, ScannedAt: new(plexapi.FlexInt64(1700000000))},
+	{Key: "2", Title: "TV", Type: plexapi.SectionTypeShow},
+}
 
 func TestRefreshSections_scan_time_absent_leaves_no_series(t *testing.T) {
-	fp := newFakePlex()
-	fp.sections = twoSections
+	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies, shows)
+	fp.SetSections(twoSections...)
 	srv.refreshSections(t.Context())
 	got := series(t, srv, metrics.DescLastScan)
 	if len(got) != 1 || got[0].labels["library_id"] != "1" || got[0].value != 1700000000 {
@@ -44,12 +46,12 @@ func TestRefreshSections_scan_time_absent_leaves_no_series(t *testing.T) {
 // library.Build refuses publishes no section series either, or a library_id
 // appears on the scan and activity series and never on plex_library_items.
 func TestRefreshSections_skips_a_key_the_library_refuses(t *testing.T) {
-	fp := newFakePlex()
-	fp.sections = `{"MediaContainer":{"Directory":[
+	fp := newFakePlex(t)
+	fp.Answer("GET /library/sections", plextest.Answer{Body: `{"MediaContainer":{"Directory":[
 		{"key":"0","title":"Zero","type":"movie","scannedAt":1700000001},
 		{"key":"007","title":"Padded","type":"movie","scannedAt":1700000002},
 		{"key":"abc","title":"Words","type":"show","scannedAt":1700000003},
-		{"key":"1","title":"Movies","type":"movie","scannedAt":1700000000}]}}`
+		{"key":"1","title":"Movies","type":"movie","scannedAt":1700000000}]}}`})
 	srv := newWalkServer(t, fp, movies, shows)
 	srv.refreshSections(t.Context())
 	got := series(t, srv, metrics.DescLastScan)
@@ -103,7 +105,7 @@ func TestCallerEnded(t *testing.T) {
 // The caller's context ending mid-read is not a failed Plex read, so the
 // by-type panel must not show a fault that did not happen.
 func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
-	srv := newWalkServer(t, newFakePlex(), movies)
+	srv := newWalkServer(t, newFakePlex(t), movies)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	srv.refreshSections(ctx)
@@ -121,9 +123,9 @@ func TestRefreshSections_own_deadline_records_an_error(t *testing.T) {
 	saved := backgroundDeadline
 	backgroundDeadline = 100 * time.Millisecond
 	t.Cleanup(func() { backgroundDeadline = saved })
-	fp := newFakePlex()
+	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
-	hangs(t, fp, "/library/sections")
+	fp.Hang("GET /library/sections")
 	srv.refreshSections(t.Context())
 	srv.mu.Lock()
 	n := srv.ErrorCounts["sections_fetch"]
@@ -136,16 +138,16 @@ func TestRefreshSections_own_deadline_records_an_error(t *testing.T) {
 // Two activity types in one library and one server-wide task give three
 // series; a library is counted once however many tasks it runs.
 func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {
-	fp := newFakePlex()
-	fp.sections = twoSections
-	fp.activities = `{"MediaContainer":{"Activity":[
+	fp := newFakePlex(t)
+	fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{"Activity":[
 		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}},
 		{"uuid":"b","type":"media.generate.credits","progress":-1,"Context":{"librarySectionID":1}},
 		{"uuid":"c","type":"butler.optimize","progress":10},
 		{"uuid":"d","type":"library.update.section","progress":20,"Context":{"librarySectionID":"1"}},
 		{"uuid":"e","type":"media.generate.bif","Context":{"librarySectionID":"2"}},
-		{"uuid":"f","type":"library.update.section","progress":7000,"Context":{"librarySectionID":"2"}}]}}`
+		{"uuid":"f","type":"library.update.section","progress":7000,"Context":{"librarySectionID":"2"}}]}}`})
 	srv := newWalkServer(t, fp, movies, shows)
+	fp.SetSections(twoSections...)
 	srv.refreshSections(t.Context())
 	srv.refreshActivities(t.Context())
 
@@ -165,12 +167,13 @@ func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {
 // task (docs/metrics.md), so one naming a section the list cannot resolve
 // yet is dropped while a task naming no library publishes.
 func TestRefreshBackground_cold_start_drops_the_unresolved_library_task(t *testing.T) {
-	fp := newFakePlex()
-	fp.sections = twoSections
-	fp.activities = `{"MediaContainer":{"Activity":[
+	fp := newFakePlex(t)
+	fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{"Activity":[
 		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}},
-		{"uuid":"b","type":"butler.optimize","progress":10}]}}`
+		{"uuid":"b","type":"butler.optimize","progress":10}]}}`})
+	fp.unserved("GET /updater/status", "GET /:/prefs")
 	srv := newWalkServer(t, fp, movies, shows)
+	fp.SetSections(twoSections...)
 	srv.refreshBackground(t.Context())
 	got := series(t, srv, metrics.DescActivityProgress)
 	if len(got) != 1 || got[0].labels["activity_type"] != "maintenance" || got[0].labels["library_id"] != "" {
@@ -204,34 +207,53 @@ func TestRefreshBackground_publishes_no_task_the_section_list_cannot_resolve(t *
 			{"key":"/library/sections/1","title":"Movies","type":"movie"}]}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fp := newFakePlex()
-			fp.sections = tc.sections
-			fp.activities = `{"MediaContainer":{"Activity":[
-				{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`
+			fp := newFakePlex(t)
+			fp.Answer("GET /library/sections", plextest.Answer{Body: tc.sections})
+			fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{"Activity":[
+				{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}},
+				{"uuid":"b","type":"butler.optimize","progress":10}]}}`})
+			fp.unserved("GET /updater/status", "GET /:/prefs")
 			srv := newWalkServer(t, fp, movies, shows)
 			for pass := 1; pass <= 2; pass++ {
 				srv.refreshBackground(t.Context())
-				if got := series(t, srv, metrics.DescActivityProgress); len(got) != 0 {
-					t.Errorf("activity series on pass %d = %+v, want none: an unresolved section publishes no task", pass, got)
+				// The task naming no library proves the activities read
+				// published; only the unresolved one may be missing.
+				if got := series(t, srv, metrics.DescActivityProgress); len(got) != 1 || got[0].labels["library_id"] != "" {
+					t.Errorf("activity series on pass %d = %+v, want only the task naming no library: an unresolved section publishes no task", pass, got)
 				}
+				// The startup pass reads activities before sections, so the
+				// second pass reads them again against the sections answer.
+				srv.mu.Lock()
+				srv.background.lastActivities = time.Now().Add(-activitiesInterval)
+				srv.mu.Unlock()
+			}
+			reads := map[string]int{}
+			for _, line := range fp.Requests() {
+				reads[line]++
+			}
+			if reads["GET /library/sections"] != 1 || reads["GET /activities"] != 2 {
+				t.Errorf("reads = %v, want the sections answer once and activities on both passes", reads)
+			}
+			if n := srv.ErrorCounts["sections_fetch"]; n != 0 {
+				t.Errorf("sections_fetch errors = %v, want 0: the sections answer was read and held no usable row", n)
 			}
 		})
 	}
 }
 
 func TestRefreshActivities_failed_reads_stop_publishing_the_last_answer(t *testing.T) {
-	fp := newFakePlex()
-	fp.sections = twoSections
-	fp.activities = `{"MediaContainer":{"Activity":[
-		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{"Activity":[
+		{"uuid":"a","type":"library.update.section","progress":40,"Context":{"librarySectionID":"1"}}]}}`})
 	srv := newWalkServer(t, fp, movies, shows)
+	fp.SetSections(twoSections...)
 	srv.refreshSections(t.Context())
 	srv.refreshActivities(t.Context())
 	if got := series(t, srv, metrics.DescActivityProgress); len(got) != 1 {
 		t.Fatalf("Setup: activity series after a good read = %d, want 1", len(got))
 	}
 
-	fp.do(func(f *fakePlex) { f.activities = "" })
+	fp.Answer("GET /activities", notServed)
 	srv.refreshActivities(t.Context())
 	if got := series(t, srv, metrics.DescActivityProgress); len(got) != 1 {
 		t.Errorf("activity series after one failed read = %d, want 1: one miss is tolerated", len(got))
@@ -253,7 +275,7 @@ func TestRefreshActivities_failed_reads_stop_publishing_the_last_answer(t *testi
 // a failed read. TestRefresh_survives_a_failing_or_hanging_activities_read
 // holds the other half, that a hang past the read's own deadline counts.
 func TestRefreshActivities_ended_context_records_no_error(t *testing.T) {
-	srv := newWalkServer(t, newFakePlex(), movies)
+	srv := newWalkServer(t, newFakePlex(t), movies)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	srv.refreshActivities(ctx)
@@ -267,18 +289,23 @@ func TestRefreshActivities_ended_context_records_no_error(t *testing.T) {
 
 func TestRefreshActivities_hostile_answer_stays_bounded(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
-	var acts []string
+	// One task names a known section, so the bounds hold over a read that
+	// publishes.
+	acts := []string{fmt.Sprintf(`{"uuid":"known","type":"library.update.section","title":%q,"progress":50,"Context":{"librarySectionID":"1"}}`, strings.Repeat("t", 10_000))}
 	for i := range 1000 {
 		acts = append(acts, fmt.Sprintf(`{"uuid":"%d","type":%q,"title":%q,"progress":%d,"Context":{"librarySectionID":"%d"}}`,
 			i, strings.Repeat("x", r.IntN(40)), strings.Repeat("t", 10_000), r.IntN(100), r.IntN(1_000_000)))
 	}
-	fp := newFakePlex()
-	fp.sections = twoSections
-	fp.activities = `{"MediaContainer":{"Activity":[` + strings.Join(acts, ",") + `]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{"Activity":[` + strings.Join(acts, ",") + `]}}`})
 	srv := newWalkServer(t, fp, movies, shows)
+	fp.SetSections(twoSections...)
 	srv.refreshSections(t.Context())
 	srv.refreshActivities(t.Context())
 	got := series(t, srv, metrics.DescActivityProgress)
+	if v, ok := valueOf(t, srv, metrics.DescActivityProgress, map[string]string{"activity_type": "scan", "library_id": "1"}); !ok || v != 0.5 {
+		t.Errorf("scan progress of library 1 = %v (present %v), want 0.5 from the one task naming a known section", v, ok)
+	}
 	if limit := 6 * (2 + 1); len(got) > limit {
 		t.Errorf("activity series = %d, want at most %d", len(got), limit)
 	}
@@ -372,8 +399,13 @@ func TestDecideUpdate(t *testing.T) {
 }
 
 func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
-	srv := newWalkServer(t, newFakePlex(), movies)
+	fp := newFakePlex(t)
+	fp.unserved("GET /updater/status")
+	srv := newWalkServer(t, fp, movies)
 	srv.refreshUpdater(t.Context())
+	if got := fp.Requests(); !slices.Equal(got, []string{"GET /updater/status"}) {
+		t.Fatalf("Setup: requests %q, want the one updater read", got)
+	}
 	srv.mu.Lock()
 	n := srv.ErrorCounts["updater_fetch"]
 	srv.mu.Unlock()
@@ -386,8 +418,8 @@ func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
 // it is an operator fault the error counter must show, not a feature this
 // server lacks.
 func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
-	fp := newFakePlex()
-	fp.stripMarker = true
+	fp := newFakePlex(t)
+	fp.Answer("GET /updater/status", plextest.Answer{Status: http.StatusNotFound, Unmarked: true})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshUpdater(t.Context())
 	srv.mu.Lock()
@@ -406,7 +438,7 @@ func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
 // nothing wrong.
 func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
 	logs := capture.Default(t)
-	srv := newWalkServer(t, newFakePlex(), movies)
+	srv := newWalkServer(t, newFakePlex(t), movies)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	srv.refreshUpdater(ctx)
@@ -425,7 +457,7 @@ func TestRefreshUpdater_ended_context_records_no_error(t *testing.T) {
 // published update series: nothing failed, nothing newer was read, and the
 // next read is updaterInterval away.
 func TestRefreshUpdater_ended_context_keeps_the_published_state(t *testing.T) {
-	srv := newWalkServer(t, newFakePlex(), movies)
+	srv := newWalkServer(t, newFakePlex(t), movies)
 	srv.mu.Lock()
 	srv.background.update = updateState{state: "available", checkedAt: 1700000000, available: 1, known: true}
 	srv.mu.Unlock()
@@ -450,9 +482,9 @@ func TestRefreshUpdater_own_deadline_records_an_error(t *testing.T) {
 	saved := backgroundDeadline
 	backgroundDeadline = 100 * time.Millisecond
 	t.Cleanup(func() { backgroundDeadline = saved })
-	fp := newFakePlex()
+	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
-	hangs(t, fp, "/updater/status")
+	fp.Hang("GET /updater/status")
 	srv.refreshUpdater(t.Context())
 	srv.mu.Lock()
 	n := srv.ErrorCounts["updater_fetch"]
@@ -466,8 +498,8 @@ func TestRefreshUpdater_own_deadline_records_an_error(t *testing.T) {
 // is a non-Plex origin or a wrong base URL, and decoding it yields the same
 // empty update status as a Plex answer holding none, so GetInto refuses it.
 func TestRefreshUpdater_envelopeless_answer_records_an_error(t *testing.T) {
-	fp := newFakePlex()
-	fp.updater = `{}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /updater/status", plextest.Answer{Body: `{}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshUpdater(t.Context())
 	srv.mu.Lock()
@@ -479,8 +511,8 @@ func TestRefreshUpdater_envelopeless_answer_records_an_error(t *testing.T) {
 }
 
 func TestRefreshUpdater_publishes_the_decision(t *testing.T) {
-	fp := newFakePlex()
-	fp.updater = `{"MediaContainer":{"checkedAt":1700000000,"status":0,"Release":[{"version":"1.42","state":"available","downloadURL":"https://example.invalid/?X-Plex-Token=secret"}]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /updater/status", plextest.Answer{Body: `{"MediaContainer":{"checkedAt":1700000000,"status":0,"Release":[{"version":"1.42","state":"available","downloadURL":"https://example.invalid/?X-Plex-Token=secret"}]}}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.Version = "1.40"
 	srv.refreshUpdater(t.Context())
@@ -500,8 +532,8 @@ func TestRefreshUpdater_publishes_the_decision(t *testing.T) {
 // element, plus fields the decoder does not model. The tile reads 0, Up to
 // date.
 func TestRefreshUpdater_no_update_available_reads_up_to_date(t *testing.T) {
-	fp := newFakePlex()
-	fp.updater = `{"MediaContainer":{"size":0,"canInstall":false,"checkedAt":1700000000,"status":0}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /updater/status", plextest.Answer{Body: `{"MediaContainer":{"size":0,"canInstall":false,"checkedAt":1700000000,"status":0}}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.Version = "1.40.2.8395-c67dce28e"
 	srv.refreshUpdater(t.Context())
@@ -533,8 +565,8 @@ func TestRefreshPrefs_publishes_the_scheduled_scan_interval(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fp := newFakePlex()
-			fp.prefs = tt.body
+			fp := newFakePlex(t)
+			fp.Answer("GET /:/prefs", plextest.Answer{Body: tt.body})
 			srv := newWalkServer(t, fp, movies)
 			srv.refreshPrefs(t.Context())
 			v, ok := valueOf(t, srv, metrics.DescScanInterval, map[string]string{"server": "srv", "server_id": "mid"})
@@ -549,15 +581,15 @@ func TestRefreshPrefs_publishes_the_scheduled_scan_interval(t *testing.T) {
 // would start its for: again; a schedule that cannot be read for longer
 // stops being published.
 func TestRefreshPrefs_failed_reads_stop_publishing_the_last_schedule(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = prefsBody("true", "3600")
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: prefsBody("true", "3600")})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	if got := series(t, srv, metrics.DescScanInterval); len(got) != 1 {
 		t.Fatalf("Setup: scan interval series after a good read = %d, want 1", len(got))
 	}
 
-	fp.do(func(f *fakePlex) { f.prefsFail = true })
+	fp.Answer("GET /:/prefs", plextest.Answer{Status: http.StatusInternalServerError})
 	srv.refreshPrefs(t.Context())
 	if got := series(t, srv, metrics.DescScanInterval); len(got) != 1 {
 		t.Errorf("scan interval series after one failed read = %d, want 1", len(got))
@@ -581,8 +613,8 @@ func TestRefreshPrefs_failed_reads_stop_publishing_the_last_schedule(t *testing.
 // ScheduledLibraryUpdatesEnabled is periodic scanning off rather than an
 // answer this cannot act on.
 func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = prefsBody("null", "3600")
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: prefsBody("null", "3600")})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	if got := series(t, srv, metrics.DescScanInterval); len(got) != 0 {
@@ -593,6 +625,9 @@ func TestRefreshPrefs_a_null_scan_flag_reads_as_scanning_off(t *testing.T) {
 	srv.mu.Unlock()
 	if n != 0 {
 		t.Errorf("prefs_fetch errors = %v, want 0", n)
+	}
+	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
+		t.Errorf("scan schedule unknown = %v (present %v), want 0: scanning off is a known schedule", v, ok)
 	}
 }
 
@@ -647,8 +682,9 @@ func TestPrefsStaleAfter_withdraws_the_pair_before_the_schedule_rule_pages(t *te
 }
 
 func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = prefsBody("true", "21600")
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: prefsBody("true", "21600")})
+	fp.unserved("GET /activities", "GET /updater/status")
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshBackground(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanInterval, nil); !ok || v != 21600 {
@@ -656,22 +692,13 @@ func TestRefreshBackground_reads_the_scan_schedule(t *testing.T) {
 	}
 }
 
-func TestRefreshPrefs_route_not_served_counts_no_error(t *testing.T) {
-	srv := newWalkServer(t, newFakePlex(), movies)
-	srv.refreshPrefs(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["prefs_fetch"]
-	srv.mu.Unlock()
-	if got := series(t, srv, metrics.DescScanInterval); n != 0 || len(got) != 0 {
-		t.Errorf("prefs 404: errors=%v series=%d, want 0 and 0", n, len(got))
-	}
-}
-
 // An unserved settings route is the third way the scan schedule becomes
 // unknown and the only one that moves no error counter, so the condition
 // gauge is the whole of what an operator can alert on for it.
 func TestRefreshPrefs_unserved_route_reports_an_unknown_schedule(t *testing.T) {
-	srv := newWalkServer(t, newFakePlex(), movies)
+	fp := newFakePlex(t)
+	fp.unserved("GET /:/prefs")
+	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
 		t.Errorf("scan schedule unknown after an unserved /:/prefs = %v (present %v), want 1", v, ok)
@@ -687,8 +714,8 @@ func TestRefreshPrefs_unserved_route_reports_an_unknown_schedule(t *testing.T) {
 // Same operator fault as on the updater route: a markerless 404 on /:/prefs
 // did not come from Plex.
 func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
-	fp := newFakePlex()
-	fp.stripMarker = true
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Status: http.StatusNotFound, Unmarked: true})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	srv.mu.Lock()
@@ -703,8 +730,8 @@ func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
 // same fast counting rule as the updater's.
 func TestRefreshPrefs_ended_context_records_no_error(t *testing.T) {
 	logs := capture.Default(t)
-	fp := newFakePlex()
-	fp.prefs = prefsBody("true", "21600")
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: prefsBody("true", "21600")})
 	srv := newWalkServer(t, fp, movies)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -726,9 +753,9 @@ func TestRefreshPrefs_own_deadline_records_an_error(t *testing.T) {
 	saved := backgroundDeadline
 	backgroundDeadline = 100 * time.Millisecond
 	t.Cleanup(func() { backgroundDeadline = saved })
-	fp := newFakePlex()
+	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
-	hangs(t, fp, "/:/prefs")
+	fp.Hang("GET /:/prefs")
 	srv.refreshPrefs(t.Context())
 	srv.mu.Lock()
 	n := srv.ErrorCounts["prefs_fetch"]
@@ -745,8 +772,8 @@ func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
 	// The count alone reaches 1 through either arm, so the read's failure is
 	// asserted by the arm that only GetInto's envelope refusal can take.
 	logs := capture.Default(t)
-	fp := newFakePlex()
-	fp.prefs = `{}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: `{}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	srv.mu.Lock()
@@ -770,8 +797,8 @@ func TestRefreshPrefs_envelopeless_answer_records_an_error(t *testing.T) {
 // scrape with no earlier interval carried, and no error label moves.
 func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
 	logs := capture.Default(t)
-	fp := newFakePlex()
-	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`})
 	srv := newWalkServer(t, fp, movies)
 	// A live earlier read, inside prefsStaleAfter, is what the series would be
 	// published from if this answer did not stamp one of its own.
@@ -806,8 +833,8 @@ func TestRefreshPrefs_answer_naming_no_schedule_stays_quiet(t *testing.T) {
 // PlexExporterScanScheduleUnknown fires on the same transition.
 func TestRefreshPrefs_a_schedule_never_named_is_not_warned_about(t *testing.T) {
 	logs := capture.Default(t)
-	fp := newFakePlex()
-	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
@@ -825,16 +852,14 @@ func TestRefreshPrefs_a_schedule_never_named_is_not_warned_about(t *testing.T) {
 // unknown would log forever; only its loss is the fault.
 func TestRefreshPrefs_a_lost_schedule_is_warned_about_once(t *testing.T) {
 	logs := capture.Default(t)
-	fp := newFakePlex()
-	fp.prefs = prefsBody("true", "3600")
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: prefsBody("true", "3600")})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
 		t.Fatalf("Setup: scan schedule unknown = %v (present %v), want 0", v, ok)
 	}
-	fp.do(func(f *fakePlex) {
-		f.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
-	})
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`})
 	srv.refreshPrefs(t.Context())
 	srv.refreshPrefs(t.Context())
 	if got := logs.CountLevel(slog.LevelWarn, "server preferences name no scan schedule"); got != 1 {
@@ -847,8 +872,8 @@ func TestRefreshPrefs_a_lost_schedule_is_warned_about_once(t *testing.T) {
 // list. Neither publishes an interval, so without this series the overdue
 // rule is disarmed with nothing an operator can alert on.
 func TestRefreshPrefs_publishes_whether_the_scan_schedule_is_unknown(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`})
 	srv := newWalkServer(t, fp, movies)
 	if _, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); ok {
 		t.Error("scan schedule unknown is published before any settings answer, want it absent as the interval is")
@@ -857,7 +882,7 @@ func TestRefreshPrefs_publishes_whether_the_scan_schedule_is_unknown(t *testing.
 	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
 		t.Errorf("after an answer naming no schedule = %v (present %v), want 1", v, ok)
 	}
-	fp.do(func(f *fakePlex) { f.prefs = prefsBody("true", "3600") })
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: prefsBody("true", "3600")})
 	srv.refreshPrefs(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 0 {
 		t.Errorf("after a read naming a schedule = %v (present %v), want 0", v, ok)
@@ -869,8 +894,8 @@ func TestRefreshPrefs_publishes_whether_the_scan_schedule_is_unknown(t *testing.
 // either: the rule would name a lost schedule while prefs_fetch names the
 // read that is actually failing.
 func TestRefreshPrefs_an_aged_out_answer_withdraws_the_unknown_verdict(t *testing.T) {
-	fp := newFakePlex()
-	fp.prefs = `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /:/prefs", plextest.Answer{Body: `{"MediaContainer":{"size":1,"Setting":[{"id":"FriendlyName","type":"text","value":"home"}]}}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.refreshPrefs(t.Context())
 	if v, ok := valueOf(t, srv, metrics.DescScanScheduleUnknown, nil); !ok || v != 1 {
@@ -912,8 +937,8 @@ func TestRefreshPrefs_answer_naming_no_usable_schedule_records_an_error(t *testi
 		{"enabled flag in no accepted form", prefs(`{"id":"ScheduledLibraryUpdatesEnabled","value":"yes"}`, `{"id":"ScheduledLibraryUpdateInterval","value":3600}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fp := newFakePlex()
-			fp.prefs = tc.prefs
+			fp := newFakePlex(t)
+			fp.Answer("GET /:/prefs", plextest.Answer{Body: tc.prefs})
 			srv := newWalkServer(t, fp, movies)
 			srv.refreshPrefs(t.Context())
 			srv.mu.Lock()
@@ -962,8 +987,8 @@ func TestRefreshPrefs_unusable_schedule_warns_with_the_setting_and_its_value(t *
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := capture.Default(t)
-			fp := newFakePlex()
-			fp.prefs = tc.prefs
+			fp := newFakePlex(t)
+			fp.Answer("GET /:/prefs", plextest.Answer{Body: tc.prefs})
 			srv := newWalkServer(t, fp, movies)
 			srv.refreshPrefs(t.Context())
 			if got := logs.CountLevel(slog.LevelWarn, tc.message); got != 1 {
@@ -990,7 +1015,7 @@ func TestRefreshPrefs_unusable_schedule_warns_with_the_setting_and_its_value(t *
 func TestBackgroundReads_ended_context_leaves_the_due_clock(t *testing.T) {
 	for i, r := range backgroundReads {
 		t.Run(fmt.Sprintf("read %d", i), func(t *testing.T) {
-			srv := newWalkServer(t, newFakePlex(), movies)
+			srv := newWalkServer(t, newFakePlex(t), movies)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			r.read(srv, ctx)
@@ -1145,11 +1170,11 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
 	backgroundBudget, backgroundDeadline = pacer.DefaultInterval+200*time.Millisecond, 2*time.Second
 	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
-	fp := newFakePlex()
-	fp.activities = `{"MediaContainer":{}}`
+	fp := newFakePlex(t)
+	fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{}}`})
 	srv := newWalkServer(t, fp, movies)
 	srv.Pace = pacer.New(pacer.DefaultInterval)
-	hangs(t, fp, "/library/sections")
+	fp.Hang("GET /library/sections")
 	start := time.Now()
 	srv.refreshBackground(t.Context())
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -1197,10 +1222,11 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 			savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
 			backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
 			t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
-			fp := newFakePlex()
+			fp := newFakePlex(t)
+			fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
 			srv := newWalkServer(t, fp, movies)
 			srv.Pace = pacer.New(time.Millisecond)
-			hangs(t, fp, "/library/sections")
+			fp.Hang("GET /library/sections")
 			const passes = 3
 			before := time.Now()
 			for range passes {
@@ -1242,10 +1268,11 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
 	backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
 	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
-	fp := newFakePlex()
+	fp := newFakePlex(t)
+	fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
 	srv := newWalkServer(t, fp, movies)
 	srv.Pace = pacer.New(time.Millisecond)
-	hangs(t, fp, "/library/sections")
+	fp.Hang("GET /library/sections")
 	before := time.Now()
 	srv.refreshBackground(t.Context())
 	srv.mu.Lock()
@@ -1270,9 +1297,10 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 }
 
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
-	fp := newFakePlex()
-	fp.sections = twoSections
+	fp := newFakePlex(t)
+	fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
 	srv := newWalkServer(t, fp, movies)
+	fp.SetSections(twoSections...)
 	srv.refreshBackground(t.Context())
 	srv.mu.Lock()
 	first := srv.background.lastSections
