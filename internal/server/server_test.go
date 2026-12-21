@@ -468,10 +468,8 @@ func TestRefresh_server_info_error_returns_error(t *testing.T) {
 }
 
 func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
-	// Bubbled, so the clock advances only once every goroutine in it is
-	// durably blocked: cancel() lands before the loop's 5s ticker can fire,
-	// which makes "no request" exact. The fake is built inside the bubble, so
-	// it serves in memory.
+	// The loop is parked in its select before cancel(), so its 5s ticker
+	// cannot fire first and "no request" is exact.
 	synctest.Test(t, func(t *testing.T) {
 		fp := newFakePlex(t)
 		srv := New(fp.client(t))
@@ -481,12 +479,12 @@ func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
 		go func() { srv.RunRefreshLoop(ctx); close(done) }()
 		synctest.Wait()
 
-		// Cancel before the 5s ticker fires.
 		cancel()
+		synctest.Wait()
 		select {
 		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("runRefreshLoop did not exit after context cancel")
+		default:
+			t.Fatal("RunRefreshLoop did not exit after context cancel")
 		}
 		if got := fp.Requests(); len(got) != 0 {
 			t.Errorf("requests before the first tick = %q, want none", got)

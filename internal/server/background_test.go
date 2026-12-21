@@ -1114,14 +1114,15 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 		fp := newBackgroundPlex(t, `{"title":"Movies","id":"1","type":"movie"}`, optionalRoutes...)
 		// Held until the budget's end cancels it: the item-count read shares
 		// the budget with Refresh.
-		fp.Hang("GET /library/sections/1/all?*")
+		count := countRoute("1", 0)
+		fp.Hang(count)
 		srv := New(fp.client(t))
 		srv.Pace = nil
 		if err := srv.Refresh(t.Context()); err != nil {
 			t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 		}
-		if !requested(fp, "GET", "/library/sections/1/all") {
-			t.Fatal("Setup: Refresh never read the Movies item count, so the budget did not end during it")
+		if !slices.Contains(fp.Requests(), count) {
+			t.Fatalf("Setup: Refresh never sent the Movies item count %q, so the budget did not end during it", count)
 		}
 		srv.mu.Lock()
 		defer srv.mu.Unlock()

@@ -2,11 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/library"
@@ -334,9 +335,8 @@ func TestRefreshSessions_multiple_sessions(t *testing.T) {
 }
 
 func TestRunSessionPollLoop_cancels_cleanly(t *testing.T) {
-	// Bubbled, so the clock advances only once every goroutine in it is
-	// durably blocked: cancel() lands before the loop's ticker can fire, and
-	// the watchdog fires only if the loop never exits.
+	// The loop is parked in its select before cancel(), so no tick can fire
+	// first.
 	synctest.Test(t, func(t *testing.T) {
 		fp := newFakePlex(t)
 		srv := New(fp.client(t))
@@ -347,9 +347,10 @@ func TestRunSessionPollLoop_cancels_cleanly(t *testing.T) {
 		synctest.Wait()
 
 		cancel()
+		synctest.Wait()
 		select {
 		case <-done:
-		case <-time.After(time.Second):
+		default:
 			t.Fatal("RunSessionPollLoop did not exit after context cancel")
 		}
 		if got := fp.Requests(); len(got) != 0 {
@@ -574,6 +575,18 @@ func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
 	}
 }
 
+// endOnDeadline fails the test for a round trip that ends on anything but a
+// spent deadline, so a read Plex refused cannot pass as one the deadline cut.
+func endOnDeadline(t *testing.T, fp *fakePlex) {
+	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+		resp, err := next.RoundTrip(r)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s %s ended with %v, want the poll deadline", r.Method, r.URL.Path, err)
+		}
+		return resp, err
+	})
+}
+
 func filmPlex(t *testing.T, keys ...string) *fakePlex {
 	t.Helper()
 	fp := newFakePlex(t)
@@ -601,7 +614,8 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 			synctest.Test(t, func(t *testing.T) {
 				fp := filmPlex(t, "700")
 				if !tc.callerEnded {
-					fp.Hang("GET /library/metadata/700?*")
+					fp.Hang("GET /library/metadata/700")
+					endOnDeadline(t, fp)
 				}
 				srv := New(fp.client(t))
 				ctx, cancel := context.WithCancel(t.Context())
@@ -617,7 +631,7 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 
 				srv.fetchSessionMedia(ctx, work)
 
-				if !tc.callerEnded && !requested(fp, "GET", "/library/metadata/700") {
+				if !tc.callerEnded && !slices.Contains(fp.Requests(), "GET /library/metadata/700") {
 					t.Fatal("Setup: the metadata read never reached Plex, so the deadline cut nothing")
 				}
 				srv.mu.Lock()
@@ -637,10 +651,11 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		keys := []string{"700", "701", "702"}
 		fp := filmPlex(t, keys...)
+		endOnDeadline(t, fp)
 		srv := New(fp.client(t))
 		var work []sessionWork
 		for _, key := range keys {
-			fp.Hang("GET /library/metadata/" + key + "?*")
+			fp.Hang("GET /library/metadata/" + key)
 			work = append(work, sessionWork{
 				sess:      &plexapi.Item{SessionKey: "s" + key, RatingKey: key},
 				state:     plexapi.PlayerPlaying,
@@ -651,7 +666,7 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 		srv.fetchSessionMedia(t.Context(), work)
 
 		for _, key := range keys {
-			if !requested(fp, "GET", "/library/metadata/"+key) {
+			if !slices.Contains(fp.Requests(), "GET /library/metadata/"+key) {
 				t.Fatalf("Setup: the metadata read of %s never reached Plex, so the deadline cut fewer than three reads", key)
 			}
 		}

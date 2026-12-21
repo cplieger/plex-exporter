@@ -323,9 +323,8 @@ func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 	}
 }
 
-// A proxy set in the environment carries the Plex requests. PLEX_URL's host
-// is under .invalid, which never resolves (RFC 6761), so a request reaches
-// the fake Plex only through the proxy.
+// PLEX_URL's host is under .invalid, which never resolves (RFC 6761), so a
+// request reaches the fake Plex only through the proxy.
 func TestRun_sends_plex_requests_through_the_environment_proxy(t *testing.T) {
 	fp := newStartPlex(t)
 	var proxied atomic.Bool
