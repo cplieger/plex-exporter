@@ -468,11 +468,10 @@ func TestRefresh_server_info_error_returns_error(t *testing.T) {
 }
 
 func TestRunRefreshLoop_cancels_cleanly(t *testing.T) {
-	// Bubbled, which turns the negative timer assertion into a proof. The
-	// synthetic clock only advances when every bubble goroutine is durably
-	// blocked, so cancel() lands before the loop's 5s ticker can fire and
-	// "no request" is exact rather than a race the real clock usually won.
-	// The fake is built inside the bubble, so it serves in memory.
+	// Bubbled, so the clock advances only once every goroutine in it is
+	// durably blocked: cancel() lands before the loop's 5s ticker can fire,
+	// which makes "no request" exact. The fake is built inside the bubble, so
+	// it serves in memory.
 	synctest.Test(t, func(t *testing.T) {
 		fp := newFakePlex(t)
 		srv := New(fp.client(t))

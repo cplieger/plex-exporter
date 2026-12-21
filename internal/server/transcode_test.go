@@ -26,8 +26,6 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 		t.Fatal(err)
 	}
 	fp := newFakePlex(t)
-	// A hardware transcode, a software transcode of the same source, and a
-	// direct play.
 	fp.SetSessions(
 		played("hw", "Plex Web", "transcode", &plexapi.TranscodeSession{
 			VideoDecision: "transcode", SourceVideoCodec: "hevc", VideoCodec: "h264",
@@ -45,13 +43,17 @@ func TestCollect_video_transcode_series_per_transcoding_session(t *testing.T) {
 	srv.Libraries = []library.Library{{ID: "1", Name: "Movies", Type: library.TypeMovie}}
 	srv.refreshSessions(t.Context())
 
-	got := map[string]string{}
-	for _, s := range series(t, srv, metrics.DescSessionVideoTranscode) {
-		got[s.labels["session"]] = s.labels["decode"] + "/" + s.labels["encode"] + " " + s.labels["source_codec"] + ">" + s.labels["target_codec"]
-	}
 	want := map[string]string{"hw": "hardware/hardware hevc>h264", "sw": "software/software hevc>h264"}
-	if !maps.Equal(got, want) {
-		t.Errorf("video transcode series = %v, want %v", got, want)
+	active := series(t, srv, metrics.DescSessionVideoTranscode)
+	got := map[string]string{}
+	for _, s := range active {
+		got[s.labels["session"]] = s.labels["decode"] + "/" + s.labels["encode"] + " " + s.labels["source_codec"] + ">" + s.labels["target_codec"]
+		if s.value != 1 {
+			t.Errorf("video transcode series of %s = %v, want 1 while it transcodes", s.labels["session"], s.value)
+		}
+	}
+	if len(active) != len(want) || !maps.Equal(got, want) {
+		t.Errorf("video transcode series = %v (%d samples), want %v, one each", got, len(active), want)
 	}
 
 	// The hardware session drops to direct play and the software one ends.

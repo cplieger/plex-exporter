@@ -1062,8 +1062,8 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 		// Markerless, so each background read reads the operator fault it
 		// records and not the unserved route it degrades on.
 		fp := newBackgroundPlex(t, "", optionalRoutes...)
-		// Held until the test ends, so the budget is spent before the first
-		// background read and every one of them runs without it.
+		// Held until the budget's end cancels it, so every background read
+		// runs after the budget is spent.
 		fp.Hang(resourcesRoute)
 		srv := New(fp.client(t))
 		srv.Pace = nil
@@ -1110,41 +1110,46 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 	saved := refreshBudget
 	refreshBudget = 300 * time.Millisecond
 	t.Cleanup(func() { refreshBudget = saved })
-	fp := newBackgroundPlex(t, `{"title":"Movies","id":"1","type":"movie"}`, optionalRoutes...)
-	// Held until the test ends, so the item-count read runs on until the
-	// budget it shares with Refresh is spent.
-	fp.Hang("GET /library/sections/1/all?*")
-	srv := New(fp.client(t))
-	srv.Pace = nil
-	if err := srv.Refresh(t.Context()); err != nil {
-		t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
-	}
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	background := make(map[metrics.ErrorType]bool, len(backgroundErrorTypes))
-	for _, typ := range backgroundErrorTypes {
-		background[typ] = true
-	}
-	if len(backgroundReads) != len(backgroundErrorTypes) {
-		t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
-	}
-	for _, typ := range metrics.ErrorTypes {
-		if background[typ] {
-			continue
+	synctest.Test(t, func(t *testing.T) {
+		fp := newBackgroundPlex(t, `{"title":"Movies","id":"1","type":"movie"}`, optionalRoutes...)
+		// Held until the budget's end cancels it: the item-count read shares
+		// the budget with Refresh.
+		fp.Hang("GET /library/sections/1/all?*")
+		srv := New(fp.client(t))
+		srv.Pace = nil
+		if err := srv.Refresh(t.Context()); err != nil {
+			t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 		}
-		if n := srv.ErrorCounts[typ]; n != 0 {
-			t.Errorf("%s errors = %v, want 0: the budget ending mid-pass is the caller going away, not a failed read", typ, n)
+		if !requested(fp, "GET", "/library/sections/1/all") {
+			t.Fatal("Setup: Refresh never read the Movies item count, so the budget did not end during it")
 		}
-	}
-	if n := srv.deadlineMisses["library_items"]; n != 1 {
-		t.Errorf("library_items deadline misses = %v, want 1: the pass the budget ended is what the refresh rule reads", n)
-	}
-	if len(srv.Libraries) != 1 {
-		t.Fatalf("libraries = %d, want 1 from the providers answer", len(srv.Libraries))
-	}
-	if srv.Libraries[0].ItemsKnown {
-		t.Error("Movies ItemsKnown = true, want false: the item count was never read")
-	}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		background := make(map[metrics.ErrorType]bool, len(backgroundErrorTypes))
+		for _, typ := range backgroundErrorTypes {
+			background[typ] = true
+		}
+		if len(backgroundReads) != len(backgroundErrorTypes) {
+			t.Fatalf("backgroundReads holds %d reads and backgroundErrorTypes names %d: name the new read's error type there", len(backgroundReads), len(backgroundErrorTypes))
+		}
+		for _, typ := range metrics.ErrorTypes {
+			if background[typ] {
+				continue
+			}
+			if n := srv.ErrorCounts[typ]; n != 0 {
+				t.Errorf("%s errors = %v, want 0: the budget ending mid-pass is the caller going away, not a failed read", typ, n)
+			}
+		}
+		if n := srv.deadlineMisses["library_items"]; n != 1 {
+			t.Errorf("library_items deadline misses = %v, want 1: the pass the budget ended is what the refresh rule reads", n)
+		}
+		if len(srv.Libraries) != 1 {
+			t.Fatalf("libraries = %d, want 1 from the providers answer", len(srv.Libraries))
+		}
+		if srv.Libraries[0].ItemsKnown {
+			t.Error("Movies ItemsKnown = true, want false: the item count was never read")
+		}
+	})
 }
 
 // Startup runs Refresh synchronously before the listener binds, so one

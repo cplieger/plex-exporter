@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/plex-exporter/internal/library"
@@ -293,20 +294,26 @@ func TestRefreshLibraryItems_a_spent_deadline_skips_one_read_per_library(t *test
 	// library (docs/monitoring.md, alerts/promql.yaml). An artist library has
 	// three metadata types to try; once the tracks read has spent the
 	// deadline, the other two never reach Plex.
-	fp := newFakePlex(t)
-	fp.Hang(countRoute("1", 10))
-	srv := New(fp.client(t))
-	srv.Libraries = []library.Library{
-		{ID: "1", Name: "Music", Type: library.TypeArtist},
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		tracks := countRoute("1", 10)
+		fp := newFakePlex(t)
+		fp.Hang(tracks)
+		srv := New(fp.client(t))
+		srv.Libraries = []library.Library{
+			{ID: "1", Name: "Music", Type: library.TypeArtist},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
 
-	srv.refreshLibraryItems(ctx)
+		srv.refreshLibraryItems(ctx)
 
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	if n := srv.deadlineMisses["library_items"]; n != 1 {
-		t.Errorf("library_items deadline misses = %v, want 1 for one library whose count read ran out of time", n)
-	}
+		if got := fp.Requests(); !slices.Equal(got, []string{tracks}) {
+			t.Errorf("requests = %q, want only the tracks count %q", got, tracks)
+		}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		if n := srv.deadlineMisses["library_items"]; n != 1 {
+			t.Errorf("library_items deadline misses = %v, want 1 for one library whose count read ran out of time", n)
+		}
+	})
 }
