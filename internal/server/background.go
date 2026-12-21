@@ -53,6 +53,11 @@ func StartupBudget() time.Duration { return refreshBudget + backgroundBudget }
 //deadset:ignore DS1102 -- read by docs_contract_test.go, which prices docs/how-it-works.md against it
 func BackgroundBudget() time.Duration { return backgroundBudget }
 
+// BackgroundDeadline is the deadline each background read keeps on its own.
+//
+//deadset:ignore DS1102 -- read by docs_contract_test.go, which prices docs/how-it-works.md against it
+func BackgroundDeadline() time.Duration { return backgroundDeadline }
+
 // BackgroundReadCount is how many endpoints one refreshBackground pass can
 // read, which backgroundReads decides.
 //

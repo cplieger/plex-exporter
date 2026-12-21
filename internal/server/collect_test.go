@@ -920,6 +920,7 @@ func TestCollect_identity_persists_across_failed_refresh(t *testing.T) {
 	})
 	fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
 	srv := New(fp.client(t))
+	srv.Pace = nil
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("first Refresh() error = %v, want nil", err)
 	}

@@ -351,6 +351,7 @@ func TestRefresh_populates_server_state(t *testing.T) {
 		{"hostCpuUtilization":50.0,"hostMemoryUtilization":70.0}
 	]}}`})
 	srv := New(fp.client(t))
+	srv.Pace = nil
 	srv.LastItemsRefresh = time.Now()
 
 	err := srv.Refresh(t.Context())
@@ -384,6 +385,7 @@ func TestRefresh_populates_server_state(t *testing.T) {
 func TestRefresh_preserves_item_counts(t *testing.T) {
 	fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie","durationTotal":100,"storageTotal":200}`)
 	srv := New(fp.client(t))
+	srv.Pace = nil
 
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 500, ItemsKnown: true},
@@ -427,6 +429,7 @@ func TestRefresh_filters_non_library_providers(t *testing.T) {
 		]
 	}}`})
 	srv := New(fp.client(t))
+	srv.Pace = nil
 	srv.LastItemsRefresh = time.Now()
 
 	err := srv.Refresh(t.Context())
@@ -632,6 +635,7 @@ func TestRefresh_prevItems_preserves_known_counts_only(t *testing.T) {
 	// published zero.
 	fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"},{"title":"TV","id":"2","type":"show"},{"title":"Music","id":"3","type":"artist"}`)
 	srv := New(fp.client(t))
+	srv.Pace = nil
 
 	srv.Libraries = []library.Library{
 		{ID: "1", Name: "Movies", Type: library.TypeMovie, ItemsCount: 100, ItemsKnown: true},
@@ -680,6 +684,7 @@ func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
 			fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
 			fp.SetItems("1", movieRow(1, 10), movieRow(2, 10))
 			srv := New(fp.client(t))
+			srv.Pace = nil
 			srv.LastItemsRefresh = time.Now().Add(-tc.since)
 
 			if err := srv.Refresh(t.Context()); err != nil {
@@ -732,7 +737,11 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 				fp.Answer(resourcesRoute, resources)
 				fp.Answer(bandwidthRoute, bandwidth)
 				if tc.slowPath != "" {
-					fp.Hang("GET " + tc.slowPath + "?*")
+					want := context.DeadlineExceeded
+					if tc.cancel {
+						want = context.Canceled
+					}
+					hangUntil(t, fp, want, "GET "+tc.slowPath+"?*")
 				}
 				srv := New(fp.client(t))
 
