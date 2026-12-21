@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -573,18 +572,6 @@ func TestRefreshSessions_a_caller_leaving_records_no_error(t *testing.T) {
 	if srv.SessionsReachable {
 		t.Error("SessionsReachable = true, want false: the poll read nothing")
 	}
-}
-
-// endOnDeadline fails the test for a round trip that ends on anything but a
-// spent deadline, so a read Plex refused cannot pass as one the deadline cut.
-func endOnDeadline(t *testing.T, fp *fakePlex) {
-	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
-		resp, err := next.RoundTrip(r)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("%s %s ended with %v, want the poll deadline", r.Method, r.URL.Path, err)
-		}
-		return resp, err
-	})
 }
 
 func filmPlex(t *testing.T, keys ...string) *fakePlex {

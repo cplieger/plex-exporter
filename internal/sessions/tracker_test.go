@@ -89,23 +89,49 @@ func TestTrackerNilMeta(t *testing.T) {
 	}
 }
 
-func TestRunPruneLoopCancellation(t *testing.T) {
-	tracker := NewTracker()
-	ctx, cancel := context.WithCancel(t.Context())
+// The loop is parked in its select before each step, so its ticker is the
+// only thing that prunes and cancel() the only thing that ends it.
+func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewTracker()
+		tracker.mu.Lock()
+		tracker.Sessions["s1"] = Session{State: plexapi.PlayerStopped, LastUpdate: time.Now().Add(-sessionTimeout - time.Nanosecond)}
+		tracker.mu.Unlock()
+		pending := func() bool {
+			tracker.mu.Lock()
+			defer tracker.mu.Unlock()
+			_, ok := tracker.Sessions["s1"]
+			return ok
+		}
 
-	done := make(chan struct{})
-	go func() {
-		tracker.RunPruneLoop(ctx)
-		close(done)
-	}()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() { tracker.RunPruneLoop(ctx); close(done) }()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("RunPruneLoop returned before its context was cancelled")
+		default:
+		}
+		if !pending() {
+			t.Fatal("RunPruneLoop pruned before its first tick")
+		}
 
-	cancel()
+		time.Sleep(pruneInterval)
+		synctest.Wait()
+		if pending() {
+			t.Error("a session stopped past sessionTimeout survived the first tick, want it pruned")
+		}
 
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("RunPruneLoop did not exit on cancelled context")
-	}
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("RunPruneLoop did not exit after context cancel")
+		}
+	})
 }
 
 func TestSessionTrackerResumeAfterStop(t *testing.T) {

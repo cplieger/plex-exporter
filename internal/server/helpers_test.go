@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -47,6 +48,18 @@ func (fp *fakePlex) RoundTrip(r *http.Request) (*http.Response, error) {
 		return fp.Transport().RoundTrip(r)
 	}
 	return step(r, fp.Transport())
+}
+
+// endOnDeadline fails the test for a round trip that ends on anything but a
+// spent deadline, so a read Plex refused cannot pass as one the deadline cut.
+func endOnDeadline(t *testing.T, fp *fakePlex) {
+	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+		resp, err := next.RoundTrip(r)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s %s ended with %v, want a spent deadline", r.Method, r.URL.Path, err)
+		}
+		return resp, err
+	})
 }
 
 func (fp *fakePlex) unserved(keys ...string) {

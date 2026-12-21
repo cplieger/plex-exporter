@@ -23,11 +23,8 @@ const (
 	activitiesInterval = 30 * time.Second
 	updaterInterval    = 15 * time.Minute
 	prefsInterval      = 15 * time.Minute
+	backgroundDeadline = 10 * time.Second
 )
-
-// backgroundDeadline bounds each of those reads; a var so a test can
-// shorten the hang case.
-var backgroundDeadline = 10 * time.Second
 
 // backgroundBudget bounds one refreshBackground pass, a var so a test can
 // shorten it. Startup refreshes before the listener binds, so it is a term

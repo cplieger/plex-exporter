@@ -129,21 +129,44 @@ func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
 	}
 }
 
-// A sections read that missed its own deadline still counts, so the guard
-// above cannot be read as silencing a hanging Plex.
-func TestRefreshSections_own_deadline_records_an_error(t *testing.T) {
-	saved := backgroundDeadline
-	backgroundDeadline = 100 * time.Millisecond
-	t.Cleanup(func() { backgroundDeadline = saved })
-	fp := newFakePlex(t)
-	srv := newWalkServer(t, fp, movies)
-	fp.Hang("GET /library/sections")
-	srv.refreshSections(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["sections_fetch"]
-	srv.mu.Unlock()
-	if n != 1 {
-		t.Errorf("sections_fetch errors = %v, want 1 on a read that missed its own deadline", n)
+// A read still in flight when its own deadline fires is a failed read the
+// counter must show, so the guard above cannot be read as silencing a hanging
+// Plex: callerEnded reads the caller's context, which is live here, not the
+// paced one the read's deadline ended.
+func TestBackgroundReads_own_deadline_records_an_error(t *testing.T) {
+	for _, tc := range []struct {
+		read  func(*Server, context.Context)
+		route string
+		typ   metrics.ErrorType
+	}{
+		{(*Server).refreshSections, "GET /library/sections", metrics.ErrorSectionsFetch},
+		{(*Server).refreshActivities, "GET /activities", metrics.ErrorActivitiesFetch},
+		{(*Server).refreshUpdater, "GET /updater/status", metrics.ErrorUpdaterFetch},
+		{(*Server).refreshPrefs, "GET /:/prefs", metrics.ErrorPrefsFetch},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fp := newFakePlex(t)
+				srv := newWalkServer(t, fp, movies)
+				fp.Hang(tc.route)
+				endOnDeadline(t, fp)
+				start := time.Now()
+				tc.read(srv, t.Context())
+				method, path, _ := strings.Cut(tc.route, " ")
+				if !requested(fp, method, path) {
+					t.Fatalf("Setup: %s never reached Plex, so no deadline cut it", tc.route)
+				}
+				if took := time.Since(start); took != backgroundDeadline {
+					t.Errorf("the read took %v, want its own %v deadline", took, backgroundDeadline)
+				}
+				srv.mu.Lock()
+				n := srv.ErrorCounts[tc.typ]
+				srv.mu.Unlock()
+				if n != 1 {
+					t.Errorf("%s errors = %v, want 1 on a read that missed its own deadline", tc.typ, n)
+				}
+			})
+		})
 	}
 }
 
@@ -333,9 +356,6 @@ func TestRefreshActivities_hostile_answer_stays_bounded(t *testing.T) {
 // The background reads never fail a refresh: a 404 and a hang on
 // /activities leave the refresh, and so plex_http_reachable, healthy.
 func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
-	saved := backgroundDeadline
-	backgroundDeadline = 200 * time.Millisecond
-	t.Cleanup(func() { backgroundDeadline = saved })
 	for _, hang := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hang=%v", hang), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -481,25 +501,6 @@ func TestRefreshUpdater_ended_context_keeps_the_published_state(t *testing.T) {
 	}
 	if got := series(t, srv, metrics.DescUpdateChecked); len(got) != 1 {
 		t.Errorf("update_checked series = %d after a read the caller ended, want 1 kept", len(got))
-	}
-}
-
-// A read still in flight when its own deadline fires is a failed read the
-// counter must show: callerEnded reads the caller's context, which is live
-// here, not the paced one this read's deadline ended.
-func TestRefreshUpdater_own_deadline_records_an_error(t *testing.T) {
-	saved := backgroundDeadline
-	backgroundDeadline = 100 * time.Millisecond
-	t.Cleanup(func() { backgroundDeadline = saved })
-	fp := newFakePlex(t)
-	srv := newWalkServer(t, fp, movies)
-	fp.Hang("GET /updater/status")
-	srv.refreshUpdater(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["updater_fetch"]
-	srv.mu.Unlock()
-	if n != 1 {
-		t.Errorf("updater_fetch errors = %v, want 1 on a read that missed its own deadline", n)
 	}
 }
 
@@ -753,24 +754,6 @@ func TestRefreshPrefs_ended_context_records_no_error(t *testing.T) {
 	}
 	if got := logs.CountExact("server preferences unavailable"); got != 0 {
 		t.Errorf("read-failed records = %d, want 0 on a context that ended", got)
-	}
-}
-
-// The same own-deadline read on the preferences route: the caller's context
-// is live, so the read that missed its own deadline counts.
-func TestRefreshPrefs_own_deadline_records_an_error(t *testing.T) {
-	saved := backgroundDeadline
-	backgroundDeadline = 100 * time.Millisecond
-	t.Cleanup(func() { backgroundDeadline = saved })
-	fp := newFakePlex(t)
-	srv := newWalkServer(t, fp, movies)
-	fp.Hang("GET /:/prefs")
-	srv.refreshPrefs(t.Context())
-	srv.mu.Lock()
-	n := srv.ErrorCounts["prefs_fetch"]
-	srv.mu.Unlock()
-	if n != 1 {
-		t.Errorf("prefs_fetch errors = %v, want 1 on a read that missed its own deadline", n)
 	}
 }
 
@@ -1162,43 +1145,48 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 // configuration Server.New builds: /activities (30s) takes the first slot,
 // /library/sections (60s) hangs on the next, and the 15-minute reads wait.
 func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
-	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
-	backgroundBudget, backgroundDeadline = pacer.DefaultInterval+200*time.Millisecond, 2*time.Second
-	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
-	fp := newFakePlex(t)
-	fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{}}`})
-	srv := newWalkServer(t, fp, movies)
-	srv.Pace = pacer.New(pacer.DefaultInterval)
-	fp.Hang("GET /library/sections")
-	start := time.Now()
-	srv.refreshBackground(t.Context())
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Errorf("refreshBackground() ran %v on a hanging Plex, want it inside the %v budget: the listener binds after it", elapsed, backgroundBudget)
-	}
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
-		t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
-	}
-	if n := srv.ErrorCounts["activities_fetch"]; n != 0 {
-		t.Errorf("activities_fetch errors = %v, want 0: the read that took the first slot answered", n)
-	}
-	if srv.background.lastActivities.IsZero() {
-		t.Error("lastActivities = the zero time, want it stamped: the pass reached that read before the budget went")
-	}
-	for _, typ := range []metrics.ErrorType{metrics.ErrorUpdaterFetch, metrics.ErrorPrefsFetch} {
-		if n := srv.ErrorCounts[typ]; n != 0 {
-			t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
+	saved := backgroundBudget
+	backgroundBudget = pacer.DefaultInterval + 200*time.Millisecond
+	t.Cleanup(func() { backgroundBudget = saved })
+	synctest.Test(t, func(t *testing.T) {
+		fp := newFakePlex(t)
+		fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{}}`})
+		srv := newWalkServer(t, fp, movies)
+		srv.Pace = pacer.New(pacer.DefaultInterval)
+		fp.Hang("GET /library/sections")
+		start := time.Now()
+		srv.refreshBackground(t.Context())
+		if !requested(fp, "GET", "/library/sections") {
+			t.Fatal("Setup: the pass never reached the held sections read, so the budget cut nothing")
 		}
-	}
-	for name, at := range map[string]time.Time{
-		"lastUpdater": srv.background.lastUpdater,
-		"lastPrefs":   srv.background.lastPrefs,
-	} {
-		if !at.IsZero() {
-			t.Errorf("%s = %v, want the zero time: a read the pass never reached is due on the next one", name, at)
+		if took := time.Since(start); took != backgroundBudget {
+			t.Errorf("refreshBackground() ran %v on a hanging Plex, want the %v budget: the listener binds after it", took, backgroundBudget)
 		}
-	}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		if n := srv.ErrorCounts["sections_fetch"]; n != 1 {
+			t.Errorf("sections_fetch errors = %v, want 1: a Plex slow enough to spend the budget is a fault, not the caller going away", n)
+		}
+		if n := srv.ErrorCounts["activities_fetch"]; n != 0 {
+			t.Errorf("activities_fetch errors = %v, want 0: the read that took the first slot answered", n)
+		}
+		if srv.background.lastActivities.IsZero() {
+			t.Error("lastActivities = the zero time, want it stamped: the pass reached that read before the budget went")
+		}
+		for _, typ := range []metrics.ErrorType{metrics.ErrorUpdaterFetch, metrics.ErrorPrefsFetch} {
+			if n := srv.ErrorCounts[typ]; n != 0 {
+				t.Errorf("%s errors = %v, want 0: a read the pass never reached read nothing to fail", typ, n)
+			}
+		}
+		for name, at := range map[string]time.Time{
+			"lastUpdater": srv.background.lastUpdater,
+			"lastPrefs":   srv.background.lastPrefs,
+		} {
+			if !at.IsZero() {
+				t.Errorf("%s = %v, want the zero time: a read the pass never reached is due on the next one", name, at)
+			}
+		}
+	})
 }
 
 // A pass that cannot reach every due read delays the rest; it must not retire
@@ -1209,48 +1197,54 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 // the scan-schedule pair or moves prefs_fetch, which docs/monitoring.md tells
 // an operator to read first.
 func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *testing.T) {
+	saved := backgroundBudget
+	backgroundBudget = 300 * time.Millisecond
+	t.Cleanup(func() { backgroundBudget = saved })
 	// How many of its own cadences each 15-minute read stands past due while
 	// the short reads stand one past. Below two, an order counted in whole
 	// cadences ties the pair with them and the table order decides.
 	for _, overdue := range []float64{3, 1.9} {
 		t.Run(fmt.Sprintf("%.1f cadences past due", overdue), func(t *testing.T) {
-			savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
-			backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
-			t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
-			fp := newFakePlex(t)
-			fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-			srv := newWalkServer(t, fp, movies)
-			srv.Pace = pacer.New(time.Millisecond)
-			fp.Hang("GET /library/sections")
-			const passes = 3
-			before := time.Now()
-			for range passes {
-				// A Plex answering the two short-cadence reads slower than
-				// their own cadence: every pass finds both due again.
-				now := time.Now()
+			synctest.Test(t, func(t *testing.T) {
+				fp := newFakePlex(t)
+				fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
+				srv := newWalkServer(t, fp, movies)
+				srv.Pace = pacer.New(time.Millisecond)
+				fp.Hang("GET /library/sections")
+				const passes = 3
+				before := time.Now()
+				for pass := range passes {
+					// A Plex answering the two short-cadence reads slower than
+					// their own cadence: every pass finds both due again.
+					now := time.Now()
+					srv.mu.Lock()
+					srv.background.lastSections = now.Add(-sectionsInterval)
+					srv.background.lastActivities = now.Add(-activitiesInterval)
+					if srv.background.lastUpdater.IsZero() {
+						srv.background.lastUpdater = now.Add(-time.Duration(overdue * float64(updaterInterval)))
+						srv.background.lastPrefs = now.Add(-time.Duration(overdue * float64(prefsInterval)))
+					}
+					srv.mu.Unlock()
+					sent := len(fp.Requests())
+					srv.refreshBackground(t.Context())
+					if !slices.Contains(fp.Requests()[sent:], "GET /library/sections") {
+						t.Fatalf("Setup: pass %d never reached the held sections read, so it had no order to choose", pass)
+					}
+					if took := time.Since(now); took != backgroundBudget {
+						t.Fatalf("Setup: pass %d took %v, want the held sections read to spend the %v budget", pass, took, backgroundBudget)
+					}
+				}
 				srv.mu.Lock()
-				srv.background.lastSections = now.Add(-sectionsInterval)
-				srv.background.lastActivities = now.Add(-activitiesInterval)
-				if srv.background.lastUpdater.IsZero() {
-					srv.background.lastUpdater = now.Add(-time.Duration(overdue * float64(updaterInterval)))
-					srv.background.lastPrefs = now.Add(-time.Duration(overdue * float64(prefsInterval)))
+				defer srv.mu.Unlock()
+				for name, at := range map[string]time.Time{
+					"lastUpdater": srv.background.lastUpdater,
+					"lastPrefs":   srv.background.lastPrefs,
+				} {
+					if at.Before(before) {
+						t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
+					}
 				}
-				srv.mu.Unlock()
-				srv.refreshBackground(t.Context())
-			}
-			srv.mu.Lock()
-			defer srv.mu.Unlock()
-			if n := srv.ErrorCounts["sections_fetch"]; n == 0 {
-				t.Fatal("sections_fetch errors = 0: the hanging read never spent the budget, so no pass had to choose an order")
-			}
-			for name, at := range map[string]time.Time{
-				"lastUpdater": srv.background.lastUpdater,
-				"lastPrefs":   srv.background.lastPrefs,
-			} {
-				if !at.After(before) {
-					t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
-				}
-			}
+			})
 		})
 	}
 }
@@ -1260,35 +1254,43 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 // hanging short read spends cuts them, and the contract is that the pass
 // after reaches both.
 func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *testing.T) {
-	savedBudget, savedDeadline := backgroundBudget, backgroundDeadline
-	backgroundBudget, backgroundDeadline = 300*time.Millisecond, 2*time.Second
-	t.Cleanup(func() { backgroundBudget, backgroundDeadline = savedBudget, savedDeadline })
-	fp := newFakePlex(t)
-	fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-	srv := newWalkServer(t, fp, movies)
-	srv.Pace = pacer.New(time.Millisecond)
-	fp.Hang("GET /library/sections")
-	before := time.Now()
-	srv.refreshBackground(t.Context())
-	srv.mu.Lock()
-	updater, prefs := srv.background.lastUpdater, srv.background.lastPrefs
-	srv.mu.Unlock()
-	for name, at := range map[string]time.Time{"lastUpdater": updater, "lastPrefs": prefs} {
-		if !at.IsZero() {
-			t.Fatalf("%s = %v after the startup pass, want the zero time: /library/sections hangs, so the pass spends its budget before either read", name, at)
+	saved := backgroundBudget
+	backgroundBudget = 300 * time.Millisecond
+	t.Cleanup(func() { backgroundBudget = saved })
+	synctest.Test(t, func(t *testing.T) {
+		fp := newFakePlex(t)
+		fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
+		srv := newWalkServer(t, fp, movies)
+		srv.Pace = pacer.New(time.Millisecond)
+		fp.Hang("GET /library/sections")
+		start := time.Now()
+		srv.refreshBackground(t.Context())
+		if !requested(fp, "GET", "/library/sections") {
+			t.Fatal("Setup: the startup pass never reached the held sections read, so the budget cut nothing")
 		}
-	}
-	srv.refreshBackground(t.Context())
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-	for name, at := range map[string]time.Time{
-		"lastUpdater": srv.background.lastUpdater,
-		"lastPrefs":   srv.background.lastPrefs,
-	} {
-		if !at.After(before) {
-			t.Errorf("%s = %v, unstamped after the second pass: a read the startup budget cuts is delayed one pass, not retired", name, at)
+		if took := time.Since(start); took != backgroundBudget {
+			t.Fatalf("Setup: the startup pass took %v, want the held sections read to spend the %v budget", took, backgroundBudget)
 		}
-	}
+		srv.mu.Lock()
+		updater, prefs := srv.background.lastUpdater, srv.background.lastPrefs
+		srv.mu.Unlock()
+		for name, at := range map[string]time.Time{"lastUpdater": updater, "lastPrefs": prefs} {
+			if !at.IsZero() {
+				t.Fatalf("%s = %v after the startup pass, want the zero time: /library/sections hangs, so the pass spends its budget before either read", name, at)
+			}
+		}
+		srv.refreshBackground(t.Context())
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		for name, at := range map[string]time.Time{
+			"lastUpdater": srv.background.lastUpdater,
+			"lastPrefs":   srv.background.lastPrefs,
+		} {
+			if at.IsZero() {
+				t.Errorf("%s = the zero time after the second pass: a read the startup budget cuts is delayed one pass, not retired", name)
+			}
+		}
+	})
 }
 
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
