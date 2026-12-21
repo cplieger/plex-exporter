@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/library"
@@ -615,10 +616,14 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 					keyUsable: true,
 				}}
 
+				start := time.Now()
 				srv.fetchSessionMedia(ctx, work)
 
 				if !tc.callerEnded && !slices.Contains(fp.Requests(), "GET /library/metadata/700") {
 					t.Fatal("Setup: the metadata read never reached Plex, so the deadline cut nothing")
+				}
+				if took := time.Since(start); !tc.callerEnded && took != sessionFetchDeadline {
+					t.Errorf("the held metadata read ended after %v, want the poll's %v deadline", took, sessionFetchDeadline)
 				}
 				srv.mu.Lock()
 				defer srv.mu.Unlock()
@@ -650,12 +655,16 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 		}
 		hangUntil(t, fp, context.DeadlineExceeded, held...)
 
+		start := time.Now()
 		srv.fetchSessionMedia(t.Context(), work)
 
 		for _, key := range keys {
 			if !slices.Contains(fp.Requests(), "GET /library/metadata/"+key) {
 				t.Fatalf("Setup: the metadata read of %s never reached Plex, so the deadline cut fewer than three reads", key)
 			}
+		}
+		if took := time.Since(start); took != sessionFetchDeadline {
+			t.Errorf("the held metadata reads ended after %v, want the poll's %v deadline", took, sessionFetchDeadline)
 		}
 		srv.mu.Lock()
 		defer srv.mu.Unlock()

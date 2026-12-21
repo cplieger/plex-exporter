@@ -51,17 +51,19 @@ func (fp *fakePlex) RoundTrip(r *http.Request) (*http.Response, error) {
 	return step(r, fp.Transport())
 }
 
-// hangUntil holds each "METHOD path" key until its request's context ends
-// and fails the test for a held round trip that ends on anything but want: a
-// fast refusal counts the same error as a read a deadline or budget cut.
+// hangUntil holds each key until its request's context ends and fails the
+// test for a held round trip that ends on anything but want: a fast refusal
+// counts the same error as a read a deadline or budget cut.
 func hangUntil(t *testing.T, fp *fakePlex, want error, keys ...string) {
 	for _, key := range keys {
 		fp.Hang(key)
 	}
 	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 		resp, err := next.RoundTrip(r)
-		if slices.Contains(keys, r.Method+" "+r.URL.Path) && !errors.Is(err, want) {
-			t.Errorf("%s %s ended with %v, want %v", r.Method, r.URL.Path, err, want)
+		line := r.Method + " " + r.URL.RequestURI()
+		held := slices.Contains(keys, line) || slices.Contains(keys, r.Method+" "+r.URL.EscapedPath()+"?*")
+		if held && !errors.Is(err, want) {
+			t.Errorf("%s ended with %v, want %v", line, err, want)
 		}
 		return resp, err
 	})

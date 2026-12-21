@@ -198,11 +198,19 @@ func TestMetricsDoc_fetch_row_lists_every_fetch(t *testing.T) {
 var (
 	howItWorksRefresh = regexp.MustCompile(`A refresh cycle has (\d+) seconds for the reads that can fail it and (\d+) seconds for the background pass that follows them, (\d+) seconds in all`)
 	howItWorksPoll    = regexp.MustCompile(`A session poll has (\d+) seconds for the session list and (\d+) seconds for the stream metadata read after it, (\d+) seconds in all`)
-	howItWorksReads   = regexp.MustCompile(`reads (\w+) background endpoints inside that 5-second refresh, whenever each is due\. Each read has its own 10-second limit, and the background pass as a whole has (\d+) seconds`)
+	howItWorksReads   = regexp.MustCompile(`reads (\w+) background endpoints inside that 5-second refresh, whenever each is due\. Each read has its own (\d+)-second limit, and the background pass as a whole has (\d+) seconds`)
+	howItWorksTurn    = regexp.MustCompile(`A refresh read waits for its turn inside its (\d+)-second limit\.`)
 )
 
-// wholeSeconds writes d the way docs/how-it-works.md states a bound.
-func wholeSeconds(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) }
+// wholeSeconds writes d the way docs/how-it-works.md states a bound; a d
+// that is not whole seconds is written as d.String(), which no stated figure
+// matches.
+func wholeSeconds(d time.Duration) string {
+	if d%time.Second != 0 {
+		return d.String()
+	}
+	return strconv.Itoa(int(d.Seconds()))
+}
 
 // docs/how-it-works.md is where an operator reads how long a refresh and a
 // poll may take and how many endpoints a background pass covers, and every
@@ -212,6 +220,7 @@ func TestHowItWorksDoc_bounds_and_counts_match_the_server_values(t *testing.T) {
 	refresh := docFields(t, "docs/how-it-works.md", howItWorksRefresh)
 	poll := docFields(t, "docs/how-it-works.md", howItWorksPoll)
 	reads := docFields(t, "docs/how-it-works.md", howItWorksReads)
+	turn := docField(t, "docs/how-it-works.md", howItWorksTurn)
 	if n := server.BackgroundReadCount(); n >= len(countWords) {
 		t.Fatalf("Setup: %d background reads is past countWords; extend it", n)
 	}
@@ -223,7 +232,9 @@ func TestHowItWorksDoc_bounds_and_counts_match_the_server_values(t *testing.T) {
 		{"the metadata fan-out after it", poll[1], wholeSeconds(server.SessionPollBudget() / 2)},
 		{"a whole session poll", poll[2], wholeSeconds(server.SessionPollBudget())},
 		{"the number of background endpoints", reads[0], strings.ToLower(countWords[server.BackgroundReadCount()])},
-		{"the background pass budget", reads[1], wholeSeconds(server.BackgroundBudget())},
+		{"each background read's own limit", reads[1], wholeSeconds(server.BackgroundDeadline())},
+		{"the limit a refresh read waits for its turn in", turn, wholeSeconds(server.BackgroundDeadline())},
+		{"the background pass budget", reads[2], wholeSeconds(server.BackgroundBudget())},
 	} {
 		if c.got != c.want {
 			t.Errorf("docs/how-it-works.md states %s as %q, the code keeps %q", c.what, c.got, c.want)

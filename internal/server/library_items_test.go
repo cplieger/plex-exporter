@@ -170,6 +170,7 @@ func TestRefresh_a_refused_library_id_counts_one_library_items_error(t *testing.
 	fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
 	fp.SetItems("1", stock("movie", 1, 150)...)
 	srv := New(fp.client(t))
+	srv.Pace = nil
 
 	if err := srv.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh() error: %v", err)
@@ -297,7 +298,7 @@ func TestRefreshLibraryItems_a_spent_deadline_skips_one_read_per_library(t *test
 	synctest.Test(t, func(t *testing.T) {
 		tracks := countRoute("1", 10)
 		fp := newFakePlex(t)
-		fp.Hang(tracks)
+		hangUntil(t, fp, context.DeadlineExceeded, tracks)
 		srv := New(fp.client(t))
 		srv.Libraries = []library.Library{
 			{ID: "1", Name: "Music", Type: library.TypeArtist},

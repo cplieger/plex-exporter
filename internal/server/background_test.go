@@ -359,7 +359,7 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 				fp := newBackgroundPlex(t, "")
 				fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
 				if hang {
-					fp.Hang("GET /activities")
+					hangUntil(t, fp, context.DeadlineExceeded, "GET /activities")
 				} else {
 					fp.Answer("GET /activities", unmarked404)
 				}
@@ -1035,23 +1035,24 @@ var backgroundErrorTypes = map[string]metrics.ErrorType{
 // also checked as a set, so a type absent from the table below, or one new to
 // it, fails here.
 func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *testing.T) {
-	saved := refreshBudget
-	refreshBudget = 300 * time.Millisecond
-	t.Cleanup(func() { refreshBudget = saved })
 	synctest.Test(t, func(t *testing.T) {
 		// Markerless, so each background read reads the operator fault it
 		// records and not the unserved route it degrades on.
 		fp := newBackgroundPlex(t, "", optionalRoutes...)
 		// Held until the budget's end cancels it, so every background read
 		// runs after the budget is spent.
-		fp.Hang(resourcesRoute)
+		hangUntil(t, fp, context.DeadlineExceeded, resourcesRoute)
 		srv := New(fp.client(t))
 		srv.Pace = nil
+		start := time.Now()
 		if err := srv.Refresh(t.Context()); err != nil {
 			t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 		}
 		if !requested(fp, "GET", "/statistics/resources") {
 			t.Fatal("Setup: Refresh never read /statistics/resources, so the budget was not spent on it")
+		}
+		if took := time.Since(start); took != refreshBudget {
+			t.Fatalf("Setup: Refresh took %v, want the held resources read to spend the %v budget", took, refreshBudget)
 		}
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
@@ -1087,22 +1088,23 @@ func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *tes
 // type outside backgroundErrorTypes may be recorded, so a classifying read
 // added under the budget needs no row here.
 func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *testing.T) {
-	saved := refreshBudget
-	refreshBudget = 300 * time.Millisecond
-	t.Cleanup(func() { refreshBudget = saved })
 	synctest.Test(t, func(t *testing.T) {
 		fp := newBackgroundPlex(t, `{"title":"Movies","id":"1","type":"movie"}`, optionalRoutes...)
 		// Held until the budget's end cancels it: the item-count read shares
 		// the budget with Refresh.
 		count := countRoute("1", 0)
-		fp.Hang(count)
+		hangUntil(t, fp, context.DeadlineExceeded, count)
 		srv := New(fp.client(t))
 		srv.Pace = nil
+		start := time.Now()
 		if err := srv.Refresh(t.Context()); err != nil {
 			t.Fatalf("Setup: Refresh() error = %v, want nil: the %v budget has to outlast the providers and identity reads", err, refreshBudget)
 		}
 		if !slices.Contains(fp.Requests(), count) {
 			t.Fatalf("Setup: Refresh never sent the Movies item count %q, so the budget did not end during it", count)
+		}
+		if took := time.Since(start); took != refreshBudget {
+			t.Fatalf("Setup: Refresh took %v, want the held item count to spend the %v budget", took, refreshBudget)
 		}
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
@@ -1211,8 +1213,8 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 				const passes = 3
 				before := time.Now()
 				for pass := range passes {
-					// A Plex answering the two short-cadence reads slower than
-					// their own cadence: every pass finds both due again.
+					// Both short reads are due again on every pass, so the
+					// overdue 15-minute reads have to win their turn by order.
 					now := time.Now()
 					srv.mu.Lock()
 					srv.background.lastSections = now.Add(-sectionsInterval)
@@ -1303,31 +1305,39 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 	})
 }
 
+// The cadences are the ones docs/how-it-works.md states.
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		fp := newFakePlex(t)
-		fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-		srv := newWalkServer(t, fp, movies)
-		fp.SetSections(twoSections...)
-		reads := func(lines []string) int {
-			n := 0
-			for _, line := range lines {
-				if line == "GET /library/sections" {
-					n++
+	for _, tc := range []struct {
+		name, line string
+		every      time.Duration
+	}{
+		{"activities", "GET /activities", 30 * time.Second},
+		{"sections", "GET /library/sections", time.Minute},
+		{"updater", "GET /updater/status", 15 * time.Minute},
+		{"prefs", "GET /:/prefs", 15 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fp := newFakePlex(t)
+				fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
+				srv := newWalkServer(t, fp, movies)
+				srv.refreshBackground(t.Context())
+				if n := reads(fp, tc.line); n != 1 {
+					t.Fatalf("Setup: the first pass made %d %q reads, want one", n, tc.line)
 				}
-			}
-			return n
-		}
-		srv.refreshBackground(t.Context())
-		sent := len(fp.Requests())
-		if n := reads(fp.Requests()); n != 1 {
-			t.Fatalf("Setup: the first pass read /library/sections %d times, want once", n)
-		}
-		srv.refreshBackground(t.Context())
-		if n := reads(fp.Requests()[sent:]); n != 0 {
-			t.Errorf("the second pass read /library/sections %d times, want none inside %v", n, sectionsInterval)
-		}
-	})
+				time.Sleep(tc.every - time.Nanosecond)
+				srv.refreshBackground(t.Context())
+				if n := reads(fp, tc.line); n != 1 {
+					t.Errorf("a pass inside the %v cadence read %q again (%d reads), want it left for later", tc.every, tc.line, n)
+				}
+				time.Sleep(time.Nanosecond)
+				srv.refreshBackground(t.Context())
+				if n := reads(fp, tc.line); n != 2 {
+					t.Errorf("the pass at the %v cadence made %d %q reads in all, want 2", tc.every, n, tc.line)
+				}
+			})
+		})
+	}
 }
 
 // Server.Refresh owns which reads fail the call. main's operatorFixable reads

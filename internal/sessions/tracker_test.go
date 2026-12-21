@@ -92,34 +92,49 @@ func TestTrackerNilMeta(t *testing.T) {
 func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tracker := NewTracker()
-		tracker.mu.Lock()
-		tracker.Sessions["s1"] = Session{State: plexapi.PlayerStopped, LastUpdate: time.Now().Add(-sessionTimeout - time.Nanosecond)}
-		tracker.mu.Unlock()
-		pending := func() bool {
+		stale := func(id string) {
 			tracker.mu.Lock()
 			defer tracker.mu.Unlock()
-			_, ok := tracker.Sessions["s1"]
+			tracker.Sessions[id] = Session{State: plexapi.PlayerStopped, LastUpdate: time.Now().Add(-sessionTimeout - time.Nanosecond)}
+		}
+		pending := func(id string) bool {
+			tracker.mu.Lock()
+			defer tracker.mu.Unlock()
+			_, ok := tracker.Sessions[id]
 			return ok
 		}
 
+		stale("s1")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan struct{})
 		go func() { tracker.RunPruneLoop(ctx); close(done) }()
-		time.Sleep(pruneInterval - time.Nanosecond)
+		time.Sleep(time.Minute - time.Nanosecond)
 		synctest.Wait()
-		if !pending() {
-			t.Fatal("RunPruneLoop pruned before its first tick")
+		if !pending("s1") {
+			t.Fatal("RunPruneLoop pruned before its first one-minute tick")
 		}
 
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		if pending() {
+		if pending("s1") {
 			t.Error("a session stopped past sessionTimeout survived the first tick, want it pruned")
+		}
+
+		stale("s2")
+		time.Sleep(time.Minute - time.Nanosecond)
+		synctest.Wait()
+		if !pending("s2") {
+			t.Fatal("RunPruneLoop pruned between its one-minute ticks")
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if pending("s2") {
+			t.Error("a session stopped past sessionTimeout after the first tick survived the second, want it pruned on every tick")
 		}
 		select {
 		case <-done:
-			t.Fatal("RunPruneLoop returned after its first tick, want it running until cancelled")
+			t.Fatal("RunPruneLoop returned after its ticks, want it running until cancelled")
 		default:
 		}
 
