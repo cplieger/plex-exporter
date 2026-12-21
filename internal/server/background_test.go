@@ -130,26 +130,24 @@ func TestRefreshSections_ended_context_records_no_error(t *testing.T) {
 }
 
 // A read still in flight when its own deadline fires is a failed read the
-// counter must show, so the guard above cannot be read as silencing a hanging
-// Plex: callerEnded reads the caller's context, which is live here, not the
-// paced one the read's deadline ended.
+// counter must show: the caller's context is still live.
 func TestBackgroundReads_own_deadline_records_an_error(t *testing.T) {
 	for _, tc := range []struct {
 		read  func(*Server, context.Context)
+		name  string
 		route string
 		typ   metrics.ErrorType
 	}{
-		{(*Server).refreshSections, "GET /library/sections", metrics.ErrorSectionsFetch},
-		{(*Server).refreshActivities, "GET /activities", metrics.ErrorActivitiesFetch},
-		{(*Server).refreshUpdater, "GET /updater/status", metrics.ErrorUpdaterFetch},
-		{(*Server).refreshPrefs, "GET /:/prefs", metrics.ErrorPrefsFetch},
+		{(*Server).refreshSections, "sections", "GET /library/sections", metrics.ErrorSectionsFetch},
+		{(*Server).refreshActivities, "activities", "GET /activities", metrics.ErrorActivitiesFetch},
+		{(*Server).refreshUpdater, "updater", "GET /updater/status", metrics.ErrorUpdaterFetch},
+		{(*Server).refreshPrefs, "prefs", "GET /:/prefs", metrics.ErrorPrefsFetch},
 	} {
-		t.Run(tc.route, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fp := newFakePlex(t)
 				srv := newWalkServer(t, fp, movies)
-				fp.Hang(tc.route)
-				endOnDeadline(t, fp)
+				hangUntil(t, fp, context.DeadlineExceeded, tc.route)
 				start := time.Now()
 				tc.read(srv, t.Context())
 				method, path, _ := strings.Cut(tc.route, " ")
@@ -1153,7 +1151,7 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 		fp.Answer("GET /activities", plextest.Answer{Body: `{"MediaContainer":{}}`})
 		srv := newWalkServer(t, fp, movies)
 		srv.Pace = pacer.New(pacer.DefaultInterval)
-		fp.Hang("GET /library/sections")
+		hangUntil(t, fp, errBackgroundBudget, "GET /library/sections")
 		start := time.Now()
 		srv.refreshBackground(t.Context())
 		if !requested(fp, "GET", "/library/sections") {
@@ -1210,7 +1208,7 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 				fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
 				srv := newWalkServer(t, fp, movies)
 				srv.Pace = pacer.New(time.Millisecond)
-				fp.Hang("GET /library/sections")
+				hangUntil(t, fp, errBackgroundBudget, "GET /library/sections")
 				const passes = 3
 				before := time.Now()
 				for pass := range passes {
@@ -1236,12 +1234,15 @@ func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *
 				}
 				srv.mu.Lock()
 				defer srv.mu.Unlock()
-				for name, at := range map[string]time.Time{
-					"lastUpdater": srv.background.lastUpdater,
-					"lastPrefs":   srv.background.lastPrefs,
+				for _, r := range []struct {
+					at   time.Time
+					path string
+				}{
+					{srv.background.lastUpdater, "/updater/status"},
+					{srv.background.lastPrefs, "/:/prefs"},
 				} {
-					if at.Before(before) {
-						t.Errorf("%s = %v, unstamped after %d passes: a read the budget cuts is delayed, not retired", name, at, passes)
+					if !requested(fp, "GET", r.path) || r.at.Before(before) {
+						t.Errorf("%s unread after %d passes (stamped %v): a read the budget cuts is delayed, not retired", r.path, passes, r.at)
 					}
 				}
 			})
@@ -1262,7 +1263,7 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 		fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
 		srv := newWalkServer(t, fp, movies)
 		srv.Pace = pacer.New(time.Millisecond)
-		fp.Hang("GET /library/sections")
+		hangUntil(t, fp, errBackgroundBudget, "GET /library/sections")
 		start := time.Now()
 		srv.refreshBackground(t.Context())
 		if !requested(fp, "GET", "/library/sections") {
@@ -1279,36 +1280,40 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 				t.Fatalf("%s = %v after the startup pass, want the zero time: /library/sections hangs, so the pass spends its budget before either read", name, at)
 			}
 		}
+		sent := len(fp.Requests())
 		srv.refreshBackground(t.Context())
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
-		for name, at := range map[string]time.Time{
-			"lastUpdater": srv.background.lastUpdater,
-			"lastPrefs":   srv.background.lastPrefs,
+		for _, r := range []struct {
+			at   time.Time
+			line string
+		}{
+			{srv.background.lastUpdater, "GET /updater/status"},
+			{srv.background.lastPrefs, "GET /:/prefs"},
 		} {
-			if at.IsZero() {
-				t.Errorf("%s = the zero time after the second pass: a read the startup budget cuts is delayed one pass, not retired", name)
+			if !slices.Contains(fp.Requests()[sent:], r.line) || r.at.IsZero() {
+				t.Errorf("the second pass left %q unread (stamped %v): a read the startup budget cuts is delayed one pass, not retired", r.line, r.at)
 			}
 		}
 	})
 }
 
 func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
-	fp := newFakePlex(t)
-	fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-	srv := newWalkServer(t, fp, movies)
-	fp.SetSections(twoSections...)
-	srv.refreshBackground(t.Context())
-	srv.mu.Lock()
-	first := srv.background.lastSections
-	srv.mu.Unlock()
-	srv.refreshBackground(t.Context())
-	srv.mu.Lock()
-	again := srv.background.lastSections
-	srv.mu.Unlock()
-	if first.IsZero() || !again.Equal(first) {
-		t.Errorf("sections read at %v then %v, want one read inside %v", first, again, sectionsInterval)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		fp := newFakePlex(t)
+		fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
+		srv := newWalkServer(t, fp, movies)
+		fp.SetSections(twoSections...)
+		srv.refreshBackground(t.Context())
+		sent := len(fp.Requests())
+		if !slices.Contains(fp.Requests(), "GET /library/sections") {
+			t.Fatal("Setup: the first pass never read /library/sections")
+		}
+		srv.refreshBackground(t.Context())
+		if slices.Contains(fp.Requests()[sent:], "GET /library/sections") {
+			t.Errorf("the second pass read /library/sections again, want one read inside %v", sectionsInterval)
+		}
+	})
 }
 
 // Server.Refresh owns which reads fail the call. main's operatorFixable reads

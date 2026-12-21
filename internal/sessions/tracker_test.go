@@ -89,8 +89,6 @@ func TestTrackerNilMeta(t *testing.T) {
 	}
 }
 
-// The loop is parked in its select before each step, so its ticker is the
-// only thing that prunes and cancel() the only thing that ends it.
 func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tracker := NewTracker()
@@ -108,20 +106,21 @@ func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
 		defer cancel()
 		done := make(chan struct{})
 		go func() { tracker.RunPruneLoop(ctx); close(done) }()
+		time.Sleep(pruneInterval - time.Nanosecond)
 		synctest.Wait()
-		select {
-		case <-done:
-			t.Fatal("RunPruneLoop returned before its context was cancelled")
-		default:
-		}
 		if !pending() {
 			t.Fatal("RunPruneLoop pruned before its first tick")
 		}
 
-		time.Sleep(pruneInterval)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		if pending() {
 			t.Error("a session stopped past sessionTimeout survived the first tick, want it pruned")
+		}
+		select {
+		case <-done:
+			t.Fatal("RunPruneLoop returned after its first tick, want it running until cancelled")
+		default:
 		}
 
 		cancel()

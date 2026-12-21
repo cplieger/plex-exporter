@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,13 +51,17 @@ func (fp *fakePlex) RoundTrip(r *http.Request) (*http.Response, error) {
 	return step(r, fp.Transport())
 }
 
-// endOnDeadline fails the test for a round trip that ends on anything but a
-// spent deadline, so a read Plex refused cannot pass as one the deadline cut.
-func endOnDeadline(t *testing.T, fp *fakePlex) {
+// hangUntil holds each "METHOD path" key until its request's context ends,
+// and fails the test for a held round trip that ends on anything but want,
+// so a read Plex refused cannot pass as one a deadline or budget cut.
+func hangUntil(t *testing.T, fp *fakePlex, want error, keys ...string) {
+	for _, key := range keys {
+		fp.Hang(key)
+	}
 	fp.setStep(func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 		resp, err := next.RoundTrip(r)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("%s %s ended with %v, want a spent deadline", r.Method, r.URL.Path, err)
+		if slices.Contains(keys, r.Method+" "+r.URL.Path) && !errors.Is(err, want) {
+			t.Errorf("%s %s ended with %v, want %v", r.Method, r.URL.Path, err, want)
 		}
 		return resp, err
 	})

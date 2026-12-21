@@ -601,8 +601,7 @@ func TestFetchSessionMedia_records_its_own_deadline_and_not_the_caller_leaving(t
 			synctest.Test(t, func(t *testing.T) {
 				fp := filmPlex(t, "700")
 				if !tc.callerEnded {
-					fp.Hang("GET /library/metadata/700")
-					endOnDeadline(t, fp)
+					hangUntil(t, fp, context.DeadlineExceeded, "GET /library/metadata/700")
 				}
 				srv := New(fp.client(t))
 				ctx, cancel := context.WithCancel(t.Context())
@@ -638,17 +637,18 @@ func TestFetchSessionMedia_a_spent_deadline_counts_once_for_the_pass(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		keys := []string{"700", "701", "702"}
 		fp := filmPlex(t, keys...)
-		endOnDeadline(t, fp)
 		srv := New(fp.client(t))
+		var held []string
 		var work []sessionWork
 		for _, key := range keys {
-			fp.Hang("GET /library/metadata/" + key)
+			held = append(held, "GET /library/metadata/"+key)
 			work = append(work, sessionWork{
 				sess:      &plexapi.Item{SessionKey: "s" + key, RatingKey: key},
 				state:     plexapi.PlayerPlaying,
 				keyUsable: true,
 			})
 		}
+		hangUntil(t, fp, context.DeadlineExceeded, held...)
 
 		srv.fetchSessionMedia(t.Context(), work)
 
