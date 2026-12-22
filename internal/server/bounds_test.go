@@ -33,6 +33,7 @@ func TestTimingBounds(t *testing.T) {
 		{name: "background budget", d: 30 * time.Second, check: boundBackgroundBudget},
 		{name: "background read deadline, slot inside it", d: 10 * time.Second, check: boundBackgroundDeadline(4 * time.Second)},
 		{name: "background read deadline, slot past it", d: 10 * time.Second, check: boundBackgroundDeadline(15 * time.Second)},
+		{name: "pacing between background requests", d: 500 * time.Millisecond, check: boundPacing},
 		{name: "sections cadence, answered", d: time.Minute, check: cadence("GET /library/sections", plextest.Answer{}, "")},
 		{name: "sections cadence, failed", d: time.Minute, check: cadence("GET /library/sections", failed, metrics.ErrorSectionsFetch)},
 		{name: "sections cadence, unserved", d: time.Minute, check: cadence("GET /library/sections", notServed, metrics.ErrorSectionsFetch)},
@@ -277,6 +278,24 @@ func boundBackgroundDeadline(slot time.Duration) func(*testing.T, time.Duration)
 	}
 }
 
+// boundPacing: the pacer New installs starts each read of a background pass
+// d after the read before it.
+func boundPacing(t *testing.T, d time.Duration) {
+	fp := answeredPlex(t)
+	arrivals := slowly(fp, 0, "/activities", "/library/sections", "/updater/status", "/:/prefs")
+	srv := New(fp.client(t))
+	srv.refreshBackground(t.Context())
+	at := arrivals()
+	if len(at) != 4 {
+		t.Fatalf("Setup: the pass sent %d background requests, want 4", len(at))
+	}
+	for i := 1; i < len(at); i++ {
+		if gap := at[i].Sub(at[i-1]); gap != d {
+			t.Errorf("background request %d started %v after the one before, want %v", i+1, gap, d)
+		}
+	}
+}
+
 // cadence checks the background read of line is due exactly d after its
 // first read ended, on answer (the zero Answer is a clean answer). The read
 // takes 2 s; recorded is the error type the answer records, empty for none.
@@ -479,9 +498,9 @@ func boundMetadataAfterList(t *testing.T, d time.Duration) {
 	}
 }
 
-// boundMetadataShared: five reads answer 20 s in and the sixth, which waits
-// for a free slot until then, hangs, so a deadline per read would let it run
-// 20 s longer.
+// boundMetadataShared: four reads, the worker limit, answer 20 s in; then the
+// fifth takes 20 s and the sixth hangs, so a deadline per read would end the
+// reads at 50 s.
 func boundMetadataShared(t *testing.T, d time.Duration) {
 	keys := []string{"700", "701", "702", "703", "704", "705"}
 	fp := filmPlex(t, keys...)
