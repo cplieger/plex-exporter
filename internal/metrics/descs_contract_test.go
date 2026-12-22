@@ -14,8 +14,9 @@ import (
 const familiesGolden = "testdata/families.golden"
 
 // Every family keeps the name, type, HELP and label names it was released
-// with. A changed or removed line breaks the queries, dashboards and rules
-// built on it, so it is a breaking release; an added line is a new family.
+// with. A changed or removed name, type or label set breaks the queries,
+// dashboards and rules built on it, so it is a breaking release; a changed
+// HELP is a description change, and an added line is a new family.
 // Regenerate with UPDATE_GOLDEN=1 go test ./internal/metrics/ -run TestAllDescs_keep_their_released_contract
 func TestAllDescs_keep_their_released_contract(t *testing.T) {
 	var b strings.Builder
@@ -33,7 +34,7 @@ func TestAllDescs_keep_their_released_contract(t *testing.T) {
 		t.Fatalf("read %s: %v; regenerate with UPDATE_GOLDEN=1 go test ./internal/metrics/ -run TestAllDescs_keep_their_released_contract", familiesGolden, err)
 	}
 	if !bytes.Equal([]byte(b.String()), want) {
-		t.Errorf("AllDescs differ from %s; a changed or removed family is a breaking release, an added one a new family. Regenerate with UPDATE_GOLDEN=1 go test ./internal/metrics/ -run TestAllDescs_keep_their_released_contract\ngot:\n%s", familiesGolden, b.String())
+		t.Errorf("AllDescs differ from %s; a changed or removed name, type or label set is a breaking release, a changed HELP a description change, an added family a new one. Regenerate with UPDATE_GOLDEN=1 go test ./internal/metrics/ -run TestAllDescs_keep_their_released_contract\ngot:\n%s", familiesGolden, b.String())
 	}
 }
 

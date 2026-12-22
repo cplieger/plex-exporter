@@ -39,7 +39,7 @@ plex_library_walk_skipped_libraries	gauge	server,server_id	Libraries past the li
 plex_library_walk_complete	gauge	server,server_id	1 when the last pass read every library it covers and none was skipped
 plex_library_watch_age_complete	gauge	server,server_id	1 when every read library's watch-age figures come from current watch history with no unmatched rows
 plex_history_read_status	gauge	server,server_id,status	1 for the outcome of the last full watch-history read
-plex_history_last_success_timestamp_seconds	gauge	server,server_id	When the exporter last read watch history successfully, as a Unix time
+plex_history_last_success_timestamp_seconds	gauge	server,server_id	When a watch-history read last renewed freshness, as a Unix time
 plex_history_unmatched_rows	gauge	server,server_id	Watch-history rows with a non-numeric item key, or an item key but no play time, since the last full read, counted up to 250,000
 plex_history_deleted_item_rows	gauge	server,server_id	Watch-history rows for items no longer in Plex since the last full read, counted up to 250,000
 plex_server_activity_progress_ratio	gauge	server,server_id,activity_type,library_type,library_id	Progress of running Plex background work (0-1, -1 when Plex reports no estimate)
