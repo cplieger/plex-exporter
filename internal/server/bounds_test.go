@@ -278,8 +278,6 @@ func boundBackgroundDeadline(slot time.Duration) func(*testing.T, time.Duration)
 	}
 }
 
-// boundPacing: the pacer New installs starts each read of a background pass
-// d after the read before it.
 func boundPacing(t *testing.T, d time.Duration) {
 	fp := answeredPlex(t)
 	arrivals := slowly(fp, 0, "/activities", "/library/sections", "/updater/status", "/:/prefs")
@@ -498,9 +496,9 @@ func boundMetadataAfterList(t *testing.T, d time.Duration) {
 	}
 }
 
-// boundMetadataShared: four reads, the worker limit, answer 20 s in; then the
-// fifth takes 20 s and the sixth hangs, so a deadline per read would end the
-// reads at 50 s.
+// boundMetadataShared: four reads, the worker limit, answer 20 s in; the
+// hanging sixth gets its worker then, so a fresh deadline per read would let
+// it run to 50 s.
 func boundMetadataShared(t *testing.T, d time.Duration) {
 	keys := []string{"700", "701", "702", "703", "704", "705"}
 	fp := filmPlex(t, keys...)

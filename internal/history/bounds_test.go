@@ -131,7 +131,6 @@ func boundIncrements(t *testing.T, d time.Duration) {
 	stop()
 }
 
-// boundIncrementOverlap: an increment reads from d before the newest play held.
 func boundIncrementOverlap(t *testing.T, d time.Duration) {
 	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
 	s := newStore(src)
