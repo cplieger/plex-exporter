@@ -23,7 +23,7 @@ import (
 // answer did not name the offset asked for. A set end ends every walk.
 // failPage >= 0 makes that page an error; calls counts walks.
 type fakeSource struct {
-	end           error
+	end           error // nil: a counted end where no row is selected, else StopEndUnconfirmed
 	rows          []plexapi.HistoryEntry
 	since         []int64
 	starts        []int

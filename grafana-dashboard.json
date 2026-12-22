@@ -6988,7 +6988,7 @@
         "spec": {
           "id": 156,
           "title": "Watch history stale",
-          "description": "Shows only when plex-exporter, which reads new plays from Plex every 5 minutes, has not managed a read for 30 minutes, with how long ago the last one worked. It turns red at an hour, when the never-played and last-played figures on Storage cleanup are hidden until a read succeeds. Never read means no watch-history read has worked since the exporter started, and the exporter log names the error. No alert rule covers this.",
+          "description": "Shows only when plex-exporter, which reads new plays from Plex every 5 minutes, has had no read that renews watch history for 30 minutes, with how long ago the last one did. A failed read renews nothing, and neither does an empty reply Plex sends without a count. It turns red at an hour, when the never-played and last-played figures on Storage cleanup are hidden until a read renews them. Never read means no watch-history read has renewed them since the exporter started; when reads fail, the exporter log names the error. No alert rule covers this.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

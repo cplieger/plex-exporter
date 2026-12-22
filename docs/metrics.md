@@ -72,7 +72,7 @@ Server-level read state:
 | `plex_library_walk_complete` | Gauge | `server`, `server_id` | `1` when the last pass read every library and none was skipped |
 | `plex_library_watch_age_complete` | Gauge | `server`, `server_id` | `1` when the watch figures of every read library come from current watch history with no unmatched rows |
 | `plex_history_read_status` | Gauge | `server`, `server_id`, `status` | `1` for the outcome of the last full watch-history read: `complete`, `unconfirmed`, `over_limit` or `failed` |
-| `plex_history_last_success_timestamp_seconds` | Gauge | `server`, `server_id` | When a watch-history read last renewed the watch figures: a full read Plex counted as complete, or a 5-minute read Plex counted or that returned plays |
+| `plex_history_last_success_timestamp_seconds` | Gauge | `server`, `server_id` | When a watch-history read last renewed freshness: a full read Plex counted as complete, a 5-minute read Plex counted, or a 5-minute read that returned plays and then ended without a count or at the row cap |
 | `plex_history_unmatched_rows` | Gauge | `server`, `server_id` | History rows with a non-numeric item key, or an item key but no play time, since the last full read, counted up to 250,000 |
 | `plex_history_deleted_item_rows` | Gauge | `server`, `server_id` | History rows for items no longer in Plex since the last full read, counted up to 250,000 |
 
@@ -84,7 +84,7 @@ The watch figures are the `last_watched` families and the last-played times. A l
 
 Plex keeps the plays of items you delete and sends them without an item. Those rows are counted in `plex_history_deleted_item_rows` and never hide the watch figures. A play of a deleted item does not count for a copy you add again later, because Plex gives that copy a new item.
 
-The exporter reads the whole history when it starts, then the plays since its last read every 5 minutes, and the last 30 days once a day for plays a client reported late. A failed read keeps the figures for up to an hour, and so does a 5-minute read that returns no plays and no count, because it cannot tell no new plays from a server that stopped counting: after an hour of such answers the watch figures are hidden. A failed full read is retried after 5 minutes, doubling to 6 hours.
+The exporter reads the whole history when it starts, then the plays since its last read every 5 minutes, and the last 30 days once a day for plays a client reported late. The watch figures stay current for an hour after the last read that renewed freshness. A failed read renews nothing, and neither does a 5-minute read that returns no plays and no count, because it cannot tell no new plays from a server that stopped counting: after an hour of either, the watch figures are hidden. A failed full read is retried after 5 minutes, doubling to 6 hours.
 
 ### Fixed limits
 

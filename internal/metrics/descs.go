@@ -257,7 +257,7 @@ var (
 	DescHistoryReadStatus = srvDesc("plex_history_read_status",
 		"1 for the outcome of the last full watch-history read", measure.UnitNone, "status")
 	DescHistoryLastSuccess = srvDesc("plex_history_last_success_timestamp_seconds",
-		"When the exporter last read watch history successfully, as a Unix time", measure.UnitSeconds)
+		"When a watch-history read last renewed freshness, as a Unix time", measure.UnitSeconds)
 	DescHistoryUnmatched = srvDesc("plex_history_unmatched_rows",
 		"Watch-history rows with a non-numeric item key, or an item key but no play time, since the last full read, counted up to 250,000", measure.UnitNone)
 	DescHistoryDeleted = srvDesc("plex_history_deleted_item_rows",

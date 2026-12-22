@@ -121,7 +121,7 @@ type View struct {
 }
 
 // View reports the state at now. Current means the status is StatusComplete
-// and some read succeeded within the last hour. Gen changes each time a full
+// and the last success is under an hour old. Gen changes each time a full
 // read ends, so equal Gen values bracket a span in which the watched map was
 // neither rebuilt nor discarded.
 func (s *Store) View() View {
@@ -303,16 +303,14 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 	return status
 }
 
-// Incremental reads plays since the cursor, with an overlap that re-reads
-// the last few minutes. A failure keeps the map, the cursor and any open
-// drain; reaching the page cap opens or extends a drain, so the next call
-// reads on from the row after the last one read. An unconfirmed end merges
-// its rows like a full end. Any row read into a complete map turns it
-// StatusUnconfirmed, whether the read then ends, fails or is capped; a
-// counted empty read of the whole history turns an empty unconfirmed map
-// StatusComplete. A read that ends counted or hands rows over renews the last
+// Incremental reads plays since the cursor less the overlap, or on from an
+// open drain. A failure keeps the map, the cursor and the drain; the page cap
+// opens or extends a drain. An unconfirmed end merges its rows like a full
+// end. Any row read turns a complete map StatusUnconfirmed, and a counted
+// empty read of the whole history turns an empty one StatusComplete. A
+// counted end, or rows before an unconfirmed end or the cap, renews the last
 // success; a rowless unconfirmed end, which a server that stopped counting
-// answers too, renews nothing.
+// also answers, renews nothing.
 func (s *Store) Incremental(ctx context.Context) error {
 	s.mu.Lock()
 	if s.watched == nil {
@@ -330,11 +328,7 @@ func (s *Store) Incremental(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
-	// Only a read of the whole history, from since 0 and offset 0, that
-	// Plex counted empty confirms an empty map; a later window says
-	// nothing about the plays before it.
-	if err == nil && since == 0 && start == 0 && s.status == StatusUnconfirmed &&
-		len(s.watched) == 0 && len(s.unmatched) == 0 && len(s.deleted) == 0 {
+	if err == nil && s.confirmsEmpty(since, start) {
 		s.status = StatusComplete
 	}
 	s.cursor = max(s.cursor, cursor)
@@ -347,6 +341,14 @@ func (s *Store) Incremental(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+// confirmsEmpty reports whether a counted empty read from since and start
+// confirms an empty unconfirmed map, with s.mu held: only a read of the whole
+// history does, since a later window says nothing about the plays before it.
+func (s *Store) confirmsEmpty(since int64, start int) bool {
+	return since == 0 && start == 0 && s.status == StatusUnconfirmed &&
+		len(s.watched) == 0 && len(s.unmatched) == 0 && len(s.deleted) == 0
 }
 
 // catchup re-reads the last 30 days for plays a client reported late. It
