@@ -146,4 +146,4 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 | Loki only | an uptime prober on `/healthz` | the same |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 
-**Probing from outside.** Check `GET http://<host>:9594/healthz`, with `<host>` listed in `ALLOWED_HOSTS`, and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. A Kubernetes readiness probe asks `/readyz` instead, as [Running on Kubernetes](kubernetes.md#probes) shows.
+**Probing from outside.** Check `GET http://<host>:9594/healthz`, with `<host>` listed in `ALLOWED_HOSTS`, and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. On Kubernetes, the readiness probe asks `/readyz` instead, and [Running on Kubernetes](kubernetes.md#probes) shows all three probes.
