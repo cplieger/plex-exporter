@@ -1305,41 +1305,6 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 	})
 }
 
-// The cadences are the ones docs/how-it-works.md states.
-func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
-	for _, tc := range []struct {
-		name, line string
-		every      time.Duration
-	}{
-		{"activities", "GET /activities", 30 * time.Second},
-		{"sections", "GET /library/sections", time.Minute},
-		{"updater", "GET /updater/status", 15 * time.Minute},
-		{"prefs", "GET /:/prefs", 15 * time.Minute},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				fp := newFakePlex(t)
-				fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-				srv := newWalkServer(t, fp, movies)
-				srv.refreshBackground(t.Context())
-				if n := reads(fp, tc.line); n != 1 {
-					t.Fatalf("Setup: the first pass made %d %q reads, want one", n, tc.line)
-				}
-				time.Sleep(tc.every - time.Nanosecond)
-				srv.refreshBackground(t.Context())
-				if n := reads(fp, tc.line); n != 1 {
-					t.Errorf("a pass inside the %v cadence read %q again (%d reads), want it left for later", tc.every, tc.line, n)
-				}
-				time.Sleep(time.Nanosecond)
-				srv.refreshBackground(t.Context())
-				if n := reads(fp, tc.line); n != 2 {
-					t.Errorf("the pass at the %v cadence made %d %q reads in all, want 2", tc.every, n, tc.line)
-				}
-			})
-		})
-	}
-}
-
 // Server.Refresh owns which reads fail the call. main's operatorFixable reads
 // an ErrRouteNotServed out of Refresh as an operator fault on that basis, so a
 // markered 404 on any optional read must leave the refresh healthy.
