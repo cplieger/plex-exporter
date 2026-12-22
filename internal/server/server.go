@@ -103,8 +103,6 @@ func (s *Server) recordErrorLocked(typ metrics.ErrorType) {
 // it on every 5s tick like identity/resources/bandwidth bought nothing.
 const providersRefreshInterval = time.Minute
 
-// refreshBudget bounds Refresh's own reads; the background pass after them
-// keeps backgroundBudget.
 const refreshBudget = 45 * time.Second
 
 // Refresh polls Plex for server identity, library list, host resources and

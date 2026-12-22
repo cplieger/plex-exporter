@@ -705,7 +705,14 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 					hangUntil(t, fp, want, "GET "+tc.slowPath+"?*")
 				}
 				srv := New(fp.client(t))
+				srv.Name, srv.ID = "srv", "mid"
 				srv.ResourcesRead, srv.BandwidthRead, srv.HostCPU, srv.HostMem = true, true, 0.5, 0.5
+				gauges := []*metrics.Desc{metrics.DescHostCPU, metrics.DescHostMem, metrics.DescTransmitBytes}
+				for _, d := range gauges {
+					if got := series(t, srv, d); len(got) != 1 {
+						t.Fatalf("Setup: %s = %v before the reads, want one series", d.Name, got)
+					}
+				}
 
 				ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 				defer cancel()
@@ -732,7 +739,7 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 						t.Errorf("resources and bandwidth errors = %v and %v, want 0: a shutdown during a held read is no failed read", resources, bandwidth)
 					}
 				}
-				for _, d := range []*metrics.Desc{metrics.DescHostCPU, metrics.DescHostMem, metrics.DescTransmitBytes} {
+				for _, d := range gauges {
 					if got := series(t, srv, d); len(got) != 0 {
 						t.Errorf("%s = %v after a read that answered nothing, want it withdrawn", d.Name, got)
 					}

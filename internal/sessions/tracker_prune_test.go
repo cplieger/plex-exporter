@@ -61,9 +61,9 @@ func TestTrackerPrune(t *testing.T) {
 	}
 }
 
-// TestPruneTimeouts holds both prune timeouts at the values the README
-// states, as literals: a session idle exactly its timeout is kept and one
-// idle 1 ns longer is pruned.
+// TestPruneTimeouts writes each timeout as a literal, so changing a constant
+// fails its row. A stopped session's clock starts when the poll first misses
+// it, 3 minutes after its last update.
 func TestPruneTimeouts(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -73,23 +73,33 @@ func TestPruneTimeouts(t *testing.T) {
 		{"stopped", plexapi.PlayerStopped, time.Minute},
 		{"playing", plexapi.PlayerPlaying, 5 * time.Minute},
 		{"paused", plexapi.PlayerPaused, 5 * time.Minute},
+		{"buffering", plexapi.PlayerBuffering, 5 * time.Minute},
+		{"unknown", "", 5 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				tracker := NewTracker()
-				now := time.Now()
-				tracker.mu.Lock()
-				tracker.Sessions["at"] = Session{State: tc.state, LastUpdate: now.Add(-tc.d)}
-				tracker.Sessions["past"] = Session{State: tc.state, LastUpdate: now.Add(-tc.d - time.Nanosecond)}
-				tracker.mu.Unlock()
-				tracker.prune()
-				tracker.mu.Lock()
-				defer tracker.mu.Unlock()
-				if _, ok := tracker.Sessions["at"]; !ok {
-					t.Errorf("a %s session idle %v was pruned, want it kept", tc.name, tc.d)
+				if tc.state == plexapi.PlayerStopped {
+					tracker.Update("s", plexapi.PlayerPlaying, nil, nil)
+					time.Sleep(3 * time.Minute)
+					tracker.MarkAbsentStopped(nil)
+				} else {
+					tracker.Update("s", tc.state, nil, nil)
 				}
-				if _, ok := tracker.Sessions["past"]; ok {
-					t.Errorf("a %s session idle %v was kept, want it pruned", tc.name, tc.d+time.Nanosecond)
+				var idle time.Duration
+				for _, step := range []struct {
+					sleep time.Duration
+					kept  bool
+				}{{tc.d, true}, {time.Nanosecond, false}} {
+					time.Sleep(step.sleep)
+					idle += step.sleep
+					tracker.prune()
+					tracker.mu.Lock()
+					_, kept := tracker.Sessions["s"]
+					tracker.mu.Unlock()
+					if kept != step.kept {
+						t.Errorf("a %s session idle %v kept = %t, want %t", tc.name, idle, kept, step.kept)
+					}
 				}
 			})
 		})

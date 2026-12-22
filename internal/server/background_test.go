@@ -370,8 +370,12 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 					t.Fatalf("Refresh() error = %v, want nil", err)
 				}
 				// In the bubble only a held read moves the clock.
-				if took := time.Since(start); (took >= backgroundDeadline) != hang {
-					t.Errorf("Refresh took %v, want the activities read held to its %v deadline only when it hangs", took, backgroundDeadline)
+				want := time.Duration(0)
+				if hang {
+					want = 10 * time.Second
+				}
+				if took := time.Since(start); took != want {
+					t.Errorf("Refresh took %v, want %v", took, want)
 				}
 				if !requested(fp, "GET", "/activities") {
 					t.Fatal("Refresh never read /activities")
