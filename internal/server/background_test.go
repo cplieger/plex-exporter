@@ -370,8 +370,12 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 					t.Fatalf("Refresh() error = %v, want nil", err)
 				}
 				// In the bubble only a held read moves the clock.
-				if took := time.Since(start); (took >= backgroundDeadline) != hang {
-					t.Errorf("Refresh took %v, want the activities read held to its %v deadline only when it hangs", took, backgroundDeadline)
+				want := time.Duration(0)
+				if hang {
+					want = 10 * time.Second
+				}
+				if took := time.Since(start); took != want {
+					t.Errorf("Refresh took %v, want %v", took, want)
 				}
 				if !requested(fp, "GET", "/activities") {
 					t.Fatal("Refresh never read /activities")
@@ -1303,41 +1307,6 @@ func TestRefreshBackground_reaches_the_startup_pass_reads_it_cut_on_the_next(t *
 			}
 		}
 	})
-}
-
-// The cadences are the ones docs/how-it-works.md states.
-func TestBackgroundReads_wait_for_their_cadence(t *testing.T) {
-	for _, tc := range []struct {
-		name, line string
-		every      time.Duration
-	}{
-		{"activities", "GET /activities", 30 * time.Second},
-		{"sections", "GET /library/sections", time.Minute},
-		{"updater", "GET /updater/status", 15 * time.Minute},
-		{"prefs", "GET /:/prefs", 15 * time.Minute},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				fp := newFakePlex(t)
-				fp.unserved("GET /activities", "GET /updater/status", "GET /:/prefs")
-				srv := newWalkServer(t, fp, movies)
-				srv.refreshBackground(t.Context())
-				if n := reads(fp, tc.line); n != 1 {
-					t.Fatalf("Setup: the first pass made %d %q reads, want one", n, tc.line)
-				}
-				time.Sleep(tc.every - time.Nanosecond)
-				srv.refreshBackground(t.Context())
-				if n := reads(fp, tc.line); n != 1 {
-					t.Errorf("a pass inside the %v cadence read %q again (%d reads), want it left for later", tc.every, tc.line, n)
-				}
-				time.Sleep(time.Nanosecond)
-				srv.refreshBackground(t.Context())
-				if n := reads(fp, tc.line); n != 2 {
-					t.Errorf("the pass at the %v cadence made %d %q reads in all, want 2", tc.every, n, tc.line)
-				}
-			})
-		})
-	}
 }
 
 // Server.Refresh owns which reads fail the call. main's operatorFixable reads

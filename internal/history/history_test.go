@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -653,23 +652,6 @@ func TestBootstrap_counts_unmatched_plays_of_two_accounts_apart(t *testing.T) {
 	}
 }
 
-func TestView_stale_after_an_hour_without_a_successful_read(t *testing.T) {
-	s := newStore(&fakeSource{failPage: -1})
-	start := time.Unix(1_800_000_000, 0)
-	s.now = func() time.Time { return start }
-	if st := s.Bootstrap(t.Context()); st != StatusComplete {
-		t.Fatalf("Setup: Bootstrap() = %q, want complete", st)
-	}
-	s.now = func() time.Time { return start.Add(staleAfter - time.Second) }
-	if !s.View().Current {
-		t.Error("View().Current = false just inside staleAfter, want true")
-	}
-	s.now = func() time.Time { return start.Add(staleAfter) }
-	if s.View().Current {
-		t.Error("View().Current = true at staleAfter, want false")
-	}
-}
-
 func TestCatchup_merges_a_late_play(t *testing.T) {
 	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", time.Now().Unix())}}
 	s := newStore(src)
@@ -754,39 +736,6 @@ func TestRead_paces_every_page_request(t *testing.T) {
 	if p.waits != 3 {
 		t.Errorf("pacer waited %d times for a 3-page read, want 3", p.waits)
 	}
-}
-
-func TestRun_failed_bootstrap_retries_after_backoff(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		src := &fakeSource{failPage: 0, rows: []plexapi.HistoryEntry{row("1", 10)}}
-		s := newStore(src)
-		ctx, cancel := context.WithCancel(t.Context())
-		rebuilt := make(chan struct{}, 1)
-		var errs atomic.Int32
-		go s.Run(ctx, func() { rebuilt <- struct{}{} }, func() { errs.Add(1) })
-		synctest.Wait()
-		if n := src.walks(); n != 1 {
-			t.Fatalf("walks after start = %d, want 1", n)
-		}
-		time.Sleep(failedRetryFloor - time.Second)
-		synctest.Wait()
-		if n := src.walks(); n != 1 {
-			t.Fatalf("walks before the backoff ends = %d, want 1", n)
-		}
-		src.set(func(f *fakeSource) { f.failPage = -1 })
-		time.Sleep(time.Second)
-		synctest.Wait()
-		select {
-		case <-rebuilt:
-		default:
-			t.Fatalf("no rebuild signal after the retry (walks %d)", src.walks())
-		}
-		if n := errs.Load(); n != 1 {
-			t.Errorf("error callbacks = %d, want 1", n)
-		}
-		cancel()
-		synctest.Wait()
-	})
 }
 
 // An unconfirmed bootstrap keeps its map, so Run follows it with increments

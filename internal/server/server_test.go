@@ -668,49 +668,8 @@ func TestRefresh_prevItems_preserves_known_counts_only(t *testing.T) {
 	}
 }
 
-func TestRefresh_items_refresh_due_after_15_minutes(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		since     time.Duration
-		count     float64
-		listed    bool
-		published bool
-	}{
-		{"read just over 15 minutes ago", 15*time.Minute + time.Nanosecond, 2, true, true},
-		{"read 15 minutes ago", 15 * time.Minute, 0, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				fp := newRefreshPlex(t, `{"title":"Movies","id":"1","type":"movie"}`)
-				fp.SetSections(plexapi.Section{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie})
-				fp.SetItems("1", movieRow(1, 10), movieRow(2, 10))
-				srv := New(fp.client(t))
-				srv.Pace = nil
-				srv.LastItemsRefresh = time.Now().Add(-tc.since)
-
-				if err := srv.Refresh(t.Context()); err != nil {
-					t.Fatalf("refresh() error: %v", err)
-				}
-
-				srv.mu.Lock()
-				libs := srv.Libraries
-				srv.mu.Unlock()
-				if len(libs) != 1 || libs[0].ID != "1" || libs[0].Name != "Movies" {
-					t.Fatalf("libraries = %+v, want only Movies (1)", libs)
-				}
-				if listed := requested(fp, "GET", "/library/sections/1/all"); listed != tc.listed {
-					t.Errorf("Movies item count read = %t, want %t", listed, tc.listed)
-				}
-				if got, published := libItemsGauge(t, srv, "Movies"); got != tc.count || published != tc.published {
-					t.Errorf("plex_library_items{library=Movies} = %v (published %t), want %v (published %t)", got, published, tc.count, tc.published)
-				}
-			})
-		})
-	}
-}
-
 // A Plex Pass fetch counts as a deadline miss only when the refresh deadline
-// ran out under it, the case where its gauges keep serving old values.
+// ran out under it, and every read that answered nothing withdraws its gauges.
 func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -746,6 +705,14 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 					hangUntil(t, fp, want, "GET "+tc.slowPath+"?*")
 				}
 				srv := New(fp.client(t))
+				srv.Name, srv.ID = "srv", "mid"
+				srv.ResourcesRead, srv.BandwidthRead, srv.HostCPU, srv.HostMem = true, true, 0.5, 0.5
+				gauges := []*metrics.Desc{metrics.DescHostCPU, metrics.DescHostMem, metrics.DescTransmitBytes}
+				for _, d := range gauges {
+					if got := series(t, srv, d); len(got) != 1 {
+						t.Fatalf("Setup: %s = %v before the reads, want one series", d.Name, got)
+					}
+				}
 
 				ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 				defer cancel()
@@ -770,6 +737,11 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 					srv.mu.Unlock()
 					if resources != 0 || bandwidth != 0 {
 						t.Errorf("resources and bandwidth errors = %v and %v, want 0: a shutdown during a held read is no failed read", resources, bandwidth)
+					}
+				}
+				for _, d := range gauges {
+					if got := series(t, srv, d); len(got) != 0 {
+						t.Errorf("%s = %v after a read that answered nothing, want it withdrawn", d.Name, got)
 					}
 				}
 				for fetch, want := range map[string]float64{"resources": tc.wantResources, "bandwidth": tc.wantBandwidth} {

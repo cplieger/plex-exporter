@@ -61,61 +61,49 @@ func TestTrackerPrune(t *testing.T) {
 	}
 }
 
-// TestTrackerPrune_stale_boundary covers the threshold edge: a non-stopped
-// session idle for less than staleSessionTimeout must NOT be pruned, one
-// idle past it must be.
-func TestTrackerPrune_stale_boundary(t *testing.T) {
-	tracker := NewTracker()
-
-	tracker.mu.Lock()
-	// Under the threshold — kept.
-	tracker.Sessions["under_threshold"] = Session{
-		State:      plexapi.PlayerPlaying,
-		LastUpdate: time.Now().Add(-staleSessionTimeout + time.Minute),
+// TestPruneTimeouts writes each timeout as a literal, so changing a constant
+// fails its row. A stopped session's clock starts when the poll first misses
+// it, 3 minutes after its last update.
+func TestPruneTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state plexapi.PlayerState
+		d     time.Duration
+	}{
+		{"stopped", plexapi.PlayerStopped, time.Minute},
+		{"playing", plexapi.PlayerPlaying, 5 * time.Minute},
+		{"paused", plexapi.PlayerPaused, 5 * time.Minute},
+		{"buffering", plexapi.PlayerBuffering, 5 * time.Minute},
+		{"unknown", "", 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tracker := NewTracker()
+				if tc.state == plexapi.PlayerStopped {
+					tracker.Update("s", plexapi.PlayerPlaying, nil, nil)
+					time.Sleep(3 * time.Minute)
+					tracker.MarkAbsentStopped(nil)
+				} else {
+					tracker.Update("s", tc.state, nil, nil)
+				}
+				var idle time.Duration
+				for _, step := range []struct {
+					sleep time.Duration
+					kept  bool
+				}{{tc.d, true}, {time.Nanosecond, false}} {
+					time.Sleep(step.sleep)
+					idle += step.sleep
+					tracker.prune()
+					tracker.mu.Lock()
+					_, kept := tracker.Sessions["s"]
+					tracker.mu.Unlock()
+					if kept != step.kept {
+						t.Errorf("a %s session idle %v kept = %t, want %t", tc.name, idle, kept, step.kept)
+					}
+				}
+			})
+		})
 	}
-	// Past the threshold — pruned.
-	tracker.Sessions["past_threshold"] = Session{
-		State:      plexapi.PlayerPlaying,
-		LastUpdate: time.Now().Add(-staleSessionTimeout - time.Second),
-	}
-	tracker.mu.Unlock()
-
-	tracker.prune()
-
-	tracker.mu.Lock()
-	defer tracker.mu.Unlock()
-
-	if _, ok := tracker.Sessions["under_threshold"]; !ok {
-		t.Error("session idle under staleSessionTimeout should be kept")
-	}
-	if _, ok := tracker.Sessions["past_threshold"]; ok {
-		t.Error("session idle past staleSessionTimeout should be pruned")
-	}
-}
-
-// A stopped session is kept up to and at sessionTimeout and pruned past it:
-// the guard is strictly greater-than. The fake clock holds the boundary
-// exactly.
-func TestSessionTrackerPrune_exact_timeout_boundary(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		tracker := NewTracker()
-		now := time.Now()
-		tracker.mu.Lock()
-		tracker.Sessions["at_timeout"] = Session{State: plexapi.PlayerStopped, LastUpdate: now.Add(-sessionTimeout)}
-		tracker.Sessions["just_past"] = Session{State: plexapi.PlayerStopped, LastUpdate: now.Add(-sessionTimeout - time.Nanosecond)}
-		tracker.mu.Unlock()
-
-		tracker.prune()
-
-		tracker.mu.Lock()
-		defer tracker.mu.Unlock()
-		if _, ok := tracker.Sessions["at_timeout"]; !ok {
-			t.Error("a session stopped exactly sessionTimeout ago was pruned, want it kept")
-		}
-		if _, ok := tracker.Sessions["just_past"]; ok {
-			t.Error("a session stopped a nanosecond past sessionTimeout was kept, want it pruned")
-		}
-	})
 }
 
 func TestTrackerPrune_no_removals_emits_no_summary(t *testing.T) {
@@ -187,19 +175,6 @@ func TestTrackerPrune_stale_removal_logs_stale_count(t *testing.T) {
 	}
 	if got, ok := logs.AttrValue(prunedSummaryMsg, "stopped"); !ok || got != "0" {
 		t.Errorf("summary stopped count = %q (found=%v), want 0", got, ok)
-	}
-}
-
-// TestPruneTimeouts_match_documented_contract pins the absolute timeout
-// constants to the values the README and tracker.go comments document, so a
-// silent edit to either default fails a test (the offset-based boundary tests
-// would still pass after such a drift).
-func TestPruneTimeouts_match_documented_contract(t *testing.T) {
-	if sessionTimeout != time.Minute {
-		t.Errorf("sessionTimeout = %v, want 1m0s (README: sessions pruned after 60s of inactivity)", sessionTimeout)
-	}
-	if staleSessionTimeout != 5*time.Minute {
-		t.Errorf("staleSessionTimeout = %v, want 5m0s (documented 5-minute stale-session timeout)", staleSessionTimeout)
 	}
 }
 
