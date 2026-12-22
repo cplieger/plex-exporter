@@ -23,6 +23,7 @@ func TestTimingBounds(t *testing.T) {
 		{name: "bootstrap deadline", d: 20 * time.Minute, check: boundBootstrapDeadline},
 		{name: "current for an hour after a read", d: time.Hour, check: boundCurrent},
 		{name: "increment cadence", d: 5 * time.Minute, check: boundIncrements},
+		{name: "increment overlap", d: 300 * time.Second, check: boundIncrementOverlap},
 		{name: "catch-up cadence", d: 24 * time.Hour, check: boundCatchups},
 		{name: "catch-up lookback", d: 30 * 24 * time.Hour, check: boundCatchupWindow},
 		{name: "over-limit retry", d: 24 * time.Hour, check: boundOverLimitRetry},
@@ -128,6 +129,18 @@ func boundIncrements(t *testing.T, d time.Duration) {
 	stop := runStore(t, src)
 	ticks(t, "history reads", src.walks, []time.Duration{d - time.Nanosecond, time.Nanosecond, d}, []int{1, 1, 2, 3})
 	stop()
+}
+
+func boundIncrementOverlap(t *testing.T, d time.Duration) {
+	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	if err := s.Incremental(t.Context()); err != nil {
+		t.Fatalf("Incremental() error = %v", err)
+	}
+	if got, want := src.since[len(src.since)-1], 1000-int64(d/time.Second); got != want {
+		t.Errorf("increment read from %d, want %d: the newest play less %v", got, want, d)
+	}
 }
 
 // boundCatchups counts the reads from a since past the one row's play: only a
