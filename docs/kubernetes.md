@@ -4,7 +4,11 @@ This page covers health probes and the hosts the metrics port answers, a sidecar
 
 ## Probes
 
-These probes are a starting point. The liveness probe asks `GET /healthz` and the readiness probe asks `GET /readyz`. A ServiceMonitor scrapes each pod at the pod's own IP address, which is the `Host` it sends, and the kubelet probes send the same pod IP. The `env` below lists that IP in `ALLOWED_HOSTS` through the downward API, since Kubernetes expands `$(POD_IP)` from the entry before it, and keeps `plex-exporter` for a scraper that dials the Service by name. Both probes pass while the exporter serves and fail while it starts or stops, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. `readOnlyRootFilesystem: true` needs no volume for them, because the exporter keeps both verdicts in memory. Plex being unreachable never fails them.
+These probes are a starting point. The startup and liveness probes ask `GET /healthz`, and the readiness probe asks `GET /readyz`. Both routes answer 200 from the moment the exporter listens until it starts to shut down, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. Plex being unreachable never changes that. `readOnlyRootFilesystem: true` needs no volume for the probes, because the exporter keeps both verdicts in memory.
+
+A ServiceMonitor scrapes each pod at the pod's own IP address, which is the `Host` it sends, and the kubelet probes send the same pod IP. The `env` below lists that IP in `ALLOWED_HOSTS` through the downward API. Kubernetes expands `$(POD_IP)` there because the `POD_IP` entry comes before it. The list also keeps `plex-exporter` for a scraper that dials the Service by name.
+
+The exporter reads Plex for up to 75 seconds before it listens, and every startup check fails until then. The startup probe allows about 90 seconds before it restarts the container, counting from its first check, which runs at once. Kubernetes runs the liveness and readiness probes only after the startup probe passes. Without it, the liveness probe can restart the container on every start while Plex stays slow.
 
 ```yaml
     env:
@@ -14,6 +18,14 @@ These probes are a starting point. The liveness probe asks `GET /healthz` and th
             fieldPath: status.podIP
       - name: ALLOWED_HOSTS
         value: "plex-exporter,$(POD_IP)"
+    startupProbe:
+      httpGet:
+        path: /healthz
+        port: 9594
+      initialDelaySeconds: 0
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 10
     livenessProbe:
       httpGet:
         path: /healthz

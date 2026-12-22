@@ -1,6 +1,8 @@
 package main
 
 import (
+	"maps"
+	"net"
 	"os"
 	"regexp"
 	"slices"
@@ -13,22 +15,95 @@ import (
 	"github.com/cplieger/plex-exporter/internal/server"
 )
 
-// The documented Kubernetes probes must ask the routes the exporter serves,
-// or a copied manifest restarts a healthy pod.
+// The documented Kubernetes probes must ask the routes and the port the
+// exporter serves, or a copied manifest restarts a healthy pod.
 func TestKubernetesDoc_probes_ask_the_health_route(t *testing.T) {
+	t.Setenv("LISTEN_ADDR", "")
+	_, port, err := net.SplitHostPort(listenAddr())
+	if err != nil {
+		t.Fatalf("Setup: default LISTEN_ADDR: %v", err)
+	}
+	probes := probeManifest(t)
+	want := map[string]string{"startupProbe": healthzPath, "livenessProbe": healthzPath, "readinessProbe": "/readyz"}
+	if len(probes) != len(want) {
+		t.Fatalf("docs/kubernetes.md has the probes %v, want the startup, liveness and readiness probes", slices.Sorted(maps.Keys(probes)))
+	}
+	for name, path := range want {
+		if p := probes[name]; p["path"] != path || p["port"] != port {
+			t.Errorf("docs/kubernetes.md %s asks %q on port %q, want %s on %s", name, p["path"], p["port"], path, port)
+		}
+	}
+}
+
+func probeManifest(t *testing.T) map[string]map[string]string {
+	t.Helper()
 	raw, err := os.ReadFile("docs/kubernetes.md")
 	if err != nil {
 		t.Fatalf("Setup: read docs/kubernetes.md: %v", err)
 	}
-	probes := regexp.MustCompile(`(?m)^\s*(\w+Probe):\n\s*httpGet:\n\s*path: (\S+)$`).FindAllStringSubmatch(string(raw), -1)
-	want := map[string]string{"livenessProbe": healthzPath, "readinessProbe": "/readyz"}
-	if len(probes) != len(want) {
-		t.Fatalf("found %d httpGet probes in docs/kubernetes.md, want the liveness and readiness probes", len(probes))
+	_, section, _ := strings.Cut(string(raw), "\n## Probes\n")
+	_, block, opened := strings.Cut(section, "\n```yaml\n")
+	block, _, closed := strings.Cut(block, "\n```")
+	if !opened || !closed {
+		t.Fatal("Setup: docs/kubernetes.md has no yaml example under Probes")
 	}
-	for _, p := range probes {
-		if p[2] != want[p[1]] {
-			t.Errorf("docs/kubernetes.md %s asks %s, want %s", p[1], p[2], want[p[1]])
+	probes := map[string]map[string]string{}
+	var current map[string]string
+	indent := 0
+	for line := range strings.SplitSeq(block, "\n") {
+		trimmed := strings.TrimSpace(line)
+		depth := len(line) - len(strings.TrimLeft(line, " "))
+		if name, ok := strings.CutSuffix(trimmed, "Probe:"); ok {
+			current, indent = map[string]string{}, depth
+			probes[name+"Probe"] = current
+			continue
 		}
+		if current == nil || depth <= indent {
+			current = nil
+			continue
+		}
+		if key, value, ok := strings.Cut(trimmed, ": "); ok {
+			current[key] = value
+		}
+	}
+	return probes
+}
+
+var (
+	kubernetesStartupReads  = regexp.MustCompile(`reads Plex for up to (\d+) seconds before it listens`)
+	kubernetesStartupAllows = regexp.MustCompile(`The startup probe allows about (\d+) seconds`)
+)
+
+// The first check runs at initialDelaySeconds and fails at connect, since
+// nothing listens before the startup reads end, so the kubelet restarts the
+// container failureThreshold - 1 periods after it:
+// https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+func TestKubernetesDoc_startup_probe_outlasts_the_startup_reads(t *testing.T) {
+	p := probeManifest(t)["startupProbe"]
+	setting := func(key string) int {
+		n, err := strconv.Atoi(p[key])
+		if err != nil {
+			t.Fatalf("Setup: startupProbe %s is %q: %v", key, p[key], err)
+		}
+		return n
+	}
+	restartAt := time.Duration(setting("initialDelaySeconds")+(setting("failureThreshold")-1)*setting("periodSeconds")) * time.Second
+	if budget := server.StartupBudget(); restartAt <= budget {
+		t.Errorf("startupProbe restarts the container %v after it starts, the startup reads may take %v: it must give up later than they end", restartAt, budget)
+	}
+	for _, c := range []struct {
+		name string
+		pat  *regexp.Regexp
+		want time.Duration
+	}{
+		{"startup_reads", kubernetesStartupReads, server.StartupBudget()},
+		{"startup_probe", kubernetesStartupAllows, restartAt},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := docField(t, "docs/kubernetes.md", c.pat); got != wholeSeconds(c.want) {
+				t.Errorf("docs/kubernetes.md states %q seconds, want %s", got, wholeSeconds(c.want))
+			}
+		})
 	}
 }
 
