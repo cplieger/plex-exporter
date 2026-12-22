@@ -21,13 +21,72 @@ func TestKubernetesDoc_probes_ask_the_health_route(t *testing.T) {
 		t.Fatalf("Setup: read docs/kubernetes.md: %v", err)
 	}
 	probes := regexp.MustCompile(`(?m)^\s*(\w+Probe):\n\s*httpGet:\n\s*path: (\S+)$`).FindAllStringSubmatch(string(raw), -1)
-	want := map[string]string{"livenessProbe": healthzPath, "readinessProbe": "/readyz"}
+	want := map[string]string{"startupProbe": healthzPath, "livenessProbe": healthzPath, "readinessProbe": "/readyz"}
 	if len(probes) != len(want) {
-		t.Fatalf("found %d httpGet probes in docs/kubernetes.md, want the liveness and readiness probes", len(probes))
+		t.Fatalf("found %d httpGet probes in docs/kubernetes.md, want the startup, liveness and readiness probes", len(probes))
 	}
 	for _, p := range probes {
 		if p[2] != want[p[1]] {
 			t.Errorf("docs/kubernetes.md %s asks %s, want %s", p[1], p[2], want[p[1]])
+		}
+	}
+}
+
+var (
+	kubernetesStartupReads  = regexp.MustCompile(`reads Plex for up to (\d+) seconds before it listens`)
+	kubernetesStartupAllows = regexp.MustCompile(`The startup probe allows (\d+) seconds`)
+)
+
+// probeSettings returns the whole-number settings of the probe named name in
+// raw, read from the lines indented under it.
+func probeSettings(t *testing.T, raw, name string) map[string]int {
+	t.Helper()
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != name+":" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		settings := map[string]int{}
+		for _, l := range lines[i+1:] {
+			if len(l)-len(strings.TrimLeft(l, " ")) <= indent {
+				break
+			}
+			key, value, _ := strings.Cut(strings.TrimSpace(l), ": ")
+			if n, err := strconv.Atoi(value); err == nil {
+				settings[key] = n
+			}
+		}
+		return settings
+	}
+	t.Fatalf("Setup: docs/kubernetes.md has no %s", name)
+	return nil
+}
+
+// Nothing listens until the startup reads end, so each startup probe fails at
+// connect. The kubelet probes first at initialDelaySeconds, then every
+// periodSeconds, and restarts the container at the failureThreshold-th
+// failure in a row. A startup probe that gives up inside StartupBudget
+// restarts a pod whose Plex answers slowly, on every start.
+func TestKubernetesDoc_startup_probe_outlasts_the_startup_reads(t *testing.T) {
+	raw, err := os.ReadFile("docs/kubernetes.md")
+	if err != nil {
+		t.Fatalf("Setup: read docs/kubernetes.md: %v", err)
+	}
+	p := probeSettings(t, string(raw), "startupProbe")
+	if p["periodSeconds"] == 0 || p["failureThreshold"] == 0 {
+		t.Fatalf("Setup: startupProbe gives periodSeconds %d and failureThreshold %d, want both named", p["periodSeconds"], p["failureThreshold"])
+	}
+	restartAt := time.Duration(p["initialDelaySeconds"]+(p["failureThreshold"]-1)*p["periodSeconds"]) * time.Second
+	if budget := server.StartupBudget(); restartAt <= budget {
+		t.Errorf("startupProbe restarts the pod %v after it starts, the startup reads may take %v: it must give up later than they end", restartAt, budget)
+	}
+	for _, c := range []struct{ what, got, want string }{
+		{"how long the startup reads may take", docField(t, "docs/kubernetes.md", kubernetesStartupReads), wholeSeconds(server.StartupBudget())},
+		{"how long the startup probe allows", docField(t, "docs/kubernetes.md", kubernetesStartupAllows), wholeSeconds(restartAt)},
+	} {
+		if c.got != c.want {
+			t.Errorf("docs/kubernetes.md states %s as %q seconds, want %q", c.what, c.got, c.want)
 		}
 	}
 }
