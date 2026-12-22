@@ -310,7 +310,9 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 // its rows like a full end. Any row read into a complete map turns it
 // StatusUnconfirmed, whether the read then ends, fails or is capped; a
 // counted empty read of the whole history turns an empty unconfirmed map
-// StatusComplete.
+// StatusComplete. A read that ends counted or hands rows over renews the last
+// success; a rowless unconfirmed end, which a server that stopped counting
+// answers too, renews nothing.
 func (s *Store) Incremental(ctx context.Context) error {
 	s.mu.Lock()
 	if s.watched == nil {
@@ -340,7 +342,9 @@ func (s *Store) Incremental(ctx context.Context) error {
 	if capped {
 		s.drain = drain{since: since, offset: start + rows}
 	}
-	s.lastSuccess = s.now()
+	if err == nil || rows > 0 {
+		s.lastSuccess = s.now()
+	}
 	s.mu.Unlock()
 	return nil
 }

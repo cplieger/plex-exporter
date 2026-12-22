@@ -22,6 +22,11 @@ func TestTimingBounds(t *testing.T) {
 	}{
 		{name: "bootstrap deadline", d: 20 * time.Minute, check: boundBootstrapDeadline},
 		{name: "current for an hour after a read", d: time.Hour, check: boundCurrent},
+		{name: "a counted empty increment renews the hour", d: time.Hour, check: incrementFreshness(nil, nil, true)},
+		{name: "a rowless unconfirmed increment renews nothing", d: time.Hour, check: incrementFreshness(nil, &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed}, false)},
+		{name: "plays before an unconfirmed end renew", d: time.Hour, check: incrementFreshness(played, nil, true)},
+		{name: "plays before the row cap renew", d: time.Hour, check: incrementFreshness(played, &plexapi.IncompleteReadError{Stop: plexapi.StopRowLimit, Read: 1}, true)},
+		{name: "plays before a failed page renew nothing", d: time.Hour, check: incrementFreshness(played, errors.New("plex restarted"), false)},
 		{name: "increment cadence", d: 5 * time.Minute, check: boundIncrements},
 		{name: "increment overlap", d: 300 * time.Second, check: boundIncrementOverlap},
 		{name: "catch-up cadence", d: 24 * time.Hour, check: boundCatchups},
@@ -94,6 +99,48 @@ func boundCurrent(t *testing.T, d time.Duration) {
 	time.Sleep(time.Nanosecond)
 	if s.View().Current {
 		t.Errorf("View().Current = true %v after the full read ended, want false", d)
+	}
+}
+
+var played = []plexapi.HistoryEntry{row("1", 1000)}
+
+// incrementFreshness: half an hour after a counted empty full read, one
+// increment answers rows and then end (nil: the fake's own end); renews says
+// whether its end becomes the last success. While the store stays complete,
+// it is current until d after the last success.
+func incrementFreshness(rows []plexapi.HistoryEntry, end error, renews bool) func(*testing.T, time.Duration) {
+	return func(t *testing.T, d time.Duration) {
+		src := &fakeSource{failPage: -1}
+		s := newStore(slowSource{src, 2 * time.Second})
+		if st := s.Bootstrap(t.Context()); st != StatusComplete {
+			t.Fatalf("Setup: Bootstrap() of a counted empty history = %q, want complete", st)
+		}
+		last := time.Now()
+		time.Sleep(d / 2)
+		src.set(func(f *fakeSource) { f.rows, f.end = rows, end })
+		err := s.Incremental(t.Context())
+		_, incomplete := errors.AsType[*plexapi.IncompleteReadError](end)
+		if failed := end != nil && !incomplete; (err != nil) != failed {
+			t.Fatalf("Incremental() error = %v, want an error %t", err, failed)
+		}
+		if renews {
+			last = time.Now()
+		}
+		v := s.View()
+		if !v.LastSuccess.Equal(last) {
+			t.Errorf("LastSuccess = %v, want %v", v.LastSuccess, last)
+		}
+		if v.Status != StatusComplete {
+			return
+		}
+		time.Sleep(time.Until(last.Add(d - time.Nanosecond)))
+		if !s.View().Current {
+			t.Errorf("View().Current = false %v after the last success, want true", d-time.Nanosecond)
+		}
+		time.Sleep(time.Nanosecond)
+		if s.View().Current {
+			t.Errorf("View().Current = true %v after the last success, want false", d)
+		}
 	}
 }
 
