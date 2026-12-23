@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plexapi/v4"
@@ -150,44 +151,65 @@ func TestNewClient_counts_retries(t *testing.T) {
 	}
 }
 
-// A retry the transport schedules waits for its own slot under
-// plexapi.Paced: the second try reaches Plex only after a second permit,
-// and it counts as a retry.
 func TestNewClient_a_retried_request_waits_for_its_own_slot(t *testing.T) {
-	fp := plextest.New(t)
-	fp.Queue("GET /", plextest.Answer{Status: http.StatusServiceUnavailable}, plextest.Answer{Body: `{"MediaContainer":{"machineIdentifier":"m"}}`})
-	c, err := NewClient(Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	asked, permits := make(chan struct{}, 4), make(chan struct{})
-	wait := func(ctx context.Context) {
-		asked <- struct{}{}
-		select {
-		case <-permits:
-		case <-ctx.Done():
-		}
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := c.Identity(plexapi.Paced(t.Context(), wait))
-		done <- err
-	}()
-	<-asked
-	if n := len(fp.Requests()); n != 0 {
-		t.Fatalf("%d requests before the first permit, want 0", n)
-	}
-	permits <- struct{}{}
-	<-asked
-	if n := len(fp.Requests()); n != 1 {
-		t.Fatalf("%d requests while the retry waits for its slot, want 1", n)
-	}
-	permits <- struct{}{}
-	if err := <-done; err != nil {
-		t.Fatalf("Identity() after the retry's permit: %v", err)
-	}
-	if n, r := len(fp.Requests()), c.Retries(); n != 2 || r != 1 {
-		t.Errorf("requests = %d, Retries() = %d, want 2 and 1", n, r)
+	for _, cancelled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry wait cancelled %t", cancelled), func(t *testing.T) {
+			fp := plextest.New(t)
+			fp.Queue("GET /", plextest.Answer{Status: http.StatusServiceUnavailable}, plextest.Answer{Body: `{"MediaContainer":{"machineIdentifier":"m"}}`})
+			c, err := NewClient(Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			asked, permits := make(chan struct{}, 4), make(chan struct{})
+			wait := func(ctx context.Context) {
+				asked <- struct{}{}
+				select {
+				case <-permits:
+				case <-ctx.Done():
+				}
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.Identity(plexapi.Paced(ctx, wait))
+				done <- err
+			}()
+			awaitSlot := func(try string, sent int) {
+				t.Helper()
+				select {
+				case <-asked:
+				case err := <-done:
+					t.Fatalf("Identity() returned %v before the %s asked for its slot", err, try)
+				case <-time.After(10 * time.Second):
+					t.Fatalf("the %s never asked for its slot", try)
+				}
+				if n := len(fp.Requests()); n != sent {
+					t.Fatalf("%d requests while the %s waits for its slot, want %d", n, try, sent)
+				}
+			}
+			awaitSlot("first try", 0)
+			permits <- struct{}{}
+			awaitSlot("retry", 1)
+			sent := 2
+			if cancelled {
+				cancel()
+				sent = 1
+			} else {
+				permits <- struct{}{}
+			}
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Identity() never returned")
+			}
+			if cancelled != (err != nil) {
+				t.Errorf("Identity() error = %v, want one only when the retry's wait is cancelled", err)
+			}
+			if n, r := len(fp.Requests()), c.Retries(); n != sent || r != 1 {
+				t.Errorf("requests = %d, Retries() = %d, want %d and 1: a scheduled retry counts", n, r, sent)
+			}
+		})
 	}
 }
 

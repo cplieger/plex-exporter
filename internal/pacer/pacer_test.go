@@ -44,8 +44,6 @@ func TestWait_shared_by_several_loops_stays_under_two_per_second(t *testing.T) {
 	})
 }
 
-// A caller whose context has already ended returns at once and takes no
-// slot, so the next caller's slot is still the current one.
 func TestWait_ended_context_takes_no_slot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := New(time.Hour)
@@ -60,8 +58,6 @@ func TestWait_ended_context_takes_no_slot(t *testing.T) {
 	})
 }
 
-// A wait whose context ends returns then, and keeps its slot: the caller
-// after it waits for the slot after that one.
 func TestWait_returns_when_its_context_ends_and_keeps_its_slot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := New(time.Hour)

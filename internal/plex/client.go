@@ -63,8 +63,6 @@ func NewClient(opts Options) (*Client, error) {
 		plexapi.WithTimeout(defaultRequestTimeout),
 		plexapi.WithMaxListRows(maxListRows),
 		plexapi.WithProxy(opts.Proxy),
-		// Wait is non-zero exactly when the transport schedules another try, so a
-		// retry counts even when its slot wait then ends its context.
 		plexapi.WithObserver(httpclient.Observer{Attempt: func(a httpclient.Attempt) {
 			if a.Wait > 0 {
 				retries.Add(1)
@@ -85,8 +83,8 @@ func NewClient(opts Options) (*Client, error) {
 	return &Client{Client: api, retries: retries}, nil
 }
 
-// Retries returns the cumulative number of HTTP retry attempts across all
-// requests on this client (the plex_http_retries_total metric).
+// Retries returns the cumulative number of HTTP retries this client scheduled
+// across all requests (the plex_http_retries_total metric).
 func (c *Client) Retries() int64 {
 	if c.retries == nil {
 		return 0

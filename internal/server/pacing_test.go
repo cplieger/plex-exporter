@@ -86,6 +86,28 @@ func TestWalkPass_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 	})
 }
 
+func TestWalkLibrary_a_show_year_read_waits_for_its_own_slot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fp, srv, requests := pacedServer(t)
+		fp.SetSections(sectionsOf([]library.Library{shows})...)
+		fp.SetItems("2", episodeRow(1, 1, 7))
+		srv.Libraries, srv.History = []library.Library{shows}, nil
+		lib := shows
+		if !srv.walkLibrary(t.Context(), &lib, 0) {
+			t.Fatal("Setup: walkLibrary() = false, want the listing read")
+		}
+		if !slices.Contains(fp.Requests(), "GET /library/metadata/40") {
+			t.Fatal("Setup: the ranked show's year read never reached Plex")
+		}
+		at := requests()
+		for i := 1; i < len(at); i++ {
+			if gap := at[i].Sub(at[i-1]); gap != pacer.DefaultInterval {
+				t.Errorf("request %d of the show walk started %v after the one before, want %v", i+1, gap, pacer.DefaultInterval)
+			}
+		}
+	})
+}
+
 func TestBootstrap_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fp, srv, requests := pacedServer(t)

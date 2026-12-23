@@ -55,8 +55,7 @@ const (
 // Statuses lists every Status in display order.
 var Statuses = []Status{StatusComplete, StatusUnconfirmed, statusOverLimit, StatusFailed}
 
-// Source pages through watch history; *plexapi.Client satisfies it, and
-// paces each request attempt by the wait plexapi.Paced puts in ctx.
+// Source pages through watch history; *plexapi.Client satisfies it.
 type Source interface {
 	WalkHistory(ctx context.Context, sinceUnix int64, page plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error]
 }

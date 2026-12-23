@@ -142,11 +142,10 @@ func (s *Server) refreshBackground(outer context.Context) {
 		}
 	}
 	s.mu.Unlock()
-	// Most overdue first, counted in each read's own cadences, so a budget
-	// the first reads spend delays the rest instead of retiring them: the
-	// table order alone starves whichever read it puts last for as long as
-	// the earlier ones are slow, and a read the spent budget never admits
-	// keeps its due clock, so the same read would be cut again every pass.
+	// Most overdue first, counted in each read's own cadences, so a budget the
+	// first reads spend delays the rest instead of retiring them: in table
+	// order, whichever read comes last would be cut on every pass while the
+	// earlier ones are slow.
 	slices.SortStableFunc(due, func(a, b int) int { return cmp.Compare(cadences[b], cadences[a]) })
 	for _, i := range due {
 		// A read admitted here owns its failure, its slot wait included, and
@@ -178,8 +177,7 @@ func callerEnded(outer context.Context, err error) bool {
 	return !errors.Is(context.Cause(outer), errBackgroundBudget)
 }
 
-// paced bounds one background read by backgroundDeadline, its slot waits
-// included, and paces each of its request attempts.
+// paced bounds one background read by backgroundDeadline, under pace.
 func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, backgroundDeadline)
 	return s.pace(ctx), cancel

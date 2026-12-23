@@ -287,9 +287,8 @@ func walkType(libType string) int {
 	}
 }
 
-// pagedItems walks one library under ctx, which walkLibrary paces. The item
-// limit is the client's row cap (plex.NewClient); its stop is reported as
-// errWalkLimit.
+// pagedItems walks one library. The item limit is the client's row cap
+// (plex.NewClient); its stop is reported as errWalkLimit.
 func (s *Server) pagedItems(ctx context.Context, lib *library.Library) iter.Seq2[plexapi.Item, error] {
 	seq := s.Client.WalkSectionItems(ctx, plexapi.RatingKey(lib.ID), walkType(lib.Type), plexapi.Page{Size: walkPageSize})
 	return func(yield func(plexapi.Item, error) bool) {
