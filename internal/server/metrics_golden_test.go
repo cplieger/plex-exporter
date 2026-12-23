@@ -25,7 +25,7 @@ const metricsGolden = "testdata/metrics.golden"
 // of it completes.
 type fixedHistory []plexapi.HistoryEntry
 
-func (h fixedHistory) WalkHistory(context.Context, int64, plexapi.Page, func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
+func (h fixedHistory) WalkHistory(context.Context, int64, plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
 	return func(yield func(plexapi.HistoryEntry, error) bool) {
 		for _, e := range h {
 			if !yield(e, nil) {

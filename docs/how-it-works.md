@@ -23,7 +23,9 @@ Two longer reads run on schedules of their own, so they never hold up the refres
 - Every hour, every movie, show and home-video library, item by item in pages of 500, for the largest items, storage by resolution, codec and last play, and the newest arrivals. A pass that takes longer than an hour starts the next one straight after it. A show among a library's 10 largest or 10 newest items gets one more read for its year, once while it stays there.
 - At start, the whole watch history, then the new plays every 5 minutes and the last 30 days once a day.
 
-All five share one budget of 2 requests a second, so a large library takes longer to read rather than loading Plex harder. A refresh read waits for its turn inside its 10-second limit. A server with 100,000 episodes makes about 400 of these requests an hour.
+The four background endpoints, the library read and the history read share one budget of 2 requests a second, retries included, so a large library takes longer to read rather than loading Plex harder. Each try waits for a turn of its own. A server with 100,000 episodes makes about 400 of these requests an hour.
+
+A refresh read waits for its turn inside its 10-second limit. One whose limit or background pass runs out while it waits counts as a failed read, and its figures can age out as after any failed read. A refresh read the pass has no time left for is not started and stays due for the next pass. The waits also count against the library read's 10 minutes and the start-up history read's 20 minutes. A slow library can then leave a show's year unknown, and a slow history read can end `over_limit` and try again the next day.
 
 A refresh cycle has 45 seconds for the reads that can fail it and 30 seconds for the background pass that follows them, 75 seconds in all. A session poll has 30 seconds for the session list and 30 seconds for the stream metadata read after it, 60 seconds in all.
 

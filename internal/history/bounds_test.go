@@ -37,7 +37,7 @@ func TestTimingBounds(t *testing.T) {
 
 type heldSource struct{}
 
-func (heldSource) WalkHistory(ctx context.Context, _ int64, _ plexapi.Page, _ func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
+func (heldSource) WalkHistory(ctx context.Context, _ int64, _ plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
 	return func(yield func(plexapi.HistoryEntry, error) bool) {
 		<-ctx.Done()
 		yield(plexapi.HistoryEntry{}, ctx.Err())
@@ -51,10 +51,10 @@ type slowSource struct {
 	d time.Duration
 }
 
-func (s slowSource) WalkHistory(ctx context.Context, since int64, page plexapi.Page, wait func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
+func (s slowSource) WalkHistory(ctx context.Context, since int64, page plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
 	return func(yield func(plexapi.HistoryEntry, error) bool) {
 		time.Sleep(s.d)
-		for e, err := range s.Source.WalkHistory(ctx, since, page, wait) {
+		for e, err := range s.Source.WalkHistory(ctx, since, page) {
 			if !yield(e, err) {
 				return
 			}

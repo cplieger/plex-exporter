@@ -138,7 +138,7 @@ var (
 	)
 	DescHTTPRetries = counterDesc(
 		"plex_http_retries_total",
-		"HTTP retries the exporter's Plex client performed across all requests",
+		"HTTP retries the exporter's Plex client scheduled across all requests",
 		measure.UnitCount,
 		nil,
 	)

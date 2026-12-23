@@ -142,13 +142,17 @@ func (s *Server) refreshBackground(outer context.Context) {
 		}
 	}
 	s.mu.Unlock()
-	// Most overdue first, counted in each read's own cadences, so a budget
-	// the first reads spend delays the rest instead of retiring them: the
-	// table order alone starves whichever read it puts last for as long as
-	// the earlier ones are slow, and paced returns silently without stamping
-	// a due clock, so the same read is cut again every pass.
+	// Most overdue first, counted in each read's own cadences, so a budget the
+	// first reads spend delays the rest instead of retiring them: in table
+	// order, whichever read comes last would be cut on every pass while the
+	// earlier ones are slow.
 	slices.SortStableFunc(due, func(a, b int) int { return cmp.Compare(cadences[b], cadences[a]) })
 	for _, i := range due {
+		// A read admitted here owns its failure, its slot wait included, and
+		// stamps its due clock; one the budget never reaches stamps nothing.
+		if ctx.Err() != nil {
+			return
+		}
 		backgroundReads[i].read(s, ctx)
 	}
 }
@@ -173,21 +177,24 @@ func callerEnded(outer context.Context, err error) bool {
 	return !errors.Is(context.Cause(outer), errBackgroundBudget)
 }
 
-func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc, bool) {
+// paced bounds one background read by backgroundDeadline, under pace.
+func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, backgroundDeadline)
-	if s.Pace != nil && s.Pace.Wait(ctx) != nil {
-		cancel()
-		return nil, nil, false
+	return s.pace(ctx), cancel
+}
+
+// pace returns ctx pacing each request attempt sent under it on s.Pace; a nil
+// Pace paces nothing.
+func (s *Server) pace(ctx context.Context) context.Context {
+	if s.Pace == nil {
+		return ctx
 	}
-	return ctx, cancel, true
+	return plexapi.Paced(ctx, s.Pace.Wait)
 }
 
 func (s *Server) refreshSections(ctx context.Context) {
 	outer := ctx
-	ctx, cancel, ok := s.paced(ctx)
-	if !ok {
-		return
-	}
+	ctx, cancel := s.paced(ctx)
 	defer cancel()
 	secs, err := s.Client.Sections(ctx)
 	if callerEnded(outer, err) {
@@ -229,10 +236,7 @@ func (s *Server) refreshSections(ctx context.Context) {
 
 func (s *Server) refreshActivities(ctx context.Context) {
 	outer := ctx
-	ctx, cancel, ok := s.paced(ctx)
-	if !ok {
-		return
-	}
+	ctx, cancel := s.paced(ctx)
 	defer cancel()
 	acts, err := s.Client.Activities(ctx)
 	if callerEnded(outer, err) {
@@ -323,10 +327,7 @@ func activityType(t string) string {
 
 func (s *Server) refreshUpdater(ctx context.Context) {
 	outer := ctx
-	ctx, cancel, ok := s.paced(ctx)
-	if !ok {
-		return
-	}
+	ctx, cancel := s.paced(ctx)
 	defer cancel()
 	st, err := s.Client.UpdateStatus(ctx)
 	if callerEnded(outer, err) {
@@ -386,10 +387,7 @@ type prefSetting struct {
 
 func (s *Server) refreshPrefs(ctx context.Context) {
 	outer := ctx
-	ctx, cancel, ok := s.paced(ctx)
-	if !ok {
-		return
-	}
+	ctx, cancel := s.paced(ctx)
 	defer cancel()
 	var prefs plexapi.MC[struct {
 		Setting []prefSetting `json:"Setting"`

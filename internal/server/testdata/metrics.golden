@@ -47,7 +47,7 @@ plex_http_reachable 1
 # HELP plex_session_poll_reachable Whether the exporter's last /status/sessions poll succeeded (1) or failed (0)
 # TYPE plex_session_poll_reachable gauge
 plex_session_poll_reachable 1
-# HELP plex_http_retries_total HTTP retries the exporter's Plex client performed across all requests
+# HELP plex_http_retries_total HTTP retries the exporter's Plex client scheduled across all requests
 # TYPE plex_http_retries_total counter
 plex_http_retries_total 0
 # HELP plex_exporter_errors_total Exporter errors by type

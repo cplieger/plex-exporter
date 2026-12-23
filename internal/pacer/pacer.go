@@ -24,9 +24,13 @@ func New(interval time.Duration) *Pacer {
 	return &Pacer{interval: interval}
 }
 
-// Wait blocks until the caller's slot, or returns ctx's error. A cancelled
-// wait still consumes its slot, which only slows later callers.
-func (p *Pacer) Wait(ctx context.Context) error {
+// Wait blocks until the caller's slot comes or ctx ends. A caller whose ctx
+// has already ended takes no slot; one whose ctx ends during the wait keeps
+// its slot, which only slows later callers.
+func (p *Pacer) Wait(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	p.mu.Lock()
 	now := time.Now()
 	slot := p.next
@@ -38,14 +42,12 @@ func (p *Pacer) Wait(ctx context.Context) error {
 
 	d := time.Until(slot)
 	if d <= 0 {
-		return ctx.Err()
+		return
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
 	case <-t.C:
-		return nil
 	}
 }

@@ -2,6 +2,7 @@ package plex
 
 import (
 	"cmp"
+	"context"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plexapi/v4"
@@ -149,6 +151,78 @@ func TestNewClient_counts_retries(t *testing.T) {
 	}
 }
 
+func TestNewClient_a_retried_request_waits_for_its_own_slot(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry wait cancelled %t", cancelled), func(t *testing.T) {
+			fp := plextest.New(t)
+			fp.Queue("GET /", plextest.Answer{Status: http.StatusServiceUnavailable}, plextest.Answer{Body: `{"MediaContainer":{"machineIdentifier":"m"}}`})
+			c, err := NewClient(Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			asked, permits := make(chan struct{}, 4), make(chan struct{})
+			wait := func(ctx context.Context) {
+				asked <- struct{}{}
+				select {
+				case <-permits:
+				case <-ctx.Done():
+				}
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := c.Identity(plexapi.Paced(ctx, wait))
+				done <- err
+			}()
+			awaitSlot := func(try string, sent int) {
+				t.Helper()
+				select {
+				case <-asked:
+				case err := <-done:
+					t.Fatalf("Identity() returned %v before the %s asked for its slot", err, try)
+				case <-time.After(10 * time.Second):
+					t.Fatalf("the %s never asked for its slot", try)
+				}
+				if n := len(fp.Requests()); n != sent {
+					t.Fatalf("%d requests while the %s waits for its slot, want %d", n, try, sent)
+				}
+			}
+			grant := func(try string) {
+				t.Helper()
+				select {
+				case permits <- struct{}{}:
+				case err := <-done:
+					t.Fatalf("Identity() returned %v before the %s took its permit", err, try)
+				case <-time.After(10 * time.Second):
+					t.Fatalf("the %s never took its permit", try)
+				}
+			}
+			awaitSlot("first try", 0)
+			grant("first try")
+			awaitSlot("retry", 1)
+			sent := 2
+			if cancelled {
+				cancel()
+				sent = 1
+			} else {
+				grant("retry")
+			}
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Identity() never returned")
+			}
+			if cancelled != (err != nil) {
+				t.Errorf("Identity() error = %v, want one only when the retry's wait is cancelled", err)
+			}
+			if n, r := len(fp.Requests()), c.Retries(); n != sent || r != 1 {
+				t.Errorf("requests = %d, Retries() = %d, want %d and 1: a scheduled retry counts", n, r, sent)
+			}
+		})
+	}
+}
+
 func TestClient_Retries_nil_safe(t *testing.T) {
 	c := &Client{}
 	if got := c.Retries(); got != 0 {
@@ -167,7 +241,7 @@ func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
 		t.Fatal(err)
 	}
 	var end error
-	for _, err := range c.WalkSectionItems(t.Context(), "1", 0, plexapi.Page{Size: 1}, nil) {
+	for _, err := range c.WalkSectionItems(t.Context(), "1", 0, plexapi.Page{Size: 1}) {
 		end = err
 	}
 	ire, ok := errors.AsType[*plexapi.IncompleteReadError](end)

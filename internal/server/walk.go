@@ -175,12 +175,13 @@ func (s *Server) walkPass(ctx context.Context, staleOnly bool) {
 	}
 }
 
-// walkLibrary walks one library, marking each key it reads as seen by pass
-// (0 marks nothing), and stores the figures when the walk completes.
+// walkLibrary walks one library under the shared pace, its catalog pages and
+// show-year reads alike, marking each key it reads as seen by pass (0 marks
+// nothing), and stores the figures when the walk completes.
 func (s *Server) walkLibrary(ctx context.Context, lib *library.Library, pass uint32) bool {
 	gen0 := s.stampableGen()
 	start := time.Now()
-	wctx, cancel := context.WithTimeout(ctx, walkDeadline)
+	wctx, cancel := context.WithTimeout(s.pace(ctx), walkDeadline)
 	defer cancel()
 	played := func(key uint64) int64 {
 		if s.History == nil {
@@ -265,9 +266,6 @@ func (s *Server) knownShowYears(libID string) map[uint64]int {
 }
 
 func (s *Server) showYear(ctx context.Context, key uint64) int {
-	if s.wait(ctx) != nil {
-		return 0
-	}
 	it, err := s.Client.Metadata(ctx, plexapi.RatingKey(strconv.FormatUint(key, 10)))
 	if err != nil {
 		if ctx.Err() == nil {
@@ -289,10 +287,10 @@ func walkType(libType string) int {
 	}
 }
 
-// pagedItems walks one library under the shared pace. The item limit is the
-// client's row cap (plex.NewClient); its stop is reported as errWalkLimit.
+// pagedItems walks one library. The item limit is the client's row cap
+// (plex.NewClient); its stop is reported as errWalkLimit.
 func (s *Server) pagedItems(ctx context.Context, lib *library.Library) iter.Seq2[plexapi.Item, error] {
-	seq := s.Client.WalkSectionItems(ctx, plexapi.RatingKey(lib.ID), walkType(lib.Type), plexapi.Page{Size: walkPageSize}, s.wait)
+	seq := s.Client.WalkSectionItems(ctx, plexapi.RatingKey(lib.ID), walkType(lib.Type), plexapi.Page{Size: walkPageSize})
 	return func(yield func(plexapi.Item, error) bool) {
 		for it, err := range seq {
 			if err != nil {
@@ -307,13 +305,6 @@ func (s *Server) pagedItems(ctx context.Context, lib *library.Library) iter.Seq2
 			}
 		}
 	}
-}
-
-func (s *Server) wait(ctx context.Context) error {
-	if s.Pace == nil {
-		return ctx.Err()
-	}
-	return s.Pace.Wait(ctx)
 }
 
 func (s *Server) historyView() history.View {
