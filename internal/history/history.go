@@ -55,15 +55,16 @@ const (
 // Statuses lists every Status in display order.
 var Statuses = []Status{StatusComplete, StatusUnconfirmed, statusOverLimit, StatusFailed}
 
-// Source pages through watch history, calling wait before every page
-// request; *plexapi.Client satisfies it.
+// Source pages through watch history; *plexapi.Client satisfies it, and
+// paces each request attempt by the wait plexapi.Paced puts in ctx.
 type Source interface {
-	WalkHistory(ctx context.Context, sinceUnix int64, page plexapi.Page, wait func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error]
+	WalkHistory(ctx context.Context, sinceUnix int64, page plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error]
 }
 
-// Pacer delays a background request until the shared budget allows it.
+// Pacer delays a background request attempt until the shared budget allows
+// it or ctx ends.
 type Pacer interface {
-	Wait(ctx context.Context) error
+	Wait(ctx context.Context)
 }
 
 // entry is one item's newest play, as Unix seconds, and the last walk pass
@@ -175,15 +176,15 @@ var (
 	errUnconfirmed = errors.New("history end unconfirmed")
 )
 
-// read pages from since, starting at row offset start, pacing every page
-// request, handing at most pages*pageSize rows to visit. It returns the
-// rows read and reports errOverLimit when a row past that budget arrives or
-// the client's row cap stops the read, and errUnconfirmed when the read
-// ended where no count says whether the history ran out or the server
-// stopped answering.
+// read pages from since, starting at row offset start, pacing every request
+// attempt, handing at most pages*pageSize rows to visit. It returns the rows
+// read and reports errOverLimit when a row past that budget arrives or the
+// client's row cap stops the read, and errUnconfirmed when the read ended
+// where no count says whether the history ran out or the server stopped
+// answering.
 func (s *Store) read(ctx context.Context, since int64, start, pages int, visit func(plexapi.HistoryEntry)) (int, error) {
 	rows := 0
-	for e, err := range s.src.WalkHistory(ctx, since, plexapi.Page{Start: start, Size: pageSize}, s.pace.Wait) {
+	for e, err := range s.src.WalkHistory(plexapi.Paced(ctx, s.pace.Wait), since, plexapi.Page{Start: start, Size: pageSize}) {
 		if err != nil {
 			ire, ok := errors.AsType[*plexapi.IncompleteReadError](err)
 			switch {

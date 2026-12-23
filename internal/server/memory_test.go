@@ -29,7 +29,7 @@ const (
 // WalkHistory does after rows.
 type syntheticHistory struct{}
 
-func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page, _ func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
+func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
 	return func(yield func(plexapi.HistoryEntry, error) bool) {
 		for i := range memHistoryRows {
 			e := plexapi.HistoryEntry{RatingKey: strconv.Itoa(1 + i%memShowLibLeaves), ViewedAt: int64(1_600_000_000 + i), HistoryKey: "/status/sessions/history/" + strconv.Itoa(i)}

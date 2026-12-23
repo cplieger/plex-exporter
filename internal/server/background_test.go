@@ -1143,10 +1143,10 @@ func TestRefresh_a_budgeted_read_counts_a_deadline_miss_once_the_budget_ends(t *
 // background pass is bounded whatever Plex does: a hang spends
 // backgroundBudget instead of running each read's own deadline in turn. The
 // budget's end is a fault and not the caller going away, so the read it cut
-// records its type, while the reads it never reached record nothing and keep
-// their due clocks. The pacer carries that second half, so this runs the
-// configuration Server.New builds: /activities (30s) takes the first slot,
-// /library/sections (60s) hangs on the next, and the 15-minute reads wait.
+// records its type, while the reads it never admitted record nothing and keep
+// their due clocks. This runs the pacer Server.New builds: /activities (30s)
+// takes the first slot, /library/sections (60s) hangs on the next, and the
+// 15-minute reads are not admitted once the budget is spent.
 func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testing.T) {
 	saved := backgroundBudget
 	backgroundBudget = pacer.DefaultInterval + 200*time.Millisecond
@@ -1192,13 +1192,79 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	})
 }
 
+// A read the pass admits owns its slot wait: the pass budget ending while it
+// waits is that read's fault, so it records its type and stamps its due
+// clock, and the reads after it are never admitted. The caller ending during
+// the wait records and stamps nothing. /activities (30s) is admitted first,
+// its slot is an hour away, and the budget is cut below the read's own
+// deadline.
+func TestRefreshBackground_an_admitted_read_owns_its_slot_wait(t *testing.T) {
+	saved := backgroundBudget
+	backgroundBudget = 5 * time.Second
+	t.Cleanup(func() { backgroundBudget = saved })
+	for _, tc := range []struct {
+		name        string
+		callerAfter time.Duration
+		took        time.Duration
+		recorded    float64
+	}{
+		{name: "pass budget ends in the wait", took: 5 * time.Second, recorded: 1},
+		{name: "caller ends in the wait", callerAfter: time.Second, took: time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fp := newFakePlex(t)
+				srv := newWalkServer(t, fp, movies)
+				srv.Pace = pacer.New(time.Hour)
+				srv.Pace.Wait(t.Context())
+				ctx := t.Context()
+				if tc.callerAfter > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.callerAfter)
+					defer cancel()
+				}
+				start := time.Now()
+				srv.refreshBackground(ctx)
+				if took := time.Since(start); took != tc.took {
+					t.Errorf("refreshBackground() took %v, want %v", took, tc.took)
+				}
+				if n := len(fp.Requests()); n != 0 {
+					t.Errorf("%d requests reached Plex, want 0: the only admitted read never left its slot wait", n)
+				}
+				srv.mu.Lock()
+				defer srv.mu.Unlock()
+				if n := srv.ErrorCounts[metrics.ErrorActivitiesFetch]; n != tc.recorded {
+					t.Errorf("activities_fetch errors = %v, want %v", n, tc.recorded)
+				}
+				if stamped := !srv.background.lastActivities.IsZero(); stamped != (tc.recorded == 1) {
+					t.Errorf("lastActivities stamped = %t, want %t", stamped, tc.recorded == 1)
+				}
+				for _, typ := range []metrics.ErrorType{metrics.ErrorSectionsFetch, metrics.ErrorUpdaterFetch, metrics.ErrorPrefsFetch} {
+					if n := srv.ErrorCounts[typ]; n != 0 {
+						t.Errorf("%s errors = %v, want 0: the pass never admitted that read", typ, n)
+					}
+				}
+				for name, at := range map[string]time.Time{
+					"lastSections": srv.background.lastSections,
+					"lastUpdater":  srv.background.lastUpdater,
+					"lastPrefs":    srv.background.lastPrefs,
+				} {
+					if !at.IsZero() {
+						t.Errorf("%s = %v, want the zero time: the pass never admitted that read", name, at)
+					}
+				}
+			})
+		})
+	}
+}
+
 // A pass that cannot reach every due read delays the rest; it must not retire
-// them. paced returns silently without stamping a due clock, so a read the
-// pass does not reach is due again next pass, and a fixed read order starves
-// whichever read it puts last for as long as the earlier ones are slow. The
-// two 15-minute reads are the ones that order cost: nothing else publishes
-// the scan-schedule pair or moves prefs_fetch, which docs/monitoring.md tells
-// an operator to read first.
+// them. A read the spent budget never admits keeps its due clock, so it is
+// due again next pass, and a fixed read order starves whichever read it puts
+// last for as long as the earlier ones are slow. The two 15-minute reads are
+// the ones that order cost: nothing else publishes the scan-schedule pair or
+// moves prefs_fetch, which docs/monitoring.md tells an operator to read
+// first.
 func TestRefreshBackground_reaches_the_long_cadence_reads_a_slow_plex_delays(t *testing.T) {
 	saved := backgroundBudget
 	backgroundBudget = 300 * time.Millisecond

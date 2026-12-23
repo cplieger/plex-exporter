@@ -12,7 +12,7 @@ plex_session_bandwidth_kbps	gauge	server,server_id,session,user,location	Session
 plex_session_bitrate_kbps	gauge	server,server_id,session,user,location	Live stream bitrate per session (kbps). Replaces the former stream_bitrate label on plex_plays_active/plex_play_seconds_total, which caused unbounded cardinality as Plex reported changing bitrate values during adaptive streaming.
 plex_http_reachable	gauge		Whether the exporter's last poll of the configured Plex server succeeded (1) or failed (0)
 plex_session_poll_reachable	gauge		Whether the exporter's last /status/sessions poll succeeded (1) or failed (0)
-plex_http_retries_total	counter		HTTP retries the exporter's Plex client performed across all requests
+plex_http_retries_total	counter		HTTP retries the exporter's Plex client scheduled across all requests
 plex_exporter_errors_total	counter	type	Exporter errors by type
 plex_exporter_build_info	gauge	version	Always 1, labelled with the plex-exporter release this process runs
 plex_sessions_tracked	gauge		Plex sessions the exporter tracks, at most 256

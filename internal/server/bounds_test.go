@@ -250,30 +250,31 @@ func boundBackgroundBudget(t *testing.T, d time.Duration) {
 }
 
 // boundBackgroundDeadline: the read's pacing slot comes slot after it asks;
-// the deadline counts from before that wait and ends the wait too.
+// the deadline counts from before that wait and ends the wait too. Either way
+// the read failed on its own deadline, so it records its type and stamps its
+// due clock.
 func boundBackgroundDeadline(slot time.Duration) func(*testing.T, time.Duration) {
 	return func(t *testing.T, d time.Duration) {
 		fp := newFakePlex(t)
 		fp.Hang("GET /library/sections")
 		srv := newWalkServer(t, fp, movies)
 		srv.Pace = pacer.New(slot)
-		if err := srv.Pace.Wait(t.Context()); err != nil {
-			t.Fatalf("Setup: taking the pacer's first slot: %v", err)
-		}
+		srv.Pace.Wait(t.Context())
 		start := time.Now()
 		srv.refreshSections(t.Context())
 		if took := time.Since(start); took != d {
 			t.Errorf("the sections read with a slot %v away ended after %v, want %v", slot, took, d)
 		}
-		reached, want := requested(fp, "GET", "/library/sections"), 0.0
-		if slot < d {
-			want = 1
-		}
-		if reached != (slot < d) {
+		if reached := requested(fp, "GET", "/library/sections"); reached != (slot < d) {
 			t.Errorf("the sections request reached Plex = %t with a slot %v away, want %t", reached, slot, slot < d)
 		}
-		if n := errorsOf(srv, metrics.ErrorSectionsFetch); n != want {
-			t.Errorf("sections_fetch errors = %v, want %v", n, want)
+		if n := errorsOf(srv, metrics.ErrorSectionsFetch); n != 1 {
+			t.Errorf("sections_fetch errors = %v, want 1", n)
+		}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		if srv.background.lastSections.IsZero() {
+			t.Error("lastSections = the zero time, want it stamped: the read was admitted and failed")
 		}
 	}
 }

@@ -2,6 +2,7 @@ package plex
 
 import (
 	"cmp"
+	"context"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -149,6 +150,47 @@ func TestNewClient_counts_retries(t *testing.T) {
 	}
 }
 
+// A retry the transport schedules waits for its own slot under
+// plexapi.Paced: the second try reaches Plex only after a second permit,
+// and it counts as a retry.
+func TestNewClient_a_retried_request_waits_for_its_own_slot(t *testing.T) {
+	fp := plextest.New(t)
+	fp.Queue("GET /", plextest.Answer{Status: http.StatusServiceUnavailable}, plextest.Answer{Body: `{"MediaContainer":{"machineIdentifier":"m"}}`})
+	c, err := NewClient(Options{ServerURL: fp.URL(), Token: masked.NewSecret(plextest.Token)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, permits := make(chan struct{}, 4), make(chan struct{})
+	wait := func(ctx context.Context) {
+		asked <- struct{}{}
+		select {
+		case <-permits:
+		case <-ctx.Done():
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Identity(plexapi.Paced(t.Context(), wait))
+		done <- err
+	}()
+	<-asked
+	if n := len(fp.Requests()); n != 0 {
+		t.Fatalf("%d requests before the first permit, want 0", n)
+	}
+	permits <- struct{}{}
+	<-asked
+	if n := len(fp.Requests()); n != 1 {
+		t.Fatalf("%d requests while the retry waits for its slot, want 1", n)
+	}
+	permits <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatalf("Identity() after the retry's permit: %v", err)
+	}
+	if n, r := len(fp.Requests()), c.Retries(); n != 2 || r != 1 {
+		t.Errorf("requests = %d, Retries() = %d, want 2 and 1", n, r)
+	}
+}
+
 func TestClient_Retries_nil_safe(t *testing.T) {
 	c := &Client{}
 	if got := c.Retries(); got != 0 {
@@ -167,7 +209,7 @@ func TestNewClient_list_row_cap_covers_the_walk_bound(t *testing.T) {
 		t.Fatal(err)
 	}
 	var end error
-	for _, err := range c.WalkSectionItems(t.Context(), "1", 0, plexapi.Page{Size: 1}, nil) {
+	for _, err := range c.WalkSectionItems(t.Context(), "1", 0, plexapi.Page{Size: 1}) {
 		end = err
 	}
 	ire, ok := errors.AsType[*plexapi.IncompleteReadError](end)

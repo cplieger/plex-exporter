@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"net/http"
 	"runtime"
 	"slices"
 	"strconv"
@@ -13,11 +14,13 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/plexapi/v4"
+	"github.com/cplieger/plexapi/v4/plextest"
 )
 
 // fakeSource serves rows viewed at or after since, from the page's Start
-// offset, in pages of the asked size, calling wait before each page, and
+// offset, in pages of the asked size, each page refused once ctx ends, and
 // ends as plexapi's WalkHistory does: StopEndUnconfirmed after rows, or
 // StopWindowUnconfirmed on a resumed read when unnamedWindow says the first
 // answer did not name the offset asked for. A set end ends every walk.
@@ -45,7 +48,7 @@ func (f *fakeSource) walks() int {
 	return f.calls
 }
 
-func (f *fakeSource) WalkHistory(ctx context.Context, since int64, page plexapi.Page, wait func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
+func (f *fakeSource) WalkHistory(ctx context.Context, since int64, page plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -61,7 +64,7 @@ func (f *fakeSource) WalkHistory(ctx context.Context, since int64, page plexapi.
 		}
 		sel = sel[min(page.Start, len(sel)):]
 		for p := 0; p*page.Size < len(sel); p++ {
-			if err := wait(ctx); err != nil {
+			if err := ctx.Err(); err != nil {
 				yield(plexapi.HistoryEntry{}, err)
 				return
 			}
@@ -90,7 +93,7 @@ func (f *fakeSource) WalkHistory(ctx context.Context, since int64, page plexapi.
 
 type countingPacer struct{ waits int }
 
-func (p *countingPacer) Wait(context.Context) error { p.waits++; return nil }
+func (p *countingPacer) Wait(context.Context) { p.waits++ }
 
 func newStore(src Source) *Store {
 	return New(src, &countingPacer{})
@@ -334,7 +337,7 @@ func TestBootstrap_counts_every_unmatched_row_of_a_full_read(t *testing.T) {
 // WalkHistory does after rows.
 type bigKeySource struct{ n int }
 
-func (b bigKeySource) WalkHistory(context.Context, int64, plexapi.Page, func(context.Context) error) iter.Seq2[plexapi.HistoryEntry, error] {
+func (b bigKeySource) WalkHistory(context.Context, int64, plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
 	return func(yield func(plexapi.HistoryEntry, error) bool) {
 		for i := range b.n {
 			if !yield(plexapi.HistoryEntry{RatingKey: strings.Repeat("x", 1<<20) + strconv.Itoa(i), ViewedAt: 1}, nil) {
@@ -725,16 +728,23 @@ func TestPrune_skipped_after_a_rebuild(t *testing.T) {
 	}
 }
 
-func TestRead_paces_every_page_request(t *testing.T) {
+// The store reads under plexapi.Paced, so the client waits on the pacer
+// before each request it sends, the rowless page that ends the walk too.
+func TestRead_paces_every_request(t *testing.T) {
 	rows := make([]plexapi.HistoryEntry, 3*pageSize)
 	for i := range rows {
 		rows[i] = row("1", int64(i+1))
 	}
+	fp := plextest.New(t)
+	fp.SetHistory(rows...)
+	client, err := plexapi.New("http://plex.test", masked.NewSecret(plextest.Token), plexapi.WithHTTPClient(&http.Client{Transport: fp.Transport()}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := &countingPacer{}
-	s := New(&fakeSource{failPage: -1, rows: rows}, p)
-	mustBootstrap(t.Context(), t, s)
-	if p.waits != 3 {
-		t.Errorf("pacer waited %d times for a 3-page read, want 3", p.waits)
+	mustBootstrap(t.Context(), t, New(client, p))
+	if n := len(fp.Requests()); n != 4 || p.waits != n {
+		t.Errorf("pacer waited %d times for %d requests, want 4 of each: three pages and the rowless answer", p.waits, n)
 	}
 }
 

@@ -120,7 +120,7 @@ func sectionsOf(libs []library.Library) []plexapi.Section {
 
 type noPace struct{}
 
-func (noPace) Wait(ctx context.Context) error { return ctx.Err() }
+func (noPace) Wait(context.Context) {}
 
 // newWalkServer returns a Server over fp with pacing off and the given
 // libraries known, which fp lists as its sections.

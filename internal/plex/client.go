@@ -63,7 +63,8 @@ func NewClient(opts Options) (*Client, error) {
 		plexapi.WithTimeout(defaultRequestTimeout),
 		plexapi.WithMaxListRows(maxListRows),
 		plexapi.WithProxy(opts.Proxy),
-		// Wait is non-zero exactly when the transport schedules another try.
+		// Wait is non-zero exactly when the transport schedules another try, so a
+		// retry counts even when its slot wait then ends its context.
 		plexapi.WithObserver(httpclient.Observer{Attempt: func(a httpclient.Attempt) {
 			if a.Wait > 0 {
 				retries.Add(1)
