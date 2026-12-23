@@ -24,10 +24,12 @@ github.com/cplieger/go/measure/v3 v3.0.0-dev.6 h1:BgB9VExWSsJ8+r8DqqmJMbLXei4Ksf
 github.com/cplieger/go/measure/v3 v3.0.0-dev.6/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
 github.com/cplieger/go/pathinside v1.2.0-dev.4/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
+github.com/cplieger/go/proxyrule v1.0.0-dev.1 h1:VsgdcQcKz3y28RJoSp77vD5WgRCnSl1OTl+AcAc3u+Y=
+github.com/cplieger/go/proxyrule v1.0.0-dev.1/go.mod h1:gEb62MDwqpedBLboiK6S7UCM/NiyYUuYABbIolKywSQ=
 github.com/cplieger/go/slogx v1.2.0-dev.6 h1:jFf+qUR2DMFA66+a6NdW0Rk8CHffNWJOAHZeeC7K25M=
 github.com/cplieger/go/slogx v1.2.0-dev.6/go.mod h1:r0VpGqAAjjlX2zGtTlXxeA5LAku/UX0sKonsSUmTlYs=
-github.com/cplieger/go/ssrf/v2 v2.0.0-dev.16 h1:HUbbABqlQRWNpjjASXxlM3pncbCK/zBHAICPwJHj+Ng=
-github.com/cplieger/go/ssrf/v2 v2.0.0-dev.16/go.mod h1:3JsBjOc4sUosXjBLNLYBLvs3VcWR1QEZQGMN4Spw598=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.17 h1:ed7AMEduSgP9Z0IBLLSX3pEybl1Te8F7h3uL4i7u0kU=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.17/go.mod h1:t7H0TWgMbX9DmtUqSFn8VnW/4thI49TZp59RuLIkOY0=
 github.com/cplieger/go/textsafe v1.2.0-dev.3 h1:TvyPxET3BOu9Rflte2zXyILuVtDh3Cv0vBol3RBQ/C8=
 github.com/cplieger/go/textsafe v1.2.0-dev.3/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
 github.com/cplieger/go/urlform v1.3.0-dev.2 h1:vy/2eO26zrubrD7hsyBPfuKcHQ5jImocvkBm5UPO1ug=
