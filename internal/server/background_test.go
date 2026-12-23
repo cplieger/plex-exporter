@@ -1192,9 +1192,9 @@ func TestRefreshBackground_bounds_the_pass_and_records_the_read_it_cut(t *testin
 	})
 }
 
-// /activities (30s) is admitted first, its slot is an hour away, and the
-// budget is cut below the read's own deadline, so the pass ends inside that
-// read's slot wait.
+// Every due clock is unset, so /activities, the shortest cadence, is admitted
+// first. Its slot is an hour away, and the budget sits below the read's own
+// deadline.
 func TestRefreshBackground_an_admitted_read_owns_its_slot_wait(t *testing.T) {
 	saved := backgroundBudget
 	backgroundBudget = 5 * time.Second

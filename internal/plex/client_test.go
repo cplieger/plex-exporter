@@ -188,15 +188,25 @@ func TestNewClient_a_retried_request_waits_for_its_own_slot(t *testing.T) {
 					t.Fatalf("%d requests while the %s waits for its slot, want %d", n, try, sent)
 				}
 			}
+			grant := func(try string) {
+				t.Helper()
+				select {
+				case permits <- struct{}{}:
+				case err := <-done:
+					t.Fatalf("Identity() returned %v before the %s took its permit", err, try)
+				case <-time.After(10 * time.Second):
+					t.Fatalf("the %s never took its permit", try)
+				}
+			}
 			awaitSlot("first try", 0)
-			permits <- struct{}{}
+			grant("first try")
 			awaitSlot("retry", 1)
 			sent := 2
 			if cancelled {
 				cancel()
 				sent = 1
 			} else {
-				permits <- struct{}{}
+				grant("retry")
 			}
 			select {
 			case err = <-done:

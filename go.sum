@@ -34,8 +34,8 @@ github.com/cplieger/go/urlform v1.3.0-dev.2 h1:vy/2eO26zrubrD7hsyBPfuKcHQ5jImocv
 github.com/cplieger/go/urlform v1.3.0-dev.2/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
 github.com/cplieger/go/xmlx v1.2.0-dev.1 h1:ddWy9w6O/HytTidbMhJ/48lm6bsq43E/G7lLIGZosBE=
 github.com/cplieger/go/xmlx v1.2.0-dev.1/go.mod h1:9XU9JYJxrsyCGp1sY2yGIqswAX6k2nXPgBkNfvknNEU=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.44 h1:dzV3EU4BvguOhgCnydSKS04CxZ2LzzbHCPjQ29TJ54M=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.44/go.mod h1:z+HeIvJQoZD8M5Ql9UH0SPtBJBkqA7y/PsrC1O2IVvo=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.45 h1:69dChswgAFSzUuJ0+eCYuarD/lah5LKs/UgCilsZPag=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.45/go.mod h1:z+HeIvJQoZD8M5Ql9UH0SPtBJBkqA7y/PsrC1O2IVvo=
 github.com/valyala/fastrand v1.1.0 h1:f+5HkLW4rsgzdNoleUOB69hyT9IlD2ZQh9GyDMfb5G8=
 github.com/valyala/fastrand v1.1.0/go.mod h1:HWqCzkrkg6QXT8V2EXWvXCoow7vLwOFN002oeRzjapQ=
 github.com/valyala/histogram v1.2.0 h1:wyYGAZZt3CpwUiIb9AU/Zbllg1llXyrtApRS815OLoQ=
