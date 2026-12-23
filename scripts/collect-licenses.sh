@@ -66,7 +66,8 @@ if [ -n "$APK$MANIFEST" ]; then
     exit 2
   fi
   # Alpine mode. Each origin's texts come from the source archives its APKBUILD names at
-  # the aports commit apk recorded (c:), fetched from Alpine's distfiles mirror and
+  # the aports commit apk recorded (c:), fetched from Alpine's distfiles mirror (or, when it
+  # answers 404, from the APKBUILD's own HTTPS URL) and
   # checked against that APKBUILD's sha512sums: every license-named file in them, at its
   # path in the folder holding the APKBUILD's builddir. The SPDX text of each id in its
   # packages' L: fields is added under spdx/. An origin whose source has no license file
@@ -158,14 +159,26 @@ if [ -n "$APK$MANIFEST" ]; then
     exit 1
   fi
 
-  # A 404 from the main tree is the normal answer for a community package, so that
-  # probe retries only curl's transient errors; every other fetch retries any error.
+  # A 404 is a normal answer from the main tree (a community package) and from distfiles
+  # (a source its nightly sync has not added yet), so only the community fetch retries
+  # every error; the others retry curl's transient errors.
   fetch() { # fetch FILE URL [CURL_OPTION ...]
     fetch_file=$1
     fetch_url=$2
     shift 2
-    curl -fsS --connect-timeout 10 --max-time 300 --retry 3 --retry-connrefused \
-      --retry-delay 5 "$@" -o "$fetch_file" "$fetch_url"
+    curl -q -fsS --connect-timeout 10 --max-time 300 --retry 3 --retry-connrefused \
+      --retry-delay 5 "$@" -o "$fetch_file" -- "$fetch_url"
+  }
+
+  # Only an HTTP 200 delivers an archive (a mirror's 3xx would hand on its redirect body).
+  # On a miss, $code holds the status and $why it with curl's exit code; the caller names
+  # the miss, so curl's own line is not printed.
+  archive() { # archive FILE URL [CURL_OPTION ...]
+    if code=$(fetch "$@" --globoff -w '%{http_code}' 2>/dev/null); then rc=0; else rc=$?; fi
+    [ "$rc" != 0 ] || [ "$code" != 200 ] || return 0
+    why="HTTP $code"
+    [ "$rc" = 0 ] || why="$why, curl exit $rc"
+    return 1
   }
 
   # Two different texts never share a path, so neither silently replaces the other; the
@@ -251,8 +264,13 @@ if [ -n "$APK$MANIFEST" ]; then
     hasbd=""
     found=0
     while IFS= read -r s; do
-      case "$s" in *://*) ;; *) continue ;; esac
-      case "$s" in *::*) file=${s%%::*} ;; *) file=${s##*/} ;; esac
+      # abuild's own reading of a source entry (is_remote, filename_from_uri): the URL
+      # follows the first "::", and the file is the base name of what precedes it; an
+      # entry with no "::" is the URL, and its file the URL's last path part.
+      uri=${s#*::}
+      case "$uri" in http://* | https://* | ftp://*) ;; *) continue ;; esac
+      file=${s%%::*}
+      file=${file##*/}
       # abuild's default_unpack list: the package was built from these archives' files
       # only, and nothing else (a signature, a man page) is an archive.
       case "$file" in
@@ -264,9 +282,21 @@ if [ -n "$APK$MANIFEST" ]; then
         exit 1
       fi
       url=$DISTFILES/$release/$file
-      if ! fetch "$d/$file" "$url" --retry-all-errors; then
-        printf 'collect-licenses: %s: cannot fetch %s\n' "$origin" "$url" >&2
-        exit 1
+      via=""
+      if ! archive "$d/$file" "$url"; then
+        if [ "$code" != 404 ]; then
+          printf 'collect-licenses: %s: cannot fetch %s (%s)\n' "$origin" "$url" "$why" >&2
+          exit 1
+        fi
+        # The sha512 check below, from the pinned APKBUILD, decides what is used; HTTPS
+        # alone keeps a redirect off plain-HTTP services.
+        if ! archive "$d/$file" "$uri" -L --max-redirs 5 --proto =https --proto-redir =https; then
+          printf 'collect-licenses: %s: cannot fetch %s: %s answered HTTP 404 and %s %s; distfiles adds new sources in its nightly sync, about 01:00 to 02:00 UTC, so re-run the job after it\n' \
+            "$origin" "$file" "$url" "$uri" "$why" >&2
+          exit 1
+        fi
+        via=${uri#*://}
+        via=${via%%/*}
       fi
       want=$(awk -v f="$file" '$2 == f { print $1; exit }' "$d/sums")
       got=$(sha512sum "$d/$file" | cut -d' ' -f1)
@@ -274,6 +304,7 @@ if [ -n "$APK$MANIFEST" ]; then
         printf 'collect-licenses: %s: %s does not match the APKBUILD'\''s sha512sums\n' "$origin" "$file" >&2
         exit 1
       fi
+      [ -z "$via" ] || printf 'collect-licenses: %s: %s is not on distfiles, so it was fetched from its source URL on %s\n' "$origin" "$file" "$via" >&2
       # One archive at a time: abuild unpacks them all into one srcdir, where a later
       # archive's license file silently replaces an earlier one's at the same path.
       rm -rf "$d/src"
