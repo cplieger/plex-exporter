@@ -47,7 +47,7 @@ Host CPU and memory and the bandwidth counter come from statistics endpoints tha
 
 A library's `plex_library_items` series is absent until its count has been read once. A library read as empty reports `0`.
 
-The library content series appear after a library's first complete item-by-item read, and a library that fails a later read keeps the figures of its last complete one. The watch figures appear only once watch history has been read in full, which a history holding plays never confirms, because Plex sends it with no count. [Metrics reference](metrics.md#watch-figures) explains when they are hidden.
+The library content series appear after a library's first complete item-by-item read, and a library that fails a later read keeps the figures of its last complete one. The watch figures appear only once watch history has been read in full. [Metrics reference](metrics.md#watch-figures) explains when they are hidden.
 
 ## Why it is built this way
 

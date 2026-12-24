@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -100,12 +99,11 @@ func newStore(src Source) *Store {
 }
 
 // mustBootstrap runs the full read a test builds on and stops the test
-// unless it keeps its map as unconfirmed, the end of every history read that
-// hands rows over, so a broken setup is not reported as a later failure.
+// unless it completes, so a broken setup is not reported as a later failure.
 func mustBootstrap(ctx context.Context, t *testing.T, s *Store) {
 	t.Helper()
-	if st := s.Bootstrap(ctx); st != StatusUnconfirmed {
-		t.Fatalf("Setup: Bootstrap() = %q, want unconfirmed", st)
+	if st := s.Bootstrap(ctx); st != StatusComplete {
+		t.Fatalf("Setup: Bootstrap() = %q, want complete", st)
 	}
 }
 
@@ -113,26 +111,24 @@ func row(key string, viewedAt int64) plexapi.HistoryEntry {
 	return plexapi.HistoryEntry{RatingKey: key, ViewedAt: viewedAt}
 }
 
-// A history read that hands rows over ends on StopEndUnconfirmed, which a
-// finished history and a server that stopped answering reach alike, so the
-// rows are kept but never published as a full read.
-func TestBootstrap_unconfirmed_end_keeps_the_rows_and_is_not_current(t *testing.T) {
+// Every history read that hands rows over ends on an answer listing none
+// (plexapi StopEndUnconfirmed), so that end is a full read.
+func TestBootstrap_of_a_history_with_plays_is_complete(t *testing.T) {
 	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("7", 100), row("7", 300), row("8", 200), row("7", 300)}}
 	s := newStore(src)
-	if st := s.Bootstrap(t.Context()); st != StatusUnconfirmed {
-		t.Fatalf("Bootstrap() = %q, want unconfirmed", st)
+	if st := s.Bootstrap(t.Context()); st != StatusComplete {
+		t.Fatalf("Bootstrap() = %q, want complete", st)
 	}
 	if got := s.Visit(7, 0); got != 300 {
 		t.Errorf("Visit(7, 0) = %d, want 300", got)
 	}
-	if v := s.View(); v.Current || !v.LastSuccess.IsZero() || v.Unmatched != 0 {
-		t.Errorf("View() = %+v, want not current, no last success and no unmatched rows", v)
+	if v := s.View(); !v.Current || v.LastSuccess.IsZero() || v.Unmatched != 0 {
+		t.Errorf("View() = %+v, want current, a last success and no unmatched rows", v)
 	}
 }
 
-// Only an empty history whose first answer counts its rows ends a read with
-// no error, so it is the one full read that completes.
-func TestBootstrap_empty_counted_history_is_complete(t *testing.T) {
+// A server nobody has played anything on answers no row at all.
+func TestBootstrap_of_an_empty_history_is_complete(t *testing.T) {
 	s := newStore(&fakeSource{failPage: -1})
 	if st := s.Bootstrap(t.Context()); st != StatusComplete {
 		t.Fatalf("Bootstrap() = %q, want complete", st)
@@ -142,9 +138,8 @@ func TestBootstrap_empty_counted_history_is_complete(t *testing.T) {
 	}
 }
 
-// Rows an increment or a catch-up hands over end unconfirmed too, so a
-// complete map that takes them is no longer complete.
-func TestIncremental_and_catchup_unconfirmed_end_turns_complete_to_unconfirmed(t *testing.T) {
+// New plays taken by an increment or a catch-up keep the figures shown.
+func TestIncremental_and_catchup_with_plays_keep_the_map_current(t *testing.T) {
 	for name, read := range map[string]func(*Store, context.Context) error{
 		"incremental": (*Store).Incremental,
 		"catchup":     (*Store).catchup,
@@ -159,95 +154,11 @@ func TestIncremental_and_catchup_unconfirmed_end_turns_complete_to_unconfirmed(t
 			if err := read(s, t.Context()); err != nil {
 				t.Fatalf("%s() error = %v", name, err)
 			}
-			if v := s.View(); v.Status != StatusUnconfirmed || v.Current {
-				t.Errorf("View() Status, Current = %q, %v, want unconfirmed, false", v.Status, v.Current)
+			if v := s.View(); v.Status != StatusComplete || !v.Current {
+				t.Errorf("View() Status, Current = %q, %v, want complete, true", v.Status, v.Current)
 			}
 			if got := s.Visit(4, 0); got != src.rows[0].ViewedAt {
 				t.Errorf("Visit(4, 0) = %d, want %d: the rows are kept", got, src.rows[0].ViewedAt)
-			}
-		})
-	}
-}
-
-// A row read into a complete map is unconfirmed as soon as it is read, so
-// an increment that fails after its first page leaves no completeness claim
-// over the plays it already merged.
-func TestIncremental_failure_after_rows_still_unconfirms_a_complete_map(t *testing.T) {
-	src := &fakeSource{failPage: -1}
-	s := newStore(src)
-	if st := s.Bootstrap(t.Context()); st != StatusComplete {
-		t.Fatalf("Setup: Bootstrap() = %q, want complete", st)
-	}
-	src.failPage = 1
-	for i := range pageSize + 1 {
-		src.rows = append(src.rows, row(strconv.Itoa(i+1), int64(1000+i)))
-	}
-	if err := s.Incremental(t.Context()); err == nil {
-		t.Fatal("Incremental() error = nil, want the page error")
-	}
-	if v := s.View(); v.Status != StatusUnconfirmed || v.Current {
-		t.Errorf("View() Status, Current = %q, %v, want unconfirmed, false", v.Status, v.Current)
-	}
-	if got := s.Visit(1, 0); got != 1000 {
-		t.Errorf("Visit(1, 0) = %d, want 1000: the first page's rows are kept", got)
-	}
-}
-
-// plexapi ends an empty history read on StopEndUnconfirmed when its first
-// answer carries no count and with no error when it counts zero rows. Only
-// the counted empty read of the whole history confirms an empty map.
-func TestIncremental_counted_empty_history_confirms_an_empty_unconfirmed_map(t *testing.T) {
-	src := &fakeSource{failPage: -1, end: &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed}}
-	s := newStore(src)
-	mustBootstrap(t.Context(), t, s)
-	src.end = nil
-	if err := s.Incremental(t.Context()); err != nil {
-		t.Fatalf("Incremental() error = %v", err)
-	}
-	if v := s.View(); v.Status != StatusComplete || !v.Current {
-		t.Errorf("View() Status, Current = %q, %v, want complete, true", v.Status, v.Current)
-	}
-}
-
-// A counted empty window after the cursor says nothing about the plays
-// before it, so a map a prune emptied stays unconfirmed.
-func TestIncremental_counted_empty_window_keeps_a_pruned_map_unconfirmed(t *testing.T) {
-	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
-	s := newStore(src)
-	mustBootstrap(t.Context(), t, s)
-	if n := s.Prune(1, 2000, s.View().Gen); n != 1 {
-		t.Fatalf("Setup: Prune() = %d, want 1", n)
-	}
-	src.rows = nil
-	if err := s.Incremental(t.Context()); err != nil {
-		t.Fatalf("Incremental() error = %v", err)
-	}
-	if v := s.View(); v.Status != StatusUnconfirmed || v.Current {
-		t.Errorf("View() Status, Current = %q, %v, want unconfirmed, false", v.Status, v.Current)
-	}
-}
-
-// Rows already held came from a read nothing confirmed, and a later empty
-// history does not confirm it, so a map holding any row is never promoted.
-func TestIncremental_counted_empty_history_keeps_a_map_with_rows_unconfirmed(t *testing.T) {
-	for name, held := range map[string]plexapi.HistoryEntry{
-		"play":      row("1", 100),
-		"unmatched": row("x", 0),
-		"deleted":   row("", 0),
-	} {
-		t.Run(name, func(t *testing.T) {
-			src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{held}}
-			s := newStore(src)
-			mustBootstrap(t.Context(), t, s)
-			src.rows = nil
-			if err := s.Incremental(t.Context()); err != nil {
-				t.Fatalf("Incremental() error = %v", err)
-			}
-			if got := src.since[len(src.since)-1]; got != 0 {
-				t.Fatalf("Setup: Incremental read since %d, want 0", got)
-			}
-			if v := s.View(); v.Status != StatusUnconfirmed || v.Current {
-				t.Errorf("View() Status, Current = %q, %v, want unconfirmed, false", v.Status, v.Current)
 			}
 		})
 	}
@@ -399,7 +310,7 @@ func TestBootstrap_row_cap_stop_is_over_limit(t *testing.T) {
 }
 
 // Any other incomplete read is a failure.
-func TestBootstrap_incomplete_read_other_than_an_unconfirmed_end_fails(t *testing.T) {
+func TestBootstrap_incomplete_read_fails(t *testing.T) {
 	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10)}}
 	s := newStore(src)
 	mustBootstrap(t.Context(), t, s)
@@ -434,8 +345,8 @@ func TestIncremental_failure_keeps_state_and_cursor(t *testing.T) {
 	if err := s.Incremental(t.Context()); err == nil {
 		t.Fatal("Incremental() error = nil, want the page error")
 	}
-	if s.Visit(1, 0) != 1000 || s.View().Status != StatusUnconfirmed {
-		t.Errorf("after a failed increment Visit(1, 0)=%d Status=%q, want 1000 and unconfirmed", s.Visit(1, 0), s.View().Status)
+	if s.Visit(1, 0) != 1000 || !s.View().Current {
+		t.Errorf("after a failed increment Visit(1, 0)=%d Current=%v, want 1000 and true", s.Visit(1, 0), s.View().Current)
 	}
 	src.failPage = -1
 	src.rows = append(src.rows, row("2", 1200))
@@ -746,31 +657,4 @@ func TestRead_paces_every_request(t *testing.T) {
 	if n := len(fp.Requests()); n != 4 || p.waits != n {
 		t.Errorf("pacer waited %d times for %d requests, want 4 of each: three pages and the rowless answer", p.waits, n)
 	}
-}
-
-// An unconfirmed bootstrap keeps its map, so Run follows it with increments
-// instead of reading the whole history again.
-func TestRun_unconfirmed_bootstrap_is_followed_not_retried(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
-		s := newStore(src)
-		ctx, cancel := context.WithCancel(t.Context())
-		rebuilt := make(chan struct{}, 1)
-		go s.Run(ctx, func() { rebuilt <- struct{}{} }, func() { t.Error("error callback after an unconfirmed end") })
-		synctest.Wait()
-		select {
-		case <-rebuilt:
-		default:
-			t.Fatal("no rebuild signal after an unconfirmed bootstrap")
-		}
-		time.Sleep(incrementalInterval)
-		synctest.Wait()
-		src.set(func(f *fakeSource) {
-			if want := []int64{0, 1000 - incrementalOverlap}; !slices.Equal(f.since, want) {
-				t.Errorf("reads started at since %v, want %v: one bootstrap, then an increment", f.since, want)
-			}
-		})
-		cancel()
-		synctest.Wait()
-	})
 }

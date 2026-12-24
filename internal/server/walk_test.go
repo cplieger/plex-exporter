@@ -106,15 +106,18 @@ func neverBytes(t *testing.T, srv *Server, lib string) (float64, bool) {
 	return valueOf(t, srv, metrics.DescWatchAgeBytes, libMatch(lib, "last_watched", "never"))
 }
 
-func TestWalkPass_publishes_largest_items_with_last_played(t *testing.T) {
+func TestWalkPass_publishes_largest_items_and_watch_figures(t *testing.T) {
 	fp := newFakePlex(t)
 	played := time.Now().Add(-time.Hour).Unix()
 	srv := newWalkServer(t, fp, movies)
 	fp.SetItems("1", movieRow(10, 500), movieRow(11, 900))
-	srv.History = history.New(fixedHistory{{RatingKey: "10", ViewedAt: played}}, noPace{})
+	fp.SetHistory(plexapi.HistoryEntry{RatingKey: "10", ViewedAt: played})
 	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)
 
+	if v, ok := neverBytes(t, srv, "1"); !ok || v != 900 {
+		t.Errorf("never-played bytes = %v (present %v), want 900 for the item without a play", v, ok)
+	}
 	if v, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("1", "rating_key", "11", "title", "Movie 11", "year", "2001")); !ok || v != 900 {
 		t.Errorf("top item 11 bytes = %v (present %v), want 900", v, ok)
 	}
@@ -132,41 +135,6 @@ func TestWalkPass_publishes_largest_items_with_last_played(t *testing.T) {
 	}
 }
 
-// A history read that hands rows over ends on plexapi's StopEndUnconfirmed,
-// which a finished history and a server that stopped answering reach alike,
-// so the watch figures stay hidden while the item sizes publish.
-func TestWalkPass_unconfirmed_history_withholds_watch_figures(t *testing.T) {
-	fp := newFakePlex(t)
-	srv := newWalkServer(t, fp, movies)
-	fp.SetItems("1", movieRow(10, 500), movieRow(11, 900))
-	fp.SetHistory(plexapi.HistoryEntry{RatingKey: "10", ViewedAt: time.Now().Add(-time.Hour).Unix()})
-	bootstrap(t, srv, history.StatusUnconfirmed)
-	srv.walkPass(t.Context(), false)
-
-	for st, want := range map[string]float64{"complete": 0, "unconfirmed": 1} {
-		if v, ok := valueOf(t, srv, metrics.DescHistoryReadStatus, map[string]string{"status": st}); !ok || v != want {
-			t.Errorf("history_read_status{status=%q} = %v (present %v), want %v", st, v, ok, want)
-		}
-	}
-	if got := series(t, srv, metrics.DescHistoryLastSuccess); len(got) != 0 {
-		t.Errorf("history last-success series after an unconfirmed full read = %v, want none", got)
-	}
-	for _, d := range []*metrics.Desc{metrics.DescTopItemLastPlayed, metrics.DescWatchAgeBytes, metrics.DescWatchAgeItems} {
-		if got := series(t, srv, d); len(got) != 0 {
-			t.Errorf("%s after an unconfirmed history read = %v, want none", d.Name, got)
-		}
-	}
-	if v, ok := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); !ok || v != 0 {
-		t.Errorf("watch_age_complete = %v (present %v), want 0", v, ok)
-	}
-	if v, ok := valueOf(t, srv, metrics.DescTopItemBytes, libMatch("1", "rating_key", "11")); !ok || v != 900 {
-		t.Errorf("top item 11 bytes = %v (present %v), want 900", v, ok)
-	}
-	if got := srv.History.Visit(10, 0); got == 0 {
-		t.Error("Visit(10, 0) = 0, want the play kept from the unconfirmed read")
-	}
-}
-
 // A failed library keeps its previous figures and its watched keys, and an
 // item added and played while a pass runs keeps its play.
 func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
@@ -180,7 +148,7 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	// Item 602 sits on the second page, the one that fails below.
 	plays := []plexapi.HistoryEntry{{RatingKey: "602", ViewedAt: now.Add(-48 * time.Hour).Unix()}, {RatingKey: "900", ViewedAt: now.Add(-time.Hour).Unix()}}
 	fp.SetHistory(plays...)
-	bootstrap(t, srv, history.StatusUnconfirmed)
+	bootstrap(t, srv, history.StatusComplete)
 	srv.walkPass(t.Context(), false)
 	before, ok := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080"))
 	if !ok {
@@ -237,8 +205,7 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 }
 
 // Watch figures publish only from a walk stamped with the history
-// generation that is current now. The history is empty, the one full read
-// plexapi ends with no error.
+// generation that is current now.
 func TestWalkPass_watch_figures_wait_for_a_walk_at_the_current_generation(t *testing.T) {
 	setup := func(t *testing.T) (*fakePlex, *Server) {
 		fp := newFakePlex(t)
@@ -379,7 +346,7 @@ func TestWalkPass_deleted_item_history_rows_are_counted_apart(t *testing.T) {
 	srv := newWalkServer(t, fp, movies)
 	fp.SetItems("1", movieRow(10, 500), movieRow(11, 900))
 	lines := queueHistory(t, fp, "history-live-shape.json")
-	bootstrap(t, srv, history.StatusUnconfirmed)
+	bootstrap(t, srv, history.StatusComplete)
 	var asked []string
 	for _, line := range fp.Requests() {
 		if strings.HasPrefix(line, "GET /status/sessions/history/all") {

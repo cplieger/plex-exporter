@@ -116,8 +116,8 @@ func TestBootstrap_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 			plays[i] = plexapi.HistoryEntry{RatingKey: "10", ViewedAt: int64(1700000000 + i)}
 		}
 		fp.SetHistory(plays...)
-		if st := srv.History.Bootstrap(t.Context()); st != history.StatusUnconfirmed {
-			t.Fatalf("Bootstrap() over five %d-row pages = %q, want unconfirmed", shortPage, st)
+		if st := srv.History.Bootstrap(t.Context()); st != history.StatusComplete {
+			t.Fatalf("Bootstrap() over five %d-row pages = %q, want complete", shortPage, st)
 		}
 		if got, want := srv.History.Visit(10, 0), int64(1700000000+5*shortPage-1); got != want {
 			t.Errorf("Visit(10, 0) = %d, want %d from the last page", got, want)
