@@ -172,7 +172,6 @@ plex_library_watch_age_complete{server="Home \"Plex\"\\Server",server_id="mid1"}
 plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="complete"} 1
 plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="failed"} 0
 plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="over_limit"} 0
-plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="unconfirmed"} 0
 # HELP plex_history_last_success_timestamp_seconds When the exporter last read watch history successfully, as a Unix time
 # TYPE plex_history_last_success_timestamp_seconds gauge
 plex_history_last_success_timestamp_seconds{server="Home \"Plex\"\\Server",server_id="mid1"} 946684920

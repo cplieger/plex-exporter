@@ -63,7 +63,7 @@ func TestMemoryChild(t *testing.T) {
 		t.Skip("runs only as the child of TestMemory_large_library_and_history_stay_bounded")
 	}
 	h := history.New(syntheticHistory{}, noPace{})
-	if st := h.Bootstrap(t.Context()); st != history.StatusUnconfirmed {
+	if st := h.Bootstrap(t.Context()); st != history.StatusComplete {
 		t.Fatalf("Bootstrap() = %q", st)
 	}
 	keys := 0
