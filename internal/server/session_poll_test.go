@@ -507,13 +507,12 @@ func TestRefreshSessions_unresolved_library_refetches_metadata(t *testing.T) {
 
 // TestRefreshSessions_metadata_absent_records_error pins the disposition of a
 // library item a live session points at but the server will not return.
-// plexapi's Metadata answers an unknown answer for a 404 and for a container
-// without the asked key alike, and fetchSessionMedia treats every error the
-// same way: Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The
+// plexapi's Metadata fails for a 404 and for a container without the asked key,
+// and fetchSessionMedia treats every error the same way: Warn plus plex_exporter_errors_total{type="metadata_fetch"}. The
 // session stays tracked with its state, without library labels.
 func TestRefreshSessions_metadata_absent_records_error(t *testing.T) {
 	tests := map[string]*plextest.Answer{
-		// The fake holds no item 700, so it answers Plex's marked 404.
+		// The fake holds no item 700, so it answers Plex's own 404.
 		"not_found":       nil,
 		"empty_container": {Body: `{"MediaContainer":{"Metadata":[]}}`},
 	}

@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/outbound/httpclient"
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
@@ -300,12 +301,22 @@ func TestBootstrap_row_cap_stop_is_over_limit(t *testing.T) {
 	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10)}}
 	s := newStore(src)
 	mustBootstrap(t.Context(), t, s)
-	src.end = &plexapi.IncompleteReadError{Stop: plexapi.StopRowLimit, Read: 1, Limit: 1}
+	src.end = &plexapi.IncompleteReadError{Stop: plexapi.StopRowLimit, Read: 1}
 	if st := s.Bootstrap(t.Context()); st != statusOverLimit {
 		t.Fatalf("Bootstrap() = %q after StopRowLimit, want %q", st, statusOverLimit)
 	}
 	if s.Visit(1, 0) != 0 {
 		t.Errorf("Visit(1, 0) = %d, want 0: a read over the limit is discarded", s.Visit(1, 0))
+	}
+}
+
+// A page that stalled is a failure to read again soon, not a history too long
+// to read.
+func TestBootstrap_a_stalled_page_is_a_failure(t *testing.T) {
+	stalled := httpclient.AttemptTimeout(context.DeadlineExceeded)
+	s := newStore(&fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10)}, end: stalled})
+	if st := s.Bootstrap(t.Context()); st != StatusFailed {
+		t.Errorf("Bootstrap() = %q after a stalled page, want %q", st, StatusFailed)
 	}
 }
 
@@ -648,7 +659,7 @@ func TestRead_paces_every_request(t *testing.T) {
 	}
 	fp := plextest.New(t)
 	fp.SetHistory(rows...)
-	client, err := plexapi.New("http://plex.test", masked.NewSecret(plextest.Token), plexapi.WithHTTPClient(&http.Client{Transport: fp.Transport()}))
+	client, err := plexapi.New("http://plex.test", masked.NewSecret(plextest.Token), &http.Client{Transport: fp.Transport()})
 	if err != nil {
 		t.Fatal(err)
 	}

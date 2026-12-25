@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
@@ -61,10 +61,10 @@ func TestNewClient_ca_read_error_never_quotes_the_path(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct{ path, want string }{
-		"missing":   {filepath.Join(dir, "plex-token-a1b2c3.pem"), "PLEX_CA_CERT_PATH: cannot read the CA file: no such file or directory"},
-		"directory": {dir, "PLEX_CA_CERT_PATH: the CA file is not a regular file"},
-		"too large": {big, "PLEX_CA_CERT_PATH: the CA file is larger than 1 MiB"},
-		"relative":  {"plex-token-a1b2c3.pem", "PLEX_CA_CERT_PATH: the CA file path is not a valid absolute path"},
+		"missing":   {filepath.Join(dir, "plex-token-a1b2c3.pem"), "setting PLEX_CA_CERT_PATH: its file cannot be used: no such file or directory"},
+		"directory": {dir, "setting PLEX_CA_CERT_PATH: its file cannot be used: is not a regular file"},
+		"too large": {big, "setting PLEX_CA_CERT_PATH: its file cannot be used: is larger than allowed"},
+		"relative":  {"plex-token-a1b2c3.pem", "setting PLEX_CA_CERT_PATH: it is no path that begins with /"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewClient(Options{ServerURL: "https://plex:32400", Token: masked.NewSecret("tok"), CACertPath: tc.path})
@@ -87,7 +87,7 @@ func TestNewClient_ca_cert_path_invalid_pem_errors(t *testing.T) {
 	if err == nil {
 		t.Fatal("garbage PEM accepted")
 	}
-	if want := "PLEX_CA_CERT_PATH: the CA file holds no PEM certificate"; err.Error() != want {
+	if want := "setting PLEX_CA_CERT_PATH: its file cannot be used: no PEM certificate in it"; err.Error() != want {
 		t.Errorf("error = %q, want %q", err.Error(), want)
 	}
 }

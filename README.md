@@ -69,7 +69,7 @@ scrape_configs:
       - targets: ["192.0.2.20:9594"]
 ```
 
-Run `docker logs plex-exporter`. You should see `connected to plex server` with your server's name. If you see `cannot connect to plex server` with `401 Unauthorized`, the token is wrong.
+Run `docker logs plex-exporter`. You should see `connected to plex server` with your server's name. If you see `cannot connect to plex server` with `HTTP 401`, the token is wrong.
 
 On Unraid, open the **Apps** tab, search for plex-exporter and click **Install**.
 
@@ -127,11 +127,11 @@ The exporter only connects out, to the Plex server you configure, through the pr
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
+The container exits at startup when `PLEX_URL` is unset, is not an http or https address with a host, or holds a user, a password, a query or a fragment. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
 
 Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout or a 5xx, leaves it running and healthy, with the `plex_http_reachable` metric at `0`. It retries every 5 seconds.
 
-- The log shows `cannot connect to plex server` with `401 Unauthorized`. The token is wrong or revoked, so find it again with step 1 of the quick start.
+- The log shows `cannot connect to plex server` with `HTTP 401`. The token is wrong or revoked, so find it again with step 1 of the quick start.
 - The log shows `initial plex connection failed; starting in degraded state`. The exporter cannot reach `PLEX_URL` yet, so try that address from another device.
 - Host CPU, memory and `plex_transmit_bytes_total` are missing. They need Plex Pass, and appear once Plex has answered for them.
 - A scrape or a health probe gets `403` with `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent. Add that name or address to `ALLOWED_HOSTS`.

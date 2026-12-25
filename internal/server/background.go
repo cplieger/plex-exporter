@@ -411,8 +411,6 @@ func (s *Server) refreshPrefs(ctx context.Context) {
 		publish, unknown = true, true
 		unknownCause, unknownArgs = "server preferences route not served", []any{"error", err}
 	case err != nil:
-		// /:/prefs is a route call, so the only unknown answer it can carry is
-		// the code-200 kind the library reports permanent: no transient gate.
 		slog.Warn("server preferences unavailable", "error", err)
 		s.recordError(metrics.ErrorPrefsFetch)
 	default:

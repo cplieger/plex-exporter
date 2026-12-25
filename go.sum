@@ -4,6 +4,8 @@ github.com/VictoriaMetrics/metricsql v0.87.6 h1:ntNG1DIPuodX4K/PA/fHHOW3ZyfIQBi/
 github.com/VictoriaMetrics/metricsql v0.87.6/go.mod h1:d4EisFO6ONP/HIGDYTAtwrejJBBeKGQYiRl095bS4QQ=
 github.com/cplieger/go/apptest v1.0.0-dev.24 h1:DziGhaJO3B3GHCe3oTZ3T7dZ6cY1Ze7jSMvCmxe4AsA=
 github.com/cplieger/go/apptest v1.0.0-dev.24/go.mod h1:E7szrealragGOS5rMT0GWI3l8qpIPzXDBHBWNVl+WR4=
+github.com/cplieger/go/core v1.0.0-dev.2 h1:BmrAOc03ulml2f1wMRENHSrPeKN9TpDL2CtNPuoimDg=
+github.com/cplieger/go/core v1.0.0-dev.2/go.mod h1:R5SA03YF4OhOyyyNCrcsk+QN98CXMpOo89dhp3YaRvk=
 github.com/cplieger/go/envx/v3 v3.0.0-dev.22 h1:zN3oRe7J0pjf7T61t2rFflwN1tgEIbtTFQvq3vc3NIs=
 github.com/cplieger/go/envx/v3 v3.0.0-dev.22/go.mod h1:0LwQVz+zKHv3FM3CczKK+GugpSjeLEeb4aVoAtMzQe0=
 github.com/cplieger/go/errcode v1.0.0-dev.9 h1:EiWsHdI7gobSlYHJZiY8zWpR83GqfjLBAr+z5ITMldQ=
@@ -12,8 +14,6 @@ github.com/cplieger/go/filesafe v1.3.0-dev.18 h1:9109ZWDqYkatWpa1kRV3hTFLi3SFJi1
 github.com/cplieger/go/filesafe v1.3.0-dev.18/go.mod h1:mBUmKnS8ppoHjE3nfEz2GW7AGfbzG0j9dombWfLbaZU=
 github.com/cplieger/go/health/v2 v2.1.0-dev.15 h1:VzfHjuVGlWMbUhG0FsgQRHNqfdfpMTM+1J5s9P5kXVw=
 github.com/cplieger/go/health/v2 v2.1.0-dev.15/go.mod h1:FC8nFKyYDU/G6rv7xOPrzco12wJcqCYZ0hl49Z6wnnA=
-github.com/cplieger/go/httpclient/v2 v2.0.0-dev.31 h1:0CphGOtEc0n3Zel0NdzSh1Jq0REkhJem53Z4JHY/r/4=
-github.com/cplieger/go/httpclient/v2 v2.0.0-dev.31/go.mod h1:CZa75Ocf1A8m+LBGWeCMfoksqxM1OH2ySdnS/kEaZcI=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66 h1:1yCT/K4A6XAdM0bGAmcAeJVJEQXpQ48VXmLlodS4A9I=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66/go.mod h1:a2AFc+STDSK72TnicnIR1hqtynCru3m5G4XHnT2l8D8=
 github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 h1:ZvhEXUx5Krf5ban0/vYnMhex5dJKiNK8EfVx9hhYM7o=
@@ -22,6 +22,8 @@ github.com/cplieger/go/masked v1.1.0-dev.3 h1:nEwyyv7ZxVqFXgimG9qCwxwHGM3mRWK41T
 github.com/cplieger/go/masked v1.1.0-dev.3/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.6 h1:BgB9VExWSsJ8+r8DqqmJMbLXei4KsfI19O5MNaVPXTs=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.6/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
+github.com/cplieger/go/outbound v1.0.0-dev.5 h1:VcEZcOBE2hzfTPTbe2xBsw8ol/Ke8M8e6E/jGAjmq8M=
+github.com/cplieger/go/outbound v1.0.0-dev.5/go.mod h1:q6iE+6OjMRpUtzrpXBbVdR89cn+QO6GZ+LN0ShcW2GU=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
 github.com/cplieger/go/pathinside v1.2.0-dev.4/go.mod h1:0AeBErC3Me8BEO7YqL+B1pwMUnhcmB2/PM1fWRz/6w0=
 github.com/cplieger/go/proxyrule v1.0.0-dev.1 h1:VsgdcQcKz3y28RJoSp77vD5WgRCnSl1OTl+AcAc3u+Y=
@@ -34,10 +36,8 @@ github.com/cplieger/go/textsafe v1.2.0-dev.3 h1:TvyPxET3BOu9Rflte2zXyILuVtDh3Cv0
 github.com/cplieger/go/textsafe v1.2.0-dev.3/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
 github.com/cplieger/go/urlform v1.3.0-dev.2 h1:vy/2eO26zrubrD7hsyBPfuKcHQ5jImocvkBm5UPO1ug=
 github.com/cplieger/go/urlform v1.3.0-dev.2/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
-github.com/cplieger/go/xmlx v1.2.0-dev.1 h1:ddWy9w6O/HytTidbMhJ/48lm6bsq43E/G7lLIGZosBE=
-github.com/cplieger/go/xmlx v1.2.0-dev.1/go.mod h1:9XU9JYJxrsyCGp1sY2yGIqswAX6k2nXPgBkNfvknNEU=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.47 h1:YV/kl+rP7VnIZ/u5E0E+hDOtI/Y3ge6TYvrHHOWJMa0=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.47/go.mod h1:8XrqEe/o0kV/dcU9Ns8LCkr050AAYsaHs4YOHU52M6k=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.49 h1:Kr8zxpwv5/Doqu2U2uSOVmJ7SM98rfXPidY6iicGNfQ=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.49/go.mod h1:ta/xkcRqpOOp22/ZhrNu5+1XIpCLhLfDFZooMEoSGqU=
 github.com/valyala/fastrand v1.1.0 h1:f+5HkLW4rsgzdNoleUOB69hyT9IlD2ZQh9GyDMfb5G8=
 github.com/valyala/fastrand v1.1.0/go.mod h1:HWqCzkrkg6QXT8V2EXWvXCoow7vLwOFN002oeRzjapQ=
 github.com/valyala/histogram v1.2.0 h1:wyYGAZZt3CpwUiIb9AU/Zbllg1llXyrtApRS815OLoQ=

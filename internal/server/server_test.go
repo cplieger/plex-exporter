@@ -28,7 +28,7 @@ const (
 var (
 	noResources = plextest.Answer{Body: `{"MediaContainer":{"StatisticsResources":[]}}`}
 	noBandwidth = plextest.Answer{Body: `{"MediaContainer":{"StatisticsBandwidth":[]}}`}
-	unmarked404 = plextest.Answer{Status: http.StatusNotFound, Unmarked: true}
+	foreign404  = plextest.Answer{Status: http.StatusNotFound, Unmarked: true}
 )
 
 func libraryProviders(dirs string) plextest.Answer {
@@ -182,7 +182,7 @@ func TestRefreshResources_404_no_update(t *testing.T) {
 }
 
 // A 404 records no type on these two reads whichever way it arrives: Plex's
-// own says the server has no Plex Pass, and the markerless one of a proxy or
+// own says the server has no Plex Pass, and the foreign one of a proxy or
 // a wrong PLEX_URL reaches an operator through updater_fetch and prefs_fetch,
 // whose cadence is 15 minutes rather than this read's 5 seconds. A refused
 // token still names the read, which is its only channel.
@@ -194,10 +194,10 @@ func TestRefreshStatistics_quiet_on_a_404_and_name_a_refused_token(t *testing.T)
 		answer  plextest.Answer
 		want    float64
 	}{
-		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, unmarked404, 0},
+		{"resources, a 404 no Plex server wrote", "resources", (*Server).refreshResources, foreign404, 0},
 		{"resources, a route Plex does not serve", "resources", (*Server).refreshResources, notServed, 0},
 		{"resources, a token Plex refused", "resources", (*Server).refreshResources, plextest.Answer{Status: http.StatusUnauthorized}, 1},
-		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, unmarked404, 0},
+		{"bandwidth, a 404 no Plex server wrote", "bandwidth", (*Server).refreshBandwidth, foreign404, 0},
 		{"bandwidth, a route Plex does not serve", "bandwidth", (*Server).refreshBandwidth, notServed, 0},
 		{"bandwidth, a token Plex refused", "bandwidth", (*Server).refreshBandwidth, plextest.Answer{Status: http.StatusUnauthorized}, 1},
 	} {

@@ -18,6 +18,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/outbound/httpclient"
+	"github.com/cplieger/go/outbound/rest"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/pacer"
@@ -29,17 +31,17 @@ var optionalRoutes = []string{
 	resourcesRoute, bandwidthRoute, "GET /updater/status", "GET /:/prefs", "GET /library/sections", "GET /activities",
 }
 
-func newBackgroundPlex(t *testing.T, dirs string, markerless ...string) *fakePlex {
+func newBackgroundPlex(t *testing.T, dirs string, foreign ...string) *fakePlex {
 	t.Helper()
 	fp := newRefreshPlex(t, dirs)
-	for _, key := range markerless {
-		fp.Answer(key, unmarked404)
+	for _, key := range foreign {
+		fp.Answer(key, foreign404)
 	}
 	return fp
 }
 
 var twoSections = []plexapi.Section{
-	{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie, ScannedAt: new(plexapi.FlexInt64(1700000000))},
+	{Key: "1", Title: "Movies", Type: plexapi.SectionTypeMovie, ScannedAt: new(plexapi.FlexInt(1700000000))},
 	{Key: "2", Title: "TV", Type: plexapi.SectionTypeShow},
 }
 
@@ -103,8 +105,8 @@ func TestCallerEnded(t *testing.T) {
 		{"the caller's context expired", expired, read(context.DeadlineExceeded), true},
 		{"the read missed its own deadline", live, read(context.DeadlineExceeded), false},
 		{"the background budget ended while the transport waited to retry", budget, read(context.DeadlineExceeded), false},
-		{"Plex answered 500 as the caller's context ended", expired, read(&plexapi.StatusError{Code: 500, Path: "/updater/status"}), false},
-		{"the body did not decode as the caller's context ended", expired, read(&json.SyntaxError{}), false},
+		{"Plex answered 500 as the caller's context ended", expired, read(httpclient.NewStatusError(500, 0)), false},
+		{"the body did not decode as the caller's context ended", expired, read(rest.NewAnswerError("", "it is no JSON")), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := callerEnded(tc.outer, tc.err); got != tc.want {
@@ -361,7 +363,7 @@ func TestRefresh_survives_a_failing_or_hanging_activities_read(t *testing.T) {
 				if hang {
 					hangUntil(t, fp, context.DeadlineExceeded, "GET /activities")
 				} else {
-					fp.Answer("GET /activities", unmarked404)
+					fp.Answer("GET /activities", foreign404)
 				}
 				srv := New(fp.client(t))
 				srv.Pace = nil
@@ -396,7 +398,7 @@ func TestDecideUpdate(t *testing.T) {
 	rel := func(version, state string) plexapi.UpdateRelease {
 		return plexapi.UpdateRelease{Version: version, State: state}
 	}
-	checked := new(plexapi.FlexInt64(1_700_000_000))
+	checked := new(plexapi.FlexInt(1_700_000_000))
 	tests := []struct {
 		name      string
 		st        plexapi.UpdateStatus
@@ -415,7 +417,7 @@ func TestDecideUpdate(t *testing.T) {
 		{"two releases, higher wins", plexapi.UpdateStatus{CheckedAt: checked, Status: new(0), Releases: []plexapi.UpdateRelease{rel(running, "notify"), rel("1.42", "available")}}, running, true, 1, "available"},
 		{"unknown state", plexapi.UpdateStatus{CheckedAt: checked, Status: new(0), Releases: []plexapi.UpdateRelease{rel("1.41", "weird")}}, running, true, 0, "other"},
 		{"updater error", plexapi.UpdateStatus{CheckedAt: checked, Status: new(3)}, running, false, 0, ""},
-		{"never checked", plexapi.UpdateStatus{CheckedAt: new(plexapi.FlexInt64(0)), Status: new(0)}, running, false, 0, ""},
+		{"never checked", plexapi.UpdateStatus{CheckedAt: new(plexapi.FlexInt(0)), Status: new(0)}, running, false, 0, ""},
 		{"running version unknown", plexapi.UpdateStatus{CheckedAt: checked, Status: new(0)}, "", false, 0, ""},
 	}
 	for _, tt := range tests {
@@ -444,10 +446,10 @@ func TestRefreshUpdater_route_not_served_counts_no_error(t *testing.T) {
 	}
 }
 
-// A 404 carrying no marker header is something other than Plex answering, so
+// A 404 without Plex's own page is something other than Plex answering, so
 // it is an operator fault the error counter must show, not a feature this
 // server lacks.
-func TestRefreshUpdater_markerless_not_found_records_an_error(t *testing.T) {
+func TestRefreshUpdater_foreign_not_found_records_an_error(t *testing.T) {
 	fp := newFakePlex(t)
 	fp.Answer("GET /updater/status", plextest.Answer{Status: http.StatusNotFound, Unmarked: true})
 	srv := newWalkServer(t, fp, movies)
@@ -505,7 +507,7 @@ func TestRefreshUpdater_ended_context_keeps_the_published_state(t *testing.T) {
 	}
 }
 
-// Same operator fault as the markerless 404: an answer with no MediaContainer
+// Same operator fault as the foreign 404: an answer with no MediaContainer
 // is a non-Plex origin or a wrong base URL, and decoding it yields the same
 // empty update status as a Plex answer holding none, so GetInto refuses it.
 func TestRefreshUpdater_envelopeless_answer_records_an_error(t *testing.T) {
@@ -722,9 +724,9 @@ func TestRefreshPrefs_unserved_route_reports_an_unknown_schedule(t *testing.T) {
 	}
 }
 
-// Same operator fault as on the updater route: a markerless 404 on /:/prefs
+// Same operator fault as on the updater route: a foreign 404 on /:/prefs
 // did not come from Plex.
-func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
+func TestRefreshPrefs_foreign_not_found_records_an_error(t *testing.T) {
 	fp := newFakePlex(t)
 	fp.Answer("GET /:/prefs", plextest.Answer{Status: http.StatusNotFound, Unmarked: true})
 	srv := newWalkServer(t, fp, movies)
@@ -733,7 +735,7 @@ func TestRefreshPrefs_markerless_not_found_records_an_error(t *testing.T) {
 	n := srv.ErrorCounts["prefs_fetch"]
 	srv.mu.Unlock()
 	if got := series(t, srv, metrics.DescScanInterval); n != 1 || len(got) != 0 {
-		t.Errorf("markerless prefs 404: errors=%v series=%d, want 1 and 0", n, len(got))
+		t.Errorf("foreign prefs 404: errors=%v series=%d, want 1 and 0", n, len(got))
 	}
 }
 
@@ -1040,7 +1042,7 @@ var backgroundErrorTypes = map[string]metrics.ErrorType{
 // it, fails here.
 func TestRefresh_background_reads_record_their_type_after_the_budget_ends(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// Markerless, so each background read reads the operator fault it
+		// Foreign, so each background read reads the operator fault it
 		// records and not the unserved route it degrades on.
 		fp := newBackgroundPlex(t, "", optionalRoutes...)
 		// Held until the budget's end cancels it, so every background read

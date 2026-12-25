@@ -451,7 +451,7 @@ func TestAggregate_bounded_for_a_large_library(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	seq := func(yield func(plexapi.Item, error) bool) {
 		for i := range 10_000 {
-			size := plexapi.FlexInt64(r.Int64N(1 << 40))
+			size := plexapi.FlexInt(r.Int64N(1 << 40))
 			it := plexapi.Item{
 				RatingKey: fmt.Sprint(i + 1), AddedAt: ago(time.Duration(r.IntN(1000)) * time.Hour),
 				Media: []plexapi.Media{{Part: []plexapi.Part{{Size: &size}}}},

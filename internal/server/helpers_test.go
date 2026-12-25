@@ -10,7 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/outbound/httpclient"
 	"github.com/cplieger/plex-exporter/internal/history"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
@@ -77,7 +78,7 @@ func (fp *fakePlex) unserved(keys ...string) {
 
 func (fp *fakePlex) client(t testing.TB) *plex.Client {
 	t.Helper()
-	api, err := plexapi.New("http://plex.test", masked.NewSecret(plextest.Token), plexapi.WithHTTPClient(&http.Client{Transport: fp}))
+	api, err := plexapi.New("http://plex.test", masked.NewSecret(plextest.Token), &http.Client{Transport: fp}, httpclient.WithMaxAttempts(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,4 +172,4 @@ func movieRow(key, size int) plexapi.Item {
 	}
 }
 
-func sized(n int64) *plexapi.FlexInt64 { return new(plexapi.FlexInt64(n)) }
+func sized(n int64) *plexapi.FlexInt { return new(plexapi.FlexInt(n)) }
