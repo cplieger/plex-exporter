@@ -6,7 +6,7 @@ This page covers the limits plex-exporter enforces, how to run it with a read-on
 
 The exporter connects out to the configured Plex server only, through the proxy set in `HTTPS_PROXY` or `HTTP_PROXY` if any, and its `/metrics` endpoint serves read-only Prometheus data.
 
-- The Plex client sends the token in a request header, refuses redirects and sends requests only to the configured server.
+- The Plex client sends the token in a request header and sends requests only to the configured server. It follows a redirect only below the address in `PLEX_URL`.
 - It caps how much of each response it reads. Each request has a deadline, 30 seconds for a session poll and 45 seconds for a refresh cycle.
 - TLS verification always stays on. `PLEX_CA_CERT_PATH` pins a private CA instead of turning verification off.
 - Rating keys from Plex are checked to be integers before the exporter builds a URL from them.
@@ -40,11 +40,12 @@ The image is one static Go binary on `gcr.io/distroless/static-debian13:nonroot`
 | gcr.io/distroless/static | [Distroless](https://github.com/GoogleContainerTools/distroless) |
 | github.com/cplieger/plexapi/v4 | [GitHub](https://github.com/cplieger/plexapi) |
 | github.com/cplieger/go/httpserver/v3 | [GitHub](https://github.com/cplieger/go/tree/main/httpserver) |
+| github.com/cplieger/go/outbound | [GitHub](https://github.com/cplieger/go/tree/main/outbound) |
 | github.com/cplieger/go/httpclient/v2 | [GitHub](https://github.com/cplieger/go/tree/main/httpclient) |
 | github.com/cplieger/go/health/v2 | [GitHub](https://github.com/cplieger/go/tree/main/health) |
 | github.com/cplieger/go/measure/v3 | [GitHub](https://github.com/cplieger/go/tree/main/measure) |
 | github.com/cplieger/go/envx/v3 | [GitHub](https://github.com/cplieger/go/tree/main/envx) |
-| github.com/cplieger/go/masked | [GitHub](https://github.com/cplieger/go/tree/main/masked) |
+| github.com/cplieger/go/core | [GitHub](https://github.com/cplieger/go/tree/main/core) |
 | github.com/cplieger/go/slogx | [GitHub](https://github.com/cplieger/go/tree/main/slogx) |
 | github.com/cplieger/go/textsafe | [GitHub](https://github.com/cplieger/go/tree/main/textsafe) |
 | golang.org/x/sync | [golang.org/x](https://pkg.go.dev/golang.org/x/sync) |

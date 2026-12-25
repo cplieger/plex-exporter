@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -16,15 +15,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/measure/v3"
+	"github.com/cplieger/go/outbound/httpclient"
+	"github.com/cplieger/go/outbound/rest"
 	"github.com/cplieger/go/slogx"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plex-exporter/internal/server"
-	"github.com/cplieger/plexapi/v4"
 )
 
 // healthzPath is the health route; the image's healthcheck and the
@@ -128,7 +128,7 @@ func run() int {
 		"ca_cert_pinned", caCertPath != "")
 
 	client, err := plex.NewClient(plex.Options{
-		ServerURL: plexURL, Token: plexToken, CACertPath: caCertPath, Proxy: proxy,
+		ServerURL: plexURL, Token: masked.NewSecret(plexToken.Reveal()), CACertPath: caCertPath, Proxy: proxy,
 	})
 	if err != nil {
 		slog.Error("cannot create plex client", "error", err)
@@ -203,29 +203,18 @@ func run() int {
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not
-// resolve without operator action: plexapi.IsConfigError (a missing or wrong
-// token, a 404 Plex did not write), an unserved route, an answer no Plex
-// server sent, a *json.SyntaxError or *json.UnmarshalTypeError body, one over
-// the read cap, or a TLS failure httpclient.CauseOf names. Transient
-// connectivity (dial/DNS/timeout, a 5xx) is not.
+// resolve without operator action: a 4xx other than 408 and 429 (a missing or
+// wrong token, or a 404, which either of the two reads Server.Refresh can fail
+// on gets only from a proxy or an old Plex), an answer no Plex server sends,
+// one over the read cap, or a TLS failure. Transient connectivity
+// (dial/DNS/timeout, a 5xx) is not.
 func operatorFixable(err error) bool {
-	if plexapi.IsConfigError(err) {
+	if se, ok := errors.AsType[*httpclient.StatusError](err); ok {
+		return se.Code >= 400 && se.Code < 500 && !httpclient.IsRetryableStatus(se.Code)
+	}
+	if _, ok := errors.AsType[*rest.AnswerError](err); ok {
 		return true
 	}
-	// Server.Refresh owns which reads fail it: an unserved route means a proxy or an old Plex.
-	if errors.Is(err, plexapi.ErrRouteNotServed) {
-		return true
-	}
-	// Both reads that can fail Server.Refresh are route calls, so the only unknown
-	// answer this arm can see is the permanent code-200 kind.
-	if plexapi.IsUnknownAnswer(err) {
-		return true
-	}
-	_, badSyntax := errors.AsType[*json.SyntaxError](err)
-	_, badType := errors.AsType[*json.UnmarshalTypeError](err)
-	_, tooLarge := errors.AsType[*plexapi.ResponseTooLargeError](err)
-	if badSyntax || badType || tooLarge {
-		return true
-	}
-	return httpclient.CauseOf(err) == httpclient.CauseTLS
+	cause := httpclient.CauseOf(err)
+	return cause == httpclient.CauseTooLarge || cause == httpclient.CauseTLS
 }

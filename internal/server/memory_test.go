@@ -43,7 +43,7 @@ func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page) 
 
 func syntheticShowLibrary(yield func(plexapi.Item, error) bool) {
 	for i := range memShowLibLeaves {
-		size := plexapi.FlexInt64(1_000_000 + i)
+		size := plexapi.FlexInt(1_000_000 + i)
 		it := plexapi.Item{
 			RatingKey: strconv.Itoa(i + 1), GrandparentRatingKey: strconv.Itoa(1_000_000 + i/50),
 			GrandparentTitle: "Show " + strconv.Itoa(i/50), AddedAt: int64(1_600_000_000 + i),

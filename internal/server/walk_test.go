@@ -593,8 +593,8 @@ func TestWalkPass_row_repeated_across_pages_fails_the_walk(t *testing.T) {
 }
 
 // A later page sent with no totalSize whose rows reach the first page's
-// count ends the walk with no error even when it repeats a row (plexapi
-// paging.go advanceUncounted), so the repeated item counts once.
+// count ends the walk with no error even when it repeats a row, so the
+// repeated item counts once.
 func TestWalkPass_row_repeated_on_an_uncounted_page_counts_once(t *testing.T) {
 	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
@@ -619,7 +619,7 @@ func TestWalkPass_row_repeated_on_an_uncounted_page_counts_once(t *testing.T) {
 func TestPagedItems_library_over_the_row_cap_is_the_walk_limit(t *testing.T) {
 	fp := newFakePlex(t)
 	srv := newWalkServer(t, fp, movies)
-	fp.Answer("GET /library/sections/1/all?*", plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d,"Metadata":%s}}`, plexapi.DefaultMaxListRows+1, rowsJSON(t, []plexapi.Item{movieRow(1, 10)}))})
+	fp.Answer("GET /library/sections/1/all?*", plextest.Answer{Body: fmt.Sprintf(`{"MediaContainer":{"totalSize":%d,"Metadata":%s}}`, 200_000+1, rowsJSON(t, []plexapi.Item{movieRow(1, 10)}))})
 	var err error
 	rows := 0
 	for _, e := range srv.pagedItems(t.Context(), &movies) {
