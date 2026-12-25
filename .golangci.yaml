@@ -40,13 +40,23 @@ linters:
   settings:
     errcheck:
       check-type-assertions: true
+    # fieldalignment, hugeParam and rangeValCopy are off. They ask for fields
+    # in an order that hides what belongs together, and for pointers where a
+    # value is clearer, to save nanoseconds in services that wait for disks
+    # and networks. 629 comments in 15 repositories did nothing but answer
+    # them. Where a copy does cost, a benchmark shows it.
     govet:
       enable-all: true
+      disable:
+        - fieldalignment
     gocritic:
       enabled-tags:
         - diagnostic
         - style
         - performance
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
     gocyclo:
       # Cyclomatic complexity ~= the minimum number of test cases needed to
       # cover every path, so it doubles as a "how much test does this need"
@@ -85,6 +95,10 @@ linters:
     nolintlint:
       require-explanation: true
       require-specific: true
+      # Until the comments for the three rules above are gone; each of them
+      # would otherwise fail its repository as unused. `golangci-lint run
+      # --fix` without this line removes them.
+      allow-unused: true
   exclusions:
     presets:
       # `comments` preset removed: revive's `exported` (every exported symbol
