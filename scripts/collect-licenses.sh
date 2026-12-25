@@ -7,6 +7,8 @@
 #     and of its parents up to its module root; the Go standard library's under go/
 #   collect-licenses.sh --apk ROOT --manifest FILE [--out DIR]
 #     every Alpine package under ROOT, run by BusyBox ash (dash cannot parse some APKBUILDs)
+#   collect-licenses.sh --source-text [--out DIR]
+#     only SOURCE-CODE.txt, which the two modes above also write
 # A component with no license text fails the build rather than being skipped, because
 # a missing notice is a redistribution breach and the fix is a human decision.
 set -eu
@@ -17,6 +19,7 @@ SRC=.
 APK=""
 MANIFEST=""
 go_opts=""
+source_only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
@@ -41,6 +44,10 @@ while [ $# -gt 0 ]; do
       MANIFEST="${2:?--manifest needs a file}"
       shift 2
       ;;
+    --source-text)
+      source_only=1
+      shift
+      ;;
     --)
       shift
       break
@@ -52,6 +59,47 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+
+# One text for every image. It names no version, so no package or image bump changes it.
+source_text() {
+  mkdir -p "$OUT"
+  cat >"$OUT/SOURCE-CODE.txt" <<'EOF'
+Source code of the programs in this image
+
+Debian, Ubuntu and Alpine Linux keep the source code of their packages online,
+including that of old versions:
+
+  Debian   https://snapshot.debian.org/
+  Ubuntu   https://launchpad.net/ubuntu
+  Alpine   https://github.com/alpinelinux/aports (the build recipes and patches)
+           https://distfiles.alpinelinux.org/distfiles/ (the source archives)
+
+To see which versions this image contains:
+
+  Debian and Ubuntu   dpkg-query -W -f '${source:Package} ${source:Version}\n'
+                      In an image without dpkg-query, read the files under
+                      /var/lib/dpkg/.
+  Alpine              apk list --installed
+                      If there is an APK-MANIFEST beside this file, its last
+                      column starts with the commit and the path of each
+                      package's build recipe. The recipe names the source
+                      archives and their original addresses.
+
+The image's repository holds the source code of its own programs. Its README
+names the GPL and LGPL programs from elsewhere that were compiled for the image,
+and where their source comes from.
+
+For three years after this image was published, cplieger sends a copy of the
+source code of the GPL and LGPL programs in it to anyone who asks. To ask, open
+an issue in that repository. The image label org.opencontainers.image.source
+holds its address.
+EOF
+}
+
+if [ -n "$source_only" ] && [ -z "$APK$MANIFEST$go_opts" ]; then
+  source_text
+  exit 0
+fi
 if [ -n "$APK$MANIFEST" ]; then
   if [ -n "$go_opts" ]; then
     printf 'collect-licenses: --apk does not take --name or --src\n' >&2
@@ -433,6 +481,7 @@ $origin ($(cut -f1 "$work/members" | tr '\n' ' ' | sed 's/ $//'); no SPDX text f
     "$work/repos" "$work/pkgs" >"$stage/APK-MANIFEST"
   mkdir -p "$OUT"
   cp -Rp "$stage/." "$OUT/"
+  source_text
   packages=$(wc -l <"$work/pkgs")
   origins=$(wc -l <"$work/origins")
   files=$(find "$stage" -type f | wc -l)
@@ -598,4 +647,5 @@ if [ -n "$missing" ]; then
   printf '%s\n' "$missing" | sed '/^$/d; s/^/  /' >&2
   exit 1
 fi
+source_text
 printf 'collect-licenses: %s modules, %s files under %s\n' "$modules" "$files" "$OUT"
