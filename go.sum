@@ -6,8 +6,8 @@ github.com/cplieger/go/apptest v1.0.0-dev.24 h1:DziGhaJO3B3GHCe3oTZ3T7dZ6cY1Ze7j
 github.com/cplieger/go/apptest v1.0.0-dev.24/go.mod h1:E7szrealragGOS5rMT0GWI3l8qpIPzXDBHBWNVl+WR4=
 github.com/cplieger/go/core v1.0.0-dev.3 h1:T/v6KVspbqcIezAA+UgUBRsHjcucidEHgVNhLri+7vg=
 github.com/cplieger/go/core v1.0.0-dev.3/go.mod h1:R5SA03YF4OhOyyyNCrcsk+QN98CXMpOo89dhp3YaRvk=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.22 h1:zN3oRe7J0pjf7T61t2rFflwN1tgEIbtTFQvq3vc3NIs=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.22/go.mod h1:0LwQVz+zKHv3FM3CczKK+GugpSjeLEeb4aVoAtMzQe0=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.23 h1:QTvLPZogDz0mh8ereBz3FtC9YVjEKNJmPT3g1auF4W8=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.23/go.mod h1:hjMzxp+2Da5fTl1sGL7eBjHPiuAKkBt5jZ+DEXHuw2s=
 github.com/cplieger/go/errcode v1.0.0-dev.9 h1:EiWsHdI7gobSlYHJZiY8zWpR83GqfjLBAr+z5ITMldQ=
 github.com/cplieger/go/errcode v1.0.0-dev.9/go.mod h1:ZRlFEtYmWNmee3TuFi5kHL2FIc/gqmVW43OiF6XnMsA=
 github.com/cplieger/go/filesafe v1.3.0-dev.19 h1:nzd130Pz1Wa8cA4LSupvjCX4pokKzW3s0K57Vyd0vfo=
