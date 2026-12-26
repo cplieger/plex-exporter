@@ -20,8 +20,8 @@ github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2 h1:ZvhEXUx5Krf5ban0/vYnMhex5dJKiNK8
 github.com/cplieger/go/jsonx/v2 v2.0.0-dev.2/go.mod h1:n1s8YSEI8PI4imucD6C67iizXrGt7F0cVOffUtVTG/Q=
 github.com/cplieger/go/masked v1.1.0-dev.3 h1:nEwyyv7ZxVqFXgimG9qCwxwHGM3mRWK41TWwDehDd9U=
 github.com/cplieger/go/masked v1.1.0-dev.3/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
-github.com/cplieger/go/measure/v3 v3.0.0-dev.6 h1:BgB9VExWSsJ8+r8DqqmJMbLXei4KsfI19O5MNaVPXTs=
-github.com/cplieger/go/measure/v3 v3.0.0-dev.6/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
+github.com/cplieger/go/measure/v3 v3.0.0-dev.7 h1:RfMixd4yWEJDNUijVtHdhZvq2yB7PexVWJ21cq3mDiA=
+github.com/cplieger/go/measure/v3 v3.0.0-dev.7/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/outbound v1.0.0-dev.6 h1:j8VG23papIa9W8oiJdAP6/o+HAa5M0cJjUs5fqKUJJE=
 github.com/cplieger/go/outbound v1.0.0-dev.6/go.mod h1:Ex9MWPtAw/SSlDSgbPJxf1zj6c+DZnMlMoU2pqVRZ+M=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=

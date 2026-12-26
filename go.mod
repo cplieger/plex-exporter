@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.22
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.66
-	github.com/cplieger/go/measure/v3 v3.0.0-dev.6
+	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
 	github.com/cplieger/go/outbound v1.0.0-dev.6
 	github.com/cplieger/go/slogx v1.2.0-dev.6
 	github.com/cplieger/go/textsafe v1.2.0-dev.3
