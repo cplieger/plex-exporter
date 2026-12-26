@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/outbound/httpclient"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/plex-exporter/internal/history"
 	"github.com/cplieger/plex-exporter/internal/library"
@@ -480,20 +479,21 @@ func (s *Server) recordDeadlineMiss(ctx context.Context, fetch string) {
 
 // statisticsUnread reports a Plex Pass statistics read that answered
 // nothing. Two 404s stay quiet: Plex's own on a route it does not serve,
-// which is how a server without Plex Pass says so, and the one of a proxy or
-// a wrong base URL, which refreshUpdater and refreshPrefs raise on
+// which is how a server without Plex Pass says so, and the markerless one of
+// a proxy or a wrong base URL, which refreshUpdater and refreshPrefs raise on
 // their 15-minute cadence rather than this read's 5 seconds. Every other
 // cause names the read, so the 401 of a wrong token reaches an operator.
 func (s *Server) statisticsUnread(ctx context.Context, typ metrics.ErrorType, err error) {
 	fetch := string(typ)
-	var se *httpclient.StatusError
+	var se *plexapi.StatusError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		s.recordDeadlineMiss(ctx, fetch)
 		slog.Warn("plex pass statistics skipped, deadline passed", "fetch", fetch, "error", err)
 	case ctx.Err() != nil:
 		slog.Debug("plex pass statistics skipped, context ended", "fetch", fetch, "error", err)
-	case errors.As(err, &se) && se.Code == http.StatusNotFound:
+	case errors.Is(err, plexapi.ErrRouteNotServed),
+		errors.As(err, &se) && se.Code == http.StatusNotFound:
 		slog.Debug("plex pass statistics unavailable", "fetch", fetch, "error", err)
 	default:
 		slog.Warn("plex pass statistics read failed", "fetch", fetch, "error", err)

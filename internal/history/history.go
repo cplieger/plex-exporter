@@ -267,8 +267,7 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 
 	status := StatusComplete
 	switch {
-	// The end of one try's own time limit matches DeadlineExceeded as well.
-	case errors.Is(err, errOverLimit) || ctx.Err() != nil && errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, errOverLimit) || errors.Is(err, context.DeadlineExceeded):
 		status = statusOverLimit
 	case err != nil:
 		status = StatusFailed
