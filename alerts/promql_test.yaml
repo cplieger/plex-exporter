@@ -783,3 +783,33 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 900
+
+  # Plex lists no plays from the start of the series on: the last success stands
+  # still. A server that confirms its history every 5 minutes never pages.
+  - name: a watch history nobody confirmed for a day pages, one that is read does not
+    interval: 5m
+    input_series:
+      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a"}'
+        values: "0x300"
+      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="new:9594", server="Loft", server_id="b"}'
+        values: "0+300x300"
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: PlexExporterWatchHistoryStale
+        exp_alerts: []
+      - eval_time: 24h30m
+        alertname: PlexExporterWatchHistoryStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: plex-exporter
+              instance: old:9594
+              server: Home
+              server_id: a
+            exp_annotations:
+              summary: "Plex has not confirmed its watch history for a day"
+              description: >
+                The never-played and last-played figures are over a day old.
+                Check the exporter log for "history not confirmed". If you
+                cleared the history in Plex yourself, restart plex-exporter to
+                take over the empty one.

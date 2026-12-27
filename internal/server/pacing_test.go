@@ -123,8 +123,8 @@ func TestBootstrap_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 			t.Errorf("Visit(10, 0) = %d, want %d from the last page", got, want)
 		}
 		at := requests()
-		if len(at) != 6 {
-			t.Errorf("history page requests = %d, want 6: five pages and the rowless answer that ends a history walk", len(at))
+		if len(at) != 5 {
+			t.Errorf("history page requests = %d, want 5, one for each page", len(at))
 		}
 		if n := busiestSecond(at); n > 2 {
 			t.Errorf("busiest second of the history read held %d requests (at %v), want at most 2", n, at)

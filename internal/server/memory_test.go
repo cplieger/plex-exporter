@@ -25,8 +25,7 @@ const (
 	memShowLibLeaves = 500_000
 )
 
-// syntheticHistory serves memHistoryRows rows and ends as plexapi's
-// WalkHistory does after rows.
+// syntheticHistory serves memHistoryRows rows.
 type syntheticHistory struct{}
 
 func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
@@ -37,7 +36,6 @@ func (syntheticHistory) WalkHistory(_ context.Context, _ int64, _ plexapi.Page) 
 				return
 			}
 		}
-		yield(plexapi.HistoryEntry{}, &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed, Read: memHistoryRows})
 	}
 }
 

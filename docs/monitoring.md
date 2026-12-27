@@ -6,7 +6,7 @@ plex-exporter serves a metrics page and ships metric alert rules and a Grafana d
 
 | You run | You get | You set up |
 | --- | --- | --- |
-| Prometheus, Mimir or VictoriaMetrics, with Alertmanager (the monitoring guide's starting stack) | the twelve alerts, the `up` series, and with Grafana the bundled dashboard | a scrape job named `plex-exporter` on port 9594, and [`alerts/promql.yaml`](../alerts/promql.yaml) |
+| Prometheus, Mimir or VictoriaMetrics, with Alertmanager (the monitoring guide's starting stack) | the thirteen alerts, the `up` series, and with Grafana the bundled dashboard | a scrape job named `plex-exporter` on port 9594, and [`alerts/promql.yaml`](../alerts/promql.yaml) |
 | Loki and Alertmanager, no metric store | no alerts: plex-exporter needs a metric store | Prometheus or another metric store, as the [monitoring guide](https://github.com/cplieger/docs/blob/main/docs/monitoring.md) sets up |
 | Grafana-managed alerting only | the rules imported into Grafana | a Prometheus data source and the rules of `alerts/promql.yaml` |
 | Docker or Unraid only | the Docker healthcheck, which notifies nobody | an uptime prober on `/healthz`, or something that watches Docker health |
@@ -21,7 +21,7 @@ The exporter logs `key=value` text to stderr at the info level. No alert rule re
 
 ## Alerting
 
-plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule reads them. The twelve PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, the Mimir ruler or vmalert, and no rule reads the container log. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) shows how. They cover:
+plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule reads them. The thirteen PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, the Mimir ruler or vmalert, and no rule reads the container log. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) shows how. They cover:
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule read
 | `PlexExporterRefreshIncomplete` | `plex_refresh_deadline_exceeded_total` rose by about 3 or more in 15m: refresh cycles run out of time before the reads at the end of a cycle, so the three Plex Pass host gauges go absent until a read answers again and a library's item count holds its previous value | warning |
 | `PlexExporterLibraryItemsCollapsed` | a library's item count falls more than 50% below its level 1 to 2 hours earlier for 30m, a fall to zero included | warning |
 | `PlexExporterLibraryWalkStale` | a library has not been read item by item for 4h plus twice the last pass time, or never since the exporter started 6h ago | warning |
+| `PlexExporterWatchHistoryStale` | Plex has not confirmed the watch history for over a day, so the watch figures are that old | warning |
 | `PlexExporterLibraryScanOverdue` | Plex scans on a schedule, and has not scanned a library for more than twice its scan interval plus an hour, for 15m | warning |
 | `PlexExporterScanScheduleUnknown` | No Plex library scan schedule has been published for an hour, so no scan interval exists and `PlexExporterLibraryScanOverdue` has no threshold to evaluate | warning |
 
@@ -100,7 +101,7 @@ Thresholds, the `for:` windows and the `severity` labels are starting points.
   - On a Prometheus that does not run these rules, no `ALERTS` series exists. The tile then checks the rule's condition itself, and shows a minute or two after the alert would have fired. The plex-exporter tile then finds the exporters by the metrics they sent, so it needs no `job` name.
   - The tab also shows the active streams with how each video transcode runs and their bandwidth beside the bitrate of the media they play. A server with Plex Pass also gets the host's CPU and memory.
 - Libraries shows the library totals and, below them, a tile for each item type you have. It shows each library's size, averages and how long ago it last gained an item, was scanned and was read. It also shows the scans, analysis and metadata tasks Plex is running now. It shows the storage and items each library added in the selected range, also as a share of its size. Two charts then show that change over the range, one band per library stacked on the others, and the 10 newest items follow. It also shows storage by resolution and codec.
-- Storage cleanup shows the space held by items nobody has played and by extra versions. It shows each library's space by when it was last watched, and a bar links to that library's unplayed items in Plex Web. Plex lists what your own account has not played there, so the list can be longer than the never-played figure, which counts every account. It also shows the 10 largest items in each library with when anyone last played them. [How plex-exporter works](how-it-works.md#when-each-metric-appears) explains when the watch figures appear.
+- Storage cleanup shows the space held by items nobody has played and by extra versions. It shows each library's space by when it was last watched, and a bar links to that library's unplayed items in Plex Web. Plex lists what your own account has not played there, so the list can be longer than the never-played figure, which counts every account. It also shows the 10 largest items in each library with when anyone last played them, and how old the watch history behind these figures is. [How plex-exporter works](how-it-works.md#when-each-metric-appears) explains when the watch figures appear.
 - Streaming history shows the watch time in the selected range by user and by library, and the 20 most watched shows, films and tracks, each show counted whole. It also shows the hours watched by delivery method and by home or remote network, in bars an hour long at 24 hours and a day long at 30 days, and the bandwidth by network. Watch time is an estimate from the 5-second session check and goes back only as far as your Prometheus keeps metrics.
 - Transcoding shows the hours of video transcoding over the range by where Plex decoded and encoded the video, the share encoded on hardware, and the transcode hours by player, codec and resolution.
 - Exporter health shows how long the last full library pass took, the Plex request retries in the range and any failed reads by type. It also shows the libraries with items of unknown size, each library's last read, the sessions it tracks against its cap of 256 and the Plex Pass fetches that ran out of time. Together they show what plex-exporter could read. A broken read state shows as a tile on Overview.

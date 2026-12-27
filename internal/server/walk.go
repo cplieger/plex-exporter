@@ -30,8 +30,8 @@ const (
 var errWalkLimit = errors.New("library has more items than the walk limit")
 
 // libWalk is one library's last successful walk. stamp is the history
-// generation the watch figures were built from, 0 when history was not
-// current for the whole walk.
+// generation the watch figures were built from, 0 when no complete history
+// was held for the whole walk.
 type libWalk struct {
 	lastSuccess time.Time
 	stats       libstats.Stats
@@ -315,9 +315,9 @@ func (s *Server) historyView() history.View {
 }
 
 // stampableGen is the history generation a walk may be stamped with now,
-// or 0 when history is not current.
+// or 0 when no complete history is held.
 func (s *Server) stampableGen() uint64 {
-	if v := s.historyView(); v.Current {
+	if v := s.historyView(); v.Ready {
 		return v.Gen
 	}
 	return 0

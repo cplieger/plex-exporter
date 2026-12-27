@@ -32,6 +32,7 @@ func TestAlerts_rules(t *testing.T) {
 			"PlexExporterCollectionErrors":      "",
 			"PlexExporterLibraryItemsCollapsed": "",
 			"PlexExporterLibraryWalkStale":      "",
+			"PlexExporterWatchHistoryStale":     "",
 			"PlexExporterLibraryScanOverdue":    "",
 			"PlexExporterScanScheduleUnknown":   "",
 			"PlexExporterSessionMapFull":        "",
