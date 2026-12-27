@@ -3,7 +3,9 @@ package history
 import (
 	"context"
 	"errors"
+	"io"
 	"iter"
+	"net"
 	"net/http"
 	"runtime"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -307,6 +310,36 @@ func TestBootstrap_row_cap_stop_is_over_limit(t *testing.T) {
 	if s.Visit(1, 0) != 0 {
 		t.Errorf("Visit(1, 0) = %d, want 0: a read over the limit is discarded", s.Visit(1, 0))
 	}
+}
+
+// Plex takes the request and never begins its answer, so the transport's
+// header timeout ends the read. Its error matches context.DeadlineExceeded, as
+// the end of the 20 minutes a full read may take does, but only those minutes
+// and the row count are limits that wait a day (docs/metrics.md).
+func TestBootstrap_a_stalled_page_is_a_failure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const headerTimeout = 15 * time.Second
+		stalled := &http.Transport{
+			ResponseHeaderTimeout: headerTimeout,
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				conn, plex := net.Pipe()
+				go func() { _, _ = io.Copy(io.Discard, plex) }()
+				return conn, nil
+			},
+		}
+		client, err := plexapi.New("http://plex:32400", masked.NewSecret(plextest.Token), plexapi.WithHTTPClient(&http.Client{Transport: stalled}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		st := newStore(client).Bootstrap(t.Context())
+		if took := time.Since(start); took != headerTimeout {
+			t.Fatalf("Setup: the read ended after %v, want the header timeout's %v", took, headerTimeout)
+		}
+		if st != StatusFailed {
+			t.Errorf("Bootstrap() = %q when Plex never begins its answer, want %q", st, StatusFailed)
+		}
+	})
 }
 
 // Any other incomplete read is a failure.
