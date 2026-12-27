@@ -422,7 +422,7 @@ func (s *Store) follow(ctx context.Context, onError func()) {
 func (s *Store) incrementalTick(ctx context.Context, unmatched int, onError func()) int {
 	if err := s.Incremental(ctx); err != nil && ctx.Err() == nil {
 		onError()
-		slog.Debug("history read failed", "error", err)
+		slog.Warn("history read failed", "error", err)
 	}
 	n := s.View().Unmatched
 	if n > 0 && unmatched == 0 {

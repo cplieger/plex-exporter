@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
@@ -368,6 +370,27 @@ func TestBootstrap_over_the_page_limit(t *testing.T) {
 	if s.Visit(1, 0) != 0 {
 		t.Errorf("Visit(1, 0) = %d, want 0: an over-limit read is discarded", s.Visit(1, 0))
 	}
+}
+
+// The exporter logs from the info level up, so the warning of a failed read of
+// the new plays is where an operator finds the cause of history_fetch.
+func TestRun_a_failed_increment_warns_with_its_cause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := capture.Default(t)
+		src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
+		stop := runStore(t, src)
+		src.set(func(f *fakeSource) { f.failPage = 0 })
+		time.Sleep(incrementalInterval)
+		synctest.Wait()
+		stop()
+		const message = "history read failed"
+		if got := logs.CountLevel(slog.LevelWarn, message); got != 1 {
+			t.Errorf("WARN %q logged %d times after one failed increment, want 1", message, got)
+		}
+		if cause, _ := logs.AttrValueExact(capture.Message(message), capture.AttrName("error")); cause != "plex restarted" {
+			t.Errorf("the record's error = %q, want the read's own", cause)
+		}
+	})
 }
 
 func TestIncremental_failure_keeps_state_and_cursor(t *testing.T) {
