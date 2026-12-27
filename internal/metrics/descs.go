@@ -220,6 +220,8 @@ var (
 		"Bytes of sized items by when any account last played them", measure.UnitBytes, "last_watched")
 	DescWatchAgeItems = libDesc("plex_library_watch_age_items",
 		"Items by when any account last played them", measure.UnitNone, "last_watched")
+	DescWatchHistoryConfirmed = libDesc("plex_library_watch_history_confirmed_timestamp_seconds",
+		"When Plex last confirmed the watch history that the library's watch figures are built from, as a Unix time", measure.UnitSeconds)
 	DescResolutionBytes = libDesc("plex_library_resolution_bytes",
 		"Bytes of sized items by video resolution", measure.UnitBytes, "video_resolution")
 	DescCodecBytes = libDesc("plex_library_codec_bytes",
@@ -257,7 +259,7 @@ var (
 	DescHistoryReadStatus = srvDesc("plex_history_read_status",
 		"1 for the outcome of the last full watch-history read", measure.UnitNone, "status")
 	DescHistoryLastSuccess = srvDesc("plex_history_last_success_timestamp_seconds",
-		"When Plex last confirmed the watch history the figures are built from, as a Unix time", measure.UnitSeconds)
+		"When the exporter last read watch history successfully, as a Unix time", measure.UnitSeconds)
 	DescHistoryUnmatched = srvDesc("plex_history_unmatched_rows",
 		"Watch-history rows with a non-numeric item key, or an item key but no play time, since the last full read, counted up to 250,000", measure.UnitNone)
 	DescHistoryDeleted = srvDesc("plex_history_deleted_item_rows",
@@ -291,7 +293,7 @@ var AllDescs = []*Desc{
 	DescHTTPReachable, DescSessionPollReachable, DescHTTPRetries, DescErrors, DescBuildInfo,
 	DescSessionsTracked, DescSessionsDropped, DescRefreshDeadlineExceeded,
 	DescTopItemBytes, DescTopItemLastPlayed, DescRecentItemAdded,
-	DescWatchAgeBytes, DescWatchAgeItems, DescResolutionBytes, DescCodecBytes,
+	DescWatchAgeBytes, DescWatchAgeItems, DescWatchHistoryConfirmed, DescResolutionBytes, DescCodecBytes,
 	DescMultiVersionItems, DescExtraVersionBytes, DescNewestItemAdded, DescAddedItems,
 	DescWalkable, DescLastScan, DescWalkLastSuccess, DescWalkDuration, DescUnsizedItems,
 	DescWalkPassDuration, DescWalkSkipped, DescWalkComplete, DescWatchAgeComplete,

@@ -62,21 +62,17 @@ type Pacer interface {
 	Wait(ctx context.Context)
 }
 
-// entry is one item's newest play, as Unix seconds, and the last walk pass
-// that saw the item. Both fit 32 bits until 2106 and keep the map small.
-type entry struct{ at, pass uint32 }
-
-func merge(m map[uint64]entry, key uint64, viewedAt int64) {
-	e := m[key]
-	e.at = max(e.at, uint32(min(max(viewedAt, 0), math.MaxUint32)))
-	m[key] = e
+// merge keeps the newest play of key, as Unix seconds. 32 bits last until 2106
+// and keep the map small.
+func merge(m map[uint64]uint32, key uint64, viewedAt int64) {
+	m[key] = max(m[key], uint32(min(max(viewedAt, 0), math.MaxUint32)))
 }
 
 // Store is the watched map and its read state. The zero value is not
 // usable; call New.
 type Store struct {
 	lastSuccess time.Time
-	watched     map[uint64]entry
+	watched     map[uint64]uint32
 	unmatched   map[uint64]struct{}
 	deleted     map[uint64]struct{}
 	src         Source
@@ -135,37 +131,11 @@ func (s *Store) View() View {
 	}
 }
 
-// Visit returns the newest recorded play of key, or 0, and records that walk
-// pass saw key in the catalog; pass 0 records nothing.
-func (s *Store) Visit(key uint64, pass uint32) int64 {
+// LastPlay returns the newest recorded play of key, or 0.
+func (s *Store) LastPlay(key uint64) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, ok := s.watched[key]
-	if ok && pass != 0 {
-		e.pass = pass
-		s.watched[key] = e
-	}
-	return int64(e.at)
-}
-
-// Prune deletes every key that walk pass did not visit and whose newest
-// play is before cutoff, the pass start. It does nothing when the map was
-// rebuilt or discarded since gen, because the visits were recorded in a
-// map that no longer exists.
-func (s *Store) Prune(pass uint32, cutoff int64, gen uint64) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.gen != gen || pass == 0 {
-		return 0
-	}
-	n := 0
-	for k, e := range s.watched {
-		if e.pass != pass && int64(e.at) < cutoff {
-			delete(s.watched, k)
-			n++
-		}
-	}
-	return n
+	return int64(s.watched[key])
 }
 
 var (
@@ -221,7 +191,7 @@ func classify(e *plexapi.HistoryEntry) (uint64, rowKind) {
 }
 
 // fold writes a play to watched and counts any other row in its set.
-func (s *Store) fold(watched map[uint64]entry, unmatched, deleted map[uint64]struct{}, e *plexapi.HistoryEntry) {
+func (s *Store) fold(watched map[uint64]uint32, unmatched, deleted map[uint64]struct{}, e *plexapi.HistoryEntry) {
 	switch key, kind := classify(e); kind {
 	case rowPlay:
 		merge(watched, key, e.ViewedAt)
@@ -257,7 +227,7 @@ func (s *Store) count(set map[uint64]struct{}, e *plexapi.HistoryEntry) {
 func (s *Store) Bootstrap(ctx context.Context) Status {
 	ctx, cancel := context.WithTimeout(ctx, bootstrapDeadline)
 	defer cancel()
-	watched := make(map[uint64]entry)
+	watched := make(map[uint64]uint32)
 	unmatched, deleted := make(map[uint64]struct{}), make(map[uint64]struct{})
 	var cursor int64
 	rows, err := s.read(ctx, 0, 0, maxPages, func(e plexapi.HistoryEntry) {
@@ -285,15 +255,17 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 		s.watched, s.unmatched, s.deleted, s.cursor = nil, nil, nil, 0
 		return status
 	}
-	s.watched, s.unmatched, s.deleted, s.cursor = watched, unmatched, deleted, cursor
-	s.lastSuccess = s.now()
+	now := s.now()
+	s.watched, s.unmatched, s.deleted, s.lastSuccess = watched, unmatched, deleted, now
+	s.cursor = min(cursor, now.Unix())
 	return status
 }
 
 // Incremental reads plays since the cursor, with an overlap that re-reads
 // the last few minutes. A failure keeps the map, the cursor and any open
 // drain; reaching the page cap opens or extends a drain, so the next call
-// reads on from the row after the last one read. The overlap holds the newest
+// reads on from the row after the last one read, and the map counts as
+// confirmed only then. The overlap holds the newest
 // play, so an answer without a row confirms the map only when Plex still lists
 // some play.
 func (s *Store) Incremental(ctx context.Context) error {
@@ -316,13 +288,15 @@ func (s *Store) Incremental(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
-	s.cursor = max(s.cursor, cursor)
-	s.drain = drain{}
+	defer s.mu.Unlock()
+	now := s.now()
+	// A play dated in the future must not carry the cursor past the next ones.
+	s.cursor = max(s.cursor, min(cursor, now.Unix()))
 	if capped {
 		s.drain = drain{since: since, offset: start + rows}
+		return nil
 	}
-	s.lastSuccess = s.now()
-	s.mu.Unlock()
+	s.drain, s.lastSuccess = drain{}, now
 	return nil
 }
 

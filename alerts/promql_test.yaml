@@ -789,9 +789,11 @@ tests:
   - name: a watch history nobody confirmed for a day pages, one that is read does not
     interval: 5m
     input_series:
-      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a"}'
+      - series: 'plex_library_watch_history_confirmed_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a", library_type="movie", library_id="1"}'
         values: "0x300"
-      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="new:9594", server="Loft", server_id="b"}'
+      - series: 'plex_library_watch_history_confirmed_timestamp_seconds{job="plex-exporter", instance="new:9594", server="Loft", server_id="b", library_type="movie", library_id="1"}'
+        values: "0+300x300"
+      - series: 'plex_library_watch_history_confirmed_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a", library_type="show", library_id="2"}'
         values: "0+300x300"
     alert_rule_test:
       - eval_time: 24h

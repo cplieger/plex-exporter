@@ -36,8 +36,8 @@ func bool01(b bool) float64 {
 // families.
 // Watch-age figures and last-played times publish only for a library walked
 // over the complete history still held now, and only while no history row is
-// unmatched. They stay when Plex stops confirming that history: its last
-// success tells how old they are.
+// unmatched. They stay when Plex stops confirming that history, and each
+// library tells from when its history is.
 func collectCatalog(em *emitter, snap *snapshot) {
 	srv, id := snap.Name, snap.ID
 	walkable, skipped := walkableLibraries(snap.Libraries)
@@ -133,6 +133,7 @@ func emitLibraryWalk(em *emitter, labels []string, w *libWalk, watch bool) {
 	if !watch {
 		return
 	}
+	em.emit(metrics.DescWatchHistoryConfirmed, float64(w.confirmed.Unix()), labels...)
 	for _, b := range libstats.WatchBuckets {
 		em.emit(metrics.DescWatchAgeBytes, float64(st.WatchAgeBytes[b]), with(labels, b)...)
 		em.emit(metrics.DescWatchAgeItems, float64(st.WatchAgeItems[b]), with(labels, b)...)

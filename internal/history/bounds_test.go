@@ -134,10 +134,10 @@ func boundCatchupWindow(t *testing.T, d time.Duration) {
 		if err := s.catchup(t.Context()); err != nil {
 			t.Fatalf("catchup() error = %v", err)
 		}
-		if got := s.Visit(2, 0); got != cutoff {
+		if got := s.LastPlay(2); got != cutoff {
 			t.Errorf("at %v: Visit(2) = %d after a catch-up, want the play at the cutoff, %d", time.Now(), got, cutoff)
 		}
-		if got := s.Visit(3, 0); got != 0 {
+		if got := s.LastPlay(3); got != 0 {
 			t.Errorf("at %v: Visit(3) = %d after a catch-up, want 0 for a play a second before the cutoff", time.Now(), got)
 		}
 	}

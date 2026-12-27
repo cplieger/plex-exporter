@@ -132,8 +132,7 @@ func TestWalkPass_publishes_largest_items_and_watch_figures(t *testing.T) {
 	}
 }
 
-// A failed library keeps its previous figures and its watched keys, and an
-// item added and played while a pass runs keeps its play.
+// A failed library keeps its previous figures and its plays.
 func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	fp := newFakePlex(t)
 	now := time.Now()
@@ -167,8 +166,8 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	if got, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); got != before {
 		t.Errorf("1080 bytes after a failed walk = %v, want the previous %v", got, before)
 	}
-	if srv.History.Visit(602, 0) == 0 {
-		t.Error("Visit(602, 0) = 0 after a pass where its library failed, want its play kept")
+	if srv.History.LastPlay(602) == 0 {
+		t.Error("LastPlay(602) = 0 after a pass where its library failed, want its play kept")
 	}
 	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 0 {
 		t.Errorf("walk_complete = %v (present %v) after a failed library, want 0", v, ok)
@@ -193,8 +192,8 @@ func TestWalkPass_failed_library_keeps_its_watched_set(t *testing.T) {
 	if got, _ := valueOf(t, srv, metrics.DescResolutionBytes, libMatch("1", "video_resolution", "1080")); got != before {
 		t.Errorf("1080 bytes after the recovered walk = %v, want %v", got, before)
 	}
-	if srv.History.Visit(901, 0) == 0 {
-		t.Error("Visit(901, 0) = 0, want the play made during the pass kept")
+	if srv.History.LastPlay(901) == 0 {
+		t.Error("LastPlay(901) = 0, want the play made during the pass kept")
 	}
 	if v, ok := valueOf(t, srv, metrics.DescWalkComplete, nil); !ok || v != 1 {
 		t.Errorf("walk_complete = %v (present %v) after the recovered walk, want 1", v, ok)
@@ -305,8 +304,8 @@ func TestWalkPass_watch_figures_stay_while_Plex_lists_no_plays(t *testing.T) {
 			if v, _ := valueOf(t, srv, metrics.DescWatchAgeComplete, nil); v != 1 {
 				t.Errorf("%s: watch_age_complete = %v, want 1", when, v)
 			}
-			if v, _ := valueOf(t, srv, metrics.DescHistoryLastSuccess, nil); int64(v) != wantSuccess {
-				t.Errorf("%s: last success = %v, want %d", when, v, wantSuccess)
+			if v, _ := valueOf(t, srv, metrics.DescWatchHistoryConfirmed, libMatch("1")); int64(v) != wantSuccess {
+				t.Errorf("%s: watch history confirmed at %v, want %d", when, v, wantSuccess)
 			}
 		}
 		figures("at first", confirmed)
@@ -319,12 +318,42 @@ func TestWalkPass_watch_figures_stay_while_Plex_lists_no_plays(t *testing.T) {
 		srv.walkPass(t.Context(), false)
 		figures("without plays for a day", confirmed)
 
-		fp.SetHistory(play)
+		// Somebody watched film 11 meanwhile. The tables learn of it with the next
+		// walk, and until then they do not claim to be new.
+		later := plexapi.HistoryEntry{RatingKey: "11", ViewedAt: time.Now().Add(-time.Hour).Unix()}
+		fp.SetHistory(play, later)
 		if err := srv.History.Incremental(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		figures("with the plays back", time.Now().Unix())
+		figures("with the plays back, before the walk", confirmed)
+		srv.walkPass(t.Context(), false)
+		if v, _ := neverBytes(t, srv, "1"); v != 0 {
+			t.Errorf("never-played bytes after the walk = %v, want 0", v)
+		}
+		if v, _ := valueOf(t, srv, metrics.DescWatchHistoryConfirmed, libMatch("1")); int64(v) != time.Now().Unix() {
+			t.Errorf("watch history confirmed at %v after the walk, want now", v)
+		}
 	})
+}
+
+// Plex lists a library empty for one pass, as with a lost mount. The plays of its
+// films are still known when they are back, however long ago they were.
+func TestWalkPass_a_library_empty_for_a_while_keeps_its_plays(t *testing.T) {
+	fp := newFakePlex(t)
+	srv := newWalkServer(t, fp, movies)
+	film := movieRow(10, 500)
+	fp.SetItems("1", film)
+	played := time.Now().Add(-100 * 24 * time.Hour).Unix()
+	fp.SetHistory(plexapi.HistoryEntry{RatingKey: "10", ViewedAt: played})
+	bootstrap(t, srv, history.StatusComplete)
+	srv.walkPass(t.Context(), false)
+	fp.SetItems("1")
+	srv.walkPass(t.Context(), false)
+	fp.SetItems("1", film)
+	srv.walkPass(t.Context(), false)
+	if v, _ := valueOf(t, srv, metrics.DescTopItemLastPlayed, libMatch("1", "rating_key", "10")); int64(v) != played {
+		t.Errorf("last play = %v, want %d", v, played)
+	}
 }
 
 // The exporter starts while Plex lists no play: nothing is known, and the
@@ -428,8 +457,8 @@ func TestWalkPass_deleted_item_history_rows_are_counted_apart(t *testing.T) {
 		t.Errorf("history_deleted_item_rows = %v, want 4", v)
 	}
 	for _, key := range []uint64{10, 11} {
-		if got := srv.History.Visit(key, 0); got != 1700000200 {
-			t.Errorf("Visit(%d, 0) = %d, want 1700000200 from the shared second", key, got)
+		if got := srv.History.LastPlay(key); got != 1700000200 {
+			t.Errorf("LastPlay(%d) = %d, want 1700000200 from the shared second", key, got)
 		}
 	}
 }

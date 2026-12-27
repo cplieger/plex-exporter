@@ -93,7 +93,7 @@ func TestWalkLibrary_a_show_year_read_waits_for_its_own_slot(t *testing.T) {
 		fp.SetItems("2", episodeRow(1, 1, 7))
 		srv.Libraries, srv.History = []library.Library{shows}, nil
 		lib := shows
-		if !srv.walkLibrary(t.Context(), &lib, 0) {
+		if !walkedNow(t, srv, &lib) {
 			t.Fatal("Setup: walkLibrary() = false, want the listing read")
 		}
 		if !slices.Contains(fp.Requests(), "GET /library/metadata/40") {
@@ -119,8 +119,8 @@ func TestBootstrap_short_pages_stay_under_two_requests_a_second(t *testing.T) {
 		if st := srv.History.Bootstrap(t.Context()); st != history.StatusComplete {
 			t.Fatalf("Bootstrap() over five %d-row pages = %q, want complete", shortPage, st)
 		}
-		if got, want := srv.History.Visit(10, 0), int64(1700000000+5*shortPage-1); got != want {
-			t.Errorf("Visit(10, 0) = %d, want %d from the last page", got, want)
+		if got, want := srv.History.LastPlay(10), int64(1700000000+5*shortPage-1); got != want {
+			t.Errorf("LastPlay(10) = %d, want %d from the last page", got, want)
 		}
 		at := requests()
 		if len(at) != 5 {

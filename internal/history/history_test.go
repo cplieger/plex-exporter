@@ -121,8 +121,8 @@ func TestBootstrap_of_a_history_with_plays_is_complete(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != StatusComplete {
 		t.Fatalf("Bootstrap() = %q, want complete", st)
 	}
-	if got := s.Visit(7, 0); got != 300 {
-		t.Errorf("Visit(7, 0) = %d, want 300", got)
+	if got := s.LastPlay(7); got != 300 {
+		t.Errorf("LastPlay(7) = %d, want 300", got)
 	}
 	if v := s.View(); !v.Ready || v.LastSuccess.IsZero() || v.Unmatched != 0 {
 		t.Errorf("View() = %+v, want ready, a last success and no unmatched rows", v)
@@ -163,8 +163,8 @@ func TestIncremental_an_emptied_history_keeps_the_map(t *testing.T) {
 	if err := s.Incremental(t.Context()); !errors.Is(err, errNoPlays) {
 		t.Fatalf("Incremental() of an emptied history error = %v, want errNoPlays", err)
 	}
-	if v := s.View(); !v.Ready || !v.LastSuccess.Equal(confirmed) || s.Visit(1, 0) != 1000 {
-		t.Errorf("View() = %+v, Visit(1, 0) = %d, want the map of the last full answer and its time", v, s.Visit(1, 0))
+	if v := s.View(); !v.Ready || !v.LastSuccess.Equal(confirmed) || s.LastPlay(1) != 1000 {
+		t.Errorf("View() = %+v, LastPlay(1) = %d, want the map of the last full answer and its time", v, s.LastPlay(1))
 	}
 
 	src.rows = plays
@@ -173,6 +173,42 @@ func TestIncremental_an_emptied_history_keeps_the_map(t *testing.T) {
 	}
 	if v := s.View(); !v.LastSuccess.Equal(confirmed.Add(48 * time.Hour)) {
 		t.Errorf("LastSuccess = %v after the plays are back, want now", v.LastSuccess)
+	}
+}
+
+// A read that stops at its cap has rows left, so it confirms nothing yet.
+func TestIncremental_a_capped_read_confirms_only_when_drained(t *testing.T) {
+	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	confirmed := s.View().LastSuccess
+	s.now = func() time.Time { return confirmed.Add(time.Hour) }
+	for i := range maxIncrementalPages*pageSize + 5 {
+		src.rows = append(src.rows, row("2", int64(2000+i)))
+	}
+	for i, want := range []time.Time{confirmed, confirmed.Add(time.Hour)} {
+		if err := s.Incremental(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.View().LastSuccess; !got.Equal(want) {
+			t.Errorf("LastSuccess after read %d = %v, want %v", i+1, got, want)
+		}
+	}
+}
+
+// A player with a wrong clock reports a play next year. The plays after it are
+// still read within 5 minutes.
+func TestIncremental_a_play_from_the_future_hides_none(t *testing.T) {
+	now := time.Now().Unix()
+	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", now-1000), row("2", now+365*24*3600)}}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	src.rows = append(src.rows, row("3", now))
+	if err := s.Incremental(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.LastPlay(3); got != now {
+		t.Errorf("LastPlay(3) = %d, want %d", got, now)
 	}
 }
 
@@ -248,8 +284,8 @@ func TestIncremental_and_catchup_with_plays_keep_the_map_current(t *testing.T) {
 			if v := s.View(); v.Status != StatusComplete || !v.Ready {
 				t.Errorf("View() Status, Ready = %q, %v, want complete, true", v.Status, v.Ready)
 			}
-			if got := s.Visit(4, 0); got != src.rows[1].ViewedAt {
-				t.Errorf("Visit(4, 0) = %d, want %d: the rows are kept", got, src.rows[1].ViewedAt)
+			if got := s.LastPlay(4); got != src.rows[1].ViewedAt {
+				t.Errorf("LastPlay(4) = %d, want %d: the rows are kept", got, src.rows[1].ViewedAt)
 			}
 		})
 	}
@@ -268,8 +304,8 @@ func TestBootstrap_counts_unusable_rows_and_never_writes_them(t *testing.T) {
 		t.Errorf("View() Unmatched, Deleted = %d, %d, want 2, 1", v.Unmatched, v.Deleted)
 	}
 	for _, k := range []uint64{6, 12, 0} {
-		if got := s.Visit(k, 0); got != 0 {
-			t.Errorf("Visit(%d, 0) = %d, want 0: an unusable row is never written", k, got)
+		if got := s.LastPlay(k); got != 0 {
+			t.Errorf("LastPlay(%d) = %d, want 0: an unusable row is never written", k, got)
 		}
 	}
 	src.rows = append(src.rows, row("9", 500))
@@ -304,8 +340,8 @@ func TestBootstrap_counts_deleted_item_rows_apart_from_unmatched(t *testing.T) {
 	if v := s.View(); v.Deleted != 4 || v.Unmatched != 0 {
 		t.Errorf("View() Deleted, Unmatched = %d, %d, want 4, 0; reads started at %v", v.Deleted, v.Unmatched, src.since)
 	}
-	if got := s.Visit(6, 0); got != 1200 {
-		t.Errorf("Visit(6, 0) = %d, want 1200", got)
+	if got := s.LastPlay(6); got != 1200 {
+		t.Errorf("LastPlay(6) = %d, want 1200", got)
 	}
 }
 
@@ -376,8 +412,8 @@ func TestBootstrap_failure_discards_the_map(t *testing.T) {
 		t.Fatalf("Bootstrap() = %q, want failed", st)
 	}
 	v := s.View()
-	if v.Ready || s.Visit(1, 0) != 0 {
-		t.Errorf("after a failed bootstrap Ready=%v Visit(1, 0)=%d, want false and 0", v.Ready, s.Visit(1, 0))
+	if v.Ready || s.LastPlay(1) != 0 {
+		t.Errorf("after a failed bootstrap Ready=%v LastPlay(1)=%d, want false and 0", v.Ready, s.LastPlay(1))
 	}
 	if v.Gen <= before {
 		t.Errorf("Gen = %d after a failed bootstrap, want past %d", v.Gen, before)
@@ -393,8 +429,8 @@ func TestBootstrap_row_cap_stop_is_over_limit(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != statusOverLimit {
 		t.Fatalf("Bootstrap() = %q after StopRowLimit, want %q", st, statusOverLimit)
 	}
-	if s.Visit(1, 0) != 0 {
-		t.Errorf("Visit(1, 0) = %d, want 0: a read over the limit is discarded", s.Visit(1, 0))
+	if s.LastPlay(1) != 0 {
+		t.Errorf("LastPlay(1) = %d, want 0: a read over the limit is discarded", s.LastPlay(1))
 	}
 }
 
@@ -437,8 +473,8 @@ func TestBootstrap_incomplete_read_fails(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != StatusFailed {
 		t.Fatalf("Bootstrap() = %q after StopUnidentified, want failed", st)
 	}
-	if s.Visit(1, 0) != 0 {
-		t.Errorf("Visit(1, 0) = %d, want 0: a failed read is discarded", s.Visit(1, 0))
+	if s.LastPlay(1) != 0 {
+		t.Errorf("LastPlay(1) = %d, want 0: a failed read is discarded", s.LastPlay(1))
 	}
 }
 
@@ -451,8 +487,8 @@ func TestBootstrap_over_the_page_limit(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != statusOverLimit {
 		t.Fatalf("Bootstrap() = %q, want over_limit", st)
 	}
-	if s.Visit(1, 0) != 0 {
-		t.Errorf("Visit(1, 0) = %d, want 0: an over-limit read is discarded", s.Visit(1, 0))
+	if s.LastPlay(1) != 0 {
+		t.Errorf("LastPlay(1) = %d, want 0: an over-limit read is discarded", s.LastPlay(1))
 	}
 }
 
@@ -464,8 +500,8 @@ func TestIncremental_failure_keeps_state_and_cursor(t *testing.T) {
 	if err := s.Incremental(t.Context()); err == nil {
 		t.Fatal("Incremental() error = nil, want the page error")
 	}
-	if s.Visit(1, 0) != 1000 || !s.View().Ready {
-		t.Errorf("after a failed increment Visit(1, 0)=%d Ready=%v, want 1000 and true", s.Visit(1, 0), s.View().Ready)
+	if s.LastPlay(1) != 1000 || !s.View().Ready {
+		t.Errorf("after a failed increment LastPlay(1)=%d Ready=%v, want 1000 and true", s.LastPlay(1), s.View().Ready)
 	}
 	src.failPage = -1
 	src.rows = append(src.rows, row("2", 1200))
@@ -475,8 +511,8 @@ func TestIncremental_failure_keeps_state_and_cursor(t *testing.T) {
 	if got := src.since[len(src.since)-1]; got != 1000-incrementalOverlap {
 		t.Errorf("increment read from %d, want %d (cursor minus the overlap)", got, 1000-incrementalOverlap)
 	}
-	if s.Visit(2, 0) != 1200 {
-		t.Errorf("Visit(2, 0) = %d, want 1200", s.Visit(2, 0))
+	if s.LastPlay(2) != 1200 {
+		t.Errorf("LastPlay(2) = %d, want 1200", s.LastPlay(2))
 	}
 }
 
@@ -496,8 +532,8 @@ func TestIncremental_cap_moves_past_unmatched_rows(t *testing.T) {
 			t.Fatalf("Incremental() #%d error = %v", i+1, err)
 		}
 	}
-	if got := s.Visit(9, 0); got != 2000+maxIncrementalPages*pageSize {
-		t.Errorf("Visit(9, 0) after two capped increments = %d, want %d; reads started at %v",
+	if got := s.LastPlay(9); got != 2000+maxIncrementalPages*pageSize {
+		t.Errorf("LastPlay(9) after two capped increments = %d, want %d; reads started at %v",
 			got, 2000+maxIncrementalPages*pageSize, src.since)
 	}
 }
@@ -518,8 +554,8 @@ func TestIncremental_capped_read_inside_one_second_reaches_the_rows_after_it(t *
 			t.Fatalf("Incremental() #%d error = %v", i+1, err)
 		}
 	}
-	if got8, got9 := s.Visit(8, 0), s.Visit(9, 0); got8 != 2000 || got9 != 2001 {
-		t.Errorf("Visit(8, 0), Visit(9, 0) after two capped increments = %d, %d, want 2000, 2001; reads started at since %v, offset %v",
+	if got8, got9 := s.LastPlay(8), s.LastPlay(9); got8 != 2000 || got9 != 2001 {
+		t.Errorf("LastPlay(8), LastPlay(9) after two capped increments = %d, %d, want 2000, 2001; reads started at since %v, offset %v",
 			got8, got9, src.since, src.starts)
 	}
 }
@@ -539,8 +575,8 @@ func TestIncremental_drain_spans_several_capped_reads(t *testing.T) {
 			t.Fatalf("Incremental() #%d error = %v", i+1, err)
 		}
 	}
-	if got := s.Visit(9, 0); got != 2000 {
-		t.Errorf("Visit(9, 0) after three increments = %d, want 2000; reads started at offset %v", got, src.starts)
+	if got := s.LastPlay(9); got != 2000 {
+		t.Errorf("LastPlay(9) after three increments = %d, want 2000; reads started at offset %v", got, src.starts)
 	}
 }
 
@@ -587,8 +623,8 @@ func TestIncremental_failure_while_draining_keeps_the_offset(t *testing.T) {
 	if err := s.Incremental(t.Context()); err != nil {
 		t.Fatalf("Incremental() #3 error = %v", err)
 	}
-	if got := s.Visit(9, 0); got != 2000 {
-		t.Errorf("Visit(9, 0) = %d, want 2000; reads started at since %v, offset %v", got, src.since, src.starts)
+	if got := s.LastPlay(9); got != 2000 {
+		t.Errorf("LastPlay(9) = %d, want 2000; reads started at since %v, offset %v", got, src.since, src.starts)
 	}
 	if got := src.starts[len(src.starts)-1]; got != maxIncrementalPages*pageSize {
 		t.Errorf("retry read from offset %d, want %d", got, maxIncrementalPages*pageSize)
@@ -665,8 +701,8 @@ func TestBootstrap_cursor_covers_trailing_unmatched_rows(t *testing.T) {
 	if err := s.Incremental(t.Context()); err != nil {
 		t.Fatalf("Incremental() error = %v", err)
 	}
-	if got := s.Visit(9, 0); got != 2000+maxIncrementalPages*pageSize {
-		t.Errorf("Visit(9, 0) after one increment = %d, want %d; reads started at %v",
+	if got := s.LastPlay(9); got != 2000+maxIncrementalPages*pageSize {
+		t.Errorf("LastPlay(9) after one increment = %d, want %d; reads started at %v",
 			got, 2000+maxIncrementalPages*pageSize, src.since)
 	}
 }
@@ -694,16 +730,16 @@ func TestCatchup_merges_a_late_play(t *testing.T) {
 	if err := s.Incremental(t.Context()); err != nil {
 		t.Fatalf("Incremental() error = %v", err)
 	}
-	if s.Visit(2, 0) != 0 {
-		t.Fatalf("Visit(2, 0) = %d after the increment, want 0: the play is behind the cursor", s.Visit(2, 0))
+	if s.LastPlay(2) != 0 {
+		t.Fatalf("LastPlay(2) = %d after the increment, want 0: the play is behind the cursor", s.LastPlay(2))
 	}
 	for range 2 {
 		if err := s.catchup(t.Context()); err != nil {
 			t.Fatalf("catchup() error = %v", err)
 		}
 	}
-	if s.Visit(2, 0) != late {
-		t.Errorf("Visit(2, 0) = %d, want %d", s.Visit(2, 0), late)
+	if s.LastPlay(2) != late {
+		t.Errorf("LastPlay(2) = %d, want %d", s.LastPlay(2), late)
 	}
 }
 
@@ -729,32 +765,6 @@ func TestCatchup_moves_neither_the_last_success_nor_the_cursor(t *testing.T) {
 	}
 	if got, want := src.since[len(src.since)-1], start.Unix()-3600-incrementalOverlap; got != want {
 		t.Errorf("increment after a catch-up read from since %d, want %d", got, want)
-	}
-}
-
-func TestPrune_removes_only_unvisited_keys_older_than_the_cutoff(t *testing.T) {
-	s := newStore(&fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10), row("2", 10), row("3", 99)}})
-	mustBootstrap(t.Context(), t, s)
-	gen := s.View().Gen
-	if got := s.Visit(2, 7); got != 10 {
-		t.Fatalf("Visit(2) = %d, want 10", got)
-	}
-	n := s.Prune(7, 50, gen)
-	if n != 1 || s.Visit(1, 0) != 0 || s.Visit(2, 0) != 10 || s.Visit(3, 0) != 99 {
-		t.Errorf("Prune removed %d; Visit = %d, %d, %d, want 1 removed and 0, 10, 99",
-			n, s.Visit(1, 0), s.Visit(2, 0), s.Visit(3, 0))
-	}
-}
-
-// Visits recorded before a rebuild belong to the discarded map, so a prune
-// after it would delete every play the pass could not have visited.
-func TestPrune_skipped_after_a_rebuild(t *testing.T) {
-	s := newStore(&fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10)}})
-	mustBootstrap(t.Context(), t, s)
-	gen := s.View().Gen
-	mustBootstrap(t.Context(), t, s)
-	if n := s.Prune(7, 50, gen); n != 0 || s.Visit(1, 0) != 10 {
-		t.Errorf("Prune after a rebuild removed %d, Visit(1, 0) = %d, want 0 removed and 10", n, s.Visit(1, 0))
 	}
 }
 

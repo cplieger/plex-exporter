@@ -65,11 +65,10 @@ func TestMemoryChild(t *testing.T) {
 		t.Fatalf("Bootstrap() = %q", st)
 	}
 	keys := 0
-	stats, err := libstats.Aggregate(syntheticShowLibrary, true, func(k uint64) int64 { keys++; return h.Visit(k, 1) }, time.Now())
+	stats, err := libstats.Aggregate(syntheticShowLibrary, true, func(k uint64) int64 { keys++; return h.LastPlay(k) }, time.Now())
 	if err != nil {
 		t.Fatalf("Aggregate error = %v", err)
 	}
-	h.Prune(1, 0, h.View().Gen)
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)

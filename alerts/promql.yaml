@@ -208,7 +208,9 @@ groups:
       # no plays, so nothing else shows how old they are. A day is far above the
       # 5 minutes between two reads and above a night without the server.
       - alert: PlexExporterWatchHistoryStale
-        expr: time() - plex_history_last_success_timestamp_seconds > 86400
+        expr: >
+          time() - min without (library_type, library_id)
+          (plex_library_watch_history_confirmed_timestamp_seconds) > 86400
         for: 15m
         labels:
           severity: warning

@@ -111,6 +111,10 @@ plex_library_watch_age_items{last_watched="90d_1y",library_id="2",library_type="
 plex_library_watch_age_items{last_watched="never",library_id="2",library_type="show",server="Home \"Plex\"\\Server",server_id="mid1"} 0
 plex_library_watch_age_items{last_watched="over_1y",library_id="2",library_type="show",server="Home \"Plex\"\\Server",server_id="mid1"} 0
 plex_library_watch_age_items{last_watched="under_90d",library_id="2",library_type="show",server="Home \"Plex\"\\Server",server_id="mid1"} 0
+# HELP plex_library_watch_history_confirmed_timestamp_seconds When Plex last confirmed the watch history that the library's watch figures are built from, as a Unix time
+# TYPE plex_library_watch_history_confirmed_timestamp_seconds gauge
+plex_library_watch_history_confirmed_timestamp_seconds{library_id="1",library_type="movie",server="Home \"Plex\"\\Server",server_id="mid1"} 946684920
+plex_library_watch_history_confirmed_timestamp_seconds{library_id="2",library_type="show",server="Home \"Plex\"\\Server",server_id="mid1"} 946684920
 # HELP plex_library_resolution_bytes Bytes of sized items by video resolution
 # TYPE plex_library_resolution_bytes gauge
 plex_library_resolution_bytes{library_id="1",library_type="movie",server="Home \"Plex\"\\Server",server_id="mid1",video_resolution="1080"} 3000
@@ -173,7 +177,7 @@ plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status=
 plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="empty"} 0
 plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="failed"} 0
 plex_history_read_status{server="Home \"Plex\"\\Server",server_id="mid1",status="over_limit"} 0
-# HELP plex_history_last_success_timestamp_seconds When Plex last confirmed the watch history the figures are built from, as a Unix time
+# HELP plex_history_last_success_timestamp_seconds When the exporter last read watch history successfully, as a Unix time
 # TYPE plex_history_last_success_timestamp_seconds gauge
 plex_history_last_success_timestamp_seconds{server="Home \"Plex\"\\Server",server_id="mid1"} 946684920
 # HELP plex_history_unmatched_rows Watch-history rows with a non-numeric item key, or an item key but no play time, since the last full read, counted up to 250,000
