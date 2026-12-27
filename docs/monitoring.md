@@ -17,7 +17,7 @@ The page is always on, at `/metrics` on port 9594, which `LISTEN_ADDR` changes. 
 
 ## Logs
 
-The exporter logs `key=value` text to stderr at the info level. No alert rule reads the log. While Plex is unreachable it logs `refresh failed` once, and again when the error changes, then `refresh recovered` with `failed_for` once Plex answers. A failed read of the library sections, the activities or the new plays logs `library sections unavailable`, `activities unavailable` or `history read failed` with the error. A full session tracker logs `session map full, dropping new sessions` once, and `session map has room again` with the number it dropped once a slot frees.
+The exporter logs `key=value` text to stderr at the info level. No alert rule reads the log. While Plex is unreachable it logs `refresh failed` once, and again when the error changes, then `refresh recovered` with `failed_for` once Plex answers. A full session tracker logs `session map full, dropping new sessions` once, and `session map has room again` with the number it dropped once a slot frees.
 
 ## Alerting
 

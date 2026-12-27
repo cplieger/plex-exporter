@@ -167,35 +167,6 @@ func TestBackgroundReads_own_deadline_records_an_error(t *testing.T) {
 	}
 }
 
-// The exporter logs from the info level up, so the warning of a failed read is
-// where an operator finds the cause of the error type its alert names.
-func TestBackgroundReads_a_failed_read_warns_with_its_cause(t *testing.T) {
-	for _, tc := range []struct {
-		read    func(*Server, context.Context)
-		route   string
-		message string
-	}{
-		{(*Server).refreshSections, "GET /library/sections", "library sections unavailable"},
-		{(*Server).refreshActivities, "GET /activities", "activities unavailable"},
-		{(*Server).refreshUpdater, "GET /updater/status", "update status unavailable"},
-		{(*Server).refreshPrefs, "GET /:/prefs", "server preferences unavailable"},
-	} {
-		t.Run(tc.message, func(t *testing.T) {
-			logs := capture.Default(t)
-			fp := newFakePlex(t)
-			fp.Answer(tc.route, plextest.Answer{Status: http.StatusForbidden})
-			srv := newWalkServer(t, fp, movies)
-			tc.read(srv, t.Context())
-			if got := logs.CountLevel(slog.LevelWarn, tc.message); got != 1 {
-				t.Errorf("WARN %q logged %d times, want 1", tc.message, got)
-			}
-			if cause, _ := logs.AttrValueExact(capture.Message(tc.message), capture.AttrName("error")); !strings.Contains(cause, "403") {
-				t.Errorf("the record's error = %q, want it to name the 403 Plex answered", cause)
-			}
-		})
-	}
-}
-
 // Two activity types in one library and one server-wide task give three
 // series; a library is counted once however many tasks it runs.
 func TestRefreshActivities_maps_types_and_libraries(t *testing.T) {

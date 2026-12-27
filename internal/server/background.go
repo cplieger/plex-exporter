@@ -205,7 +205,7 @@ func (s *Server) refreshSections(ctx context.Context) {
 	s.background.lastSections = time.Now()
 	s.mu.Unlock()
 	if err != nil {
-		slog.Warn("library sections unavailable", "error", err)
+		slog.Debug("library sections unavailable", "error", err)
 		s.recordError(metrics.ErrorSectionsFetch)
 		return
 	}
@@ -248,7 +248,7 @@ func (s *Server) refreshActivities(ctx context.Context) {
 	secs := s.background.sections
 	s.mu.Unlock()
 	if err != nil {
-		slog.Warn("activities unavailable", "error", err)
+		slog.Debug("activities unavailable", "error", err)
 		s.recordError(metrics.ErrorActivitiesFetch)
 		return
 	}
