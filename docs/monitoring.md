@@ -35,7 +35,7 @@ plex-exporter serves Prometheus metrics on `/metrics`, and every alert rule read
 | `PlexExporterRefreshIncomplete` | `plex_refresh_deadline_exceeded_total` rose by about 3 or more in 15m: refresh cycles run out of time before the reads at the end of a cycle, so the three Plex Pass host gauges go absent until a read answers again and a library's item count holds its previous value | warning |
 | `PlexExporterLibraryItemsCollapsed` | a library's item count falls more than 50% below its level 1 to 2 hours earlier for 30m, a fall to zero included | warning |
 | `PlexExporterLibraryWalkStale` | a library has not been read item by item for 4h plus twice the last pass time, or never since the exporter started 6h ago | warning |
-| `PlexExporterWatchHistoryStale` | Plex has not confirmed the watch history for over a day, so the watch figures are that old | warning |
+| `PlexExporterWatchHistoryStale` | the watch figures of a library come from a watch history that Plex last confirmed over a day ago, for 15m | warning |
 | `PlexExporterLibraryScanOverdue` | Plex scans on a schedule, and has not scanned a library for more than twice its scan interval plus an hour, for 15m | warning |
 | `PlexExporterScanScheduleUnknown` | No Plex library scan schedule has been published for an hour, so no scan interval exists and `PlexExporterLibraryScanOverdue` has no threshold to evaluate | warning |
 

@@ -809,9 +809,9 @@ tests:
               server: Home
               server_id: a
             exp_annotations:
-              summary: "Plex has not confirmed its watch history for a day"
+              summary: "Never-played and last-played figures are over a day old"
               description: >
-                The never-played and last-played figures are over a day old.
-                Check the exporter log for "history not confirmed". If you
-                cleared the history in Plex yourself, restart plex-exporter to
-                take over the empty one.
+                Plex has not confirmed its watch history, or a library was not
+                counted since. Check the exporter log for "history not
+                confirmed" and "library walk failed". If you cleared the history
+                in Plex yourself, restart plex-exporter.

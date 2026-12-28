@@ -4082,7 +4082,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~\"$server\"}) * 1000",
+                        "expr": "min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~\"$server\", library_id=~\"$library_id\"}) * 1000",
                         "legendFormat": "{{server}}",
                         "instant": true,
                         "range": false
