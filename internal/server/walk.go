@@ -177,7 +177,7 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library) {
 	}
 	stats, err := libstats.Aggregate(s.pagedItems(wctx, lib), lib.Type == library.TypeShow, played, start)
 	if err == nil {
-		s.fillShowYears(wctx, lib.ID, &stats)
+		s.fillShowYears(ctx, wctx, lib.ID, &stats)
 	}
 	gen1 := s.stampableGen()
 
@@ -215,11 +215,20 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library) {
 }
 
 // fillShowYears sets the year of each listed show from the library's last
-// walk, or else from the show's metadata. A failed read leaves it unknown.
-func (s *Server) fillShowYears(ctx context.Context, libID string, st *libstats.Stats) {
+// walk, or else from the show's metadata. A failed read leaves it unknown. ctx
+// is the walk's, whose end is a fault, and outer the loop's, whose end is none.
+func (s *Server) fillShowYears(outer, ctx context.Context, libID string, st *libstats.Stats) {
 	years := s.knownShowYears(libID)
 	var failed error
-	defer func() { s.logShowYears(ctx, libID, failed) }()
+	defer func() {
+		if outer.Err() != nil {
+			return
+		}
+		if ctx.Err() != nil && failed != nil {
+			s.recordError(metrics.ErrorMetadataFetch)
+		}
+		s.logShowYears(libID, failed)
+	}()
 	for _, list := range [][]libstats.Item{st.Largest, st.Recent} {
 		for i := range list {
 			key := list[i].ShowKey
@@ -256,10 +265,7 @@ func (s *Server) knownShowYears(libID string) map[uint64]int {
 }
 
 // logShowYears logs the first failed read of a walk, once while it lasts.
-func (s *Server) logShowYears(ctx context.Context, libID string, err error) {
-	if ctx.Err() != nil {
-		return
-	}
+func (s *Server) logShowYears(libID string, err error) {
 	o := s.yearsOutages[libID]
 	if o == nil {
 		o = &outage{}

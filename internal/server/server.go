@@ -190,22 +190,22 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 	return nil
 }
 
-// outage is a standing failure of one read, so the log says when it starts,
-// when its error changes and when it ends, not on every tick. Only the loop
-// that runs the read touches it once the loop has started.
+// outage is a standing failure of one read, so the log names each of its causes
+// once and says when it ends, not on every tick. Only the loop that runs the read
+// touches it once the loop has started.
 type outage struct {
-	since   time.Time
-	lastErr string
+	since  time.Time
+	causes map[string]bool
 }
 
 func (o *outage) failed(read string, now time.Time, err error) {
 	if o.since.IsZero() {
-		o.since = now
-	} else if err.Error() == o.lastErr {
-		return
+		*o = outage{since: now, causes: make(map[string]bool)}
 	}
-	o.lastErr = err.Error()
-	slog.Warn(read+" failed", "error", err)
+	if !o.causes[err.Error()] {
+		o.causes[err.Error()] = true
+		slog.Warn(read+" failed", "error", err)
+	}
 }
 
 func (o *outage) recovered(read string, now time.Time) {
@@ -222,7 +222,7 @@ func (o *outage) recovered(read string, now time.Time) {
 func (s *Server) StartDegraded(err error) {
 	s.recordError(metrics.ErrorRefresh)
 	s.SetHTTPReachable(false)
-	s.outage = outage{since: time.Now(), lastErr: err.Error()}
+	s.outage = outage{since: time.Now(), causes: map[string]bool{err.Error(): true}}
 }
 
 // RunRefreshLoop invokes Refresh on a 5-second ticker until ctx is
@@ -244,6 +244,9 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 // counts in plex_exporter_errors_total; the log follows outage.
 func (s *Server) refreshTick(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil {
+		if ctx.Err() != nil {
+			return // the exporter stops
+		}
 		s.SetHTTPReachable(false)
 		s.recordError(metrics.ErrorRefresh)
 		s.outage.failed("refresh", time.Now(), err)

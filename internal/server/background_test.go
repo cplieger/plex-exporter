@@ -1428,3 +1428,24 @@ func TestBackgroundReads_log_a_standing_failure_once(t *testing.T) {
 		})
 	}
 }
+
+// Plex hangs on the metadata of one show until the walk's time is over. The walk
+// is a good one, so only this line and this count tell why the year is missing.
+func TestWalkPass_a_hanging_show_is_logged_and_counted_once(t *testing.T) {
+	logs := capture.Default(t)
+	synctest.Test(t, func(t *testing.T) {
+		fp := newFakePlex(t)
+		srv := newWalkServer(t, fp, shows)
+		fp.SetItems("2", episodeRow(1, 1, 7))
+		fp.Hang("GET /library/metadata/40")
+		for range 2 {
+			srv.walkPass(t.Context(), false)
+		}
+		if n := logs.CountLevel(slog.LevelWarn, "show years read of library 2 failed"); n != 1 {
+			t.Errorf("lines on two walks that hung = %d, want 1; %v", n, logs.Messages())
+		}
+		if n := srv.ErrorCounts[metrics.ErrorMetadataFetch]; n != 2 {
+			t.Errorf("metadata_fetch errors = %v, want one for each walk", n)
+		}
+	})
+}
