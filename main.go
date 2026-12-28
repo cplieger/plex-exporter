@@ -55,24 +55,18 @@ func listenAddr() string {
 	return httpserver.ListenAddr(envx.String(envx.K("LISTEN_ADDR")), ":9594")
 }
 
-// allowedHostsKey is the Host allowlist setting, which the refusal names.
-var allowedHostsKey = envx.K("ALLOWED_HOSTS")
-
-// hostPolicy is the metrics port's Host allowlist, parsed from ALLOWED_HOSTS
-// with the ops listener's loopback exemption. An entry no Host can match is
-// dropped and logged to logger by its one-based position, never its text, which
-// can hold a credential; the other entries still apply.
-func hostPolicy(logger *slog.Logger) *httpserver.HostPolicy {
-	policy, refused := httpserver.ParseHostSetting(allowedHostsKey.String(), httpserver.SplitHostSetting(envx.String(allowedHostsKey)), httpserver.WithLoopbackExempt(true))
-	if len(refused.Setting) > 0 {
-		positions := make([]int, len(refused.Setting))
-		for i, index := range refused.Setting {
-			positions[i] = index + 1
-		}
-		logger.Warn("ALLOWED_HOSTS entries dropped: give a bare host name or IP address, with no scheme, path or CIDR prefix",
-			"setting", "ALLOWED_HOSTS", "positions", positions)
+// opsConfig is the listener at addr: the metrics, both probes on st, and the
+// host names ALLOWED_HOSTS lists.
+func opsConfig(addr string, metrics http.Handler, st health.Signal) httpserver.OpsConfig {
+	return httpserver.OpsConfig{
+		Metrics:      metrics,
+		Healthz:      probeHandler(st),
+		Readyz:       probeHandler(st),
+		Setting:      "LISTEN_ADDR",
+		Addr:         addr,
+		HostsSetting: "ALLOWED_HOSTS",
+		Hosts:        httpserver.SplitHostSetting(envx.String(envx.K("ALLOWED_HOSTS"))),
 	}
-	return policy
 }
 
 // newRegistry builds the /metrics registry: the exporter's families, and the
@@ -117,7 +111,6 @@ func run() int {
 		return 1
 	}
 	listenAddr := listenAddr()
-	hosts := hostPolicy(slog.Default())
 
 	caCertPath := envx.String(envx.K("PLEX_CA_CERT_PATH"))
 	// Neither value is logged: a Plex URL copied from Plex Web can carry an
@@ -167,14 +160,7 @@ func run() int {
 	// st holds from the bind to the drain and reads nothing from Plex, so an
 	// unreachable Plex never fails /healthz or /readyz.
 	st := health.NewStatus()
-	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
-		Metrics:    metricsHandler(newRegistry(ps)),
-		Healthz:    probeHandler(st),
-		Readyz:     probeHandler(st),
-		Setting:    "LISTEN_ADDR",
-		Addr:       listenAddr,
-		HostPolicy: func() *httpserver.HostPolicy { return hosts },
-	})
+	ops, err := httpserver.ListenOps(ctx, opsConfig(listenAddr, metricsHandler(newRegistry(ps)), st))
 	if err != nil {
 		slog.Error("cannot start the metrics listener", "error", err)
 		return 1

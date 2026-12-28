@@ -2,6 +2,8 @@
 
 [![Image Size](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/plex-exporter/badges/size.json)](https://github.com/cplieger/plex-exporter/pkgs/container/plex-exporter) [![Platforms](https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-blue)](https://github.com/cplieger/plex-exporter/pkgs/container/plex-exporter) [![base: Distroless](https://img.shields.io/badge/base-Distroless_nonroot-4285F4?logo=google)](https://github.com/cplieger/plex-exporter/blob/main/Dockerfile) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/plex-exporter/badges/mutation.json)](https://github.com/cplieger/plex-exporter/issues?q=label%3Agremlins-tracker) [![SBOM](https://img.shields.io/badge/SBOM-SPDX-1D4ED8)](https://github.com/cplieger/plex-exporter/releases)
 
+This README may describe changes that are not released yet. For the newest stable release, follow the [README on the `main` branch](https://github.com/cplieger/plex-exporter/blob/main/README.md).
+
 <!-- hub-overview BEGIN -->
 plex-exporter puts your Plex server's streams, transcodes, bandwidth and library sizes into Prometheus, so you can watch them in Grafana and get alerts. It only reads from Plex. Your own Prometheus and Grafana store and show the data.
 
@@ -35,7 +37,7 @@ The image is on GitHub Container Registry and on Docker Hub as `cplieger/plex-ex
 ```yaml
 services:
   plex-exporter:
-    image: ghcr.io/cplieger/plex-exporter:latest
+    image: ghcr.io/cplieger/plex-exporter:v5
     container_name: plex-exporter
     restart: unless-stopped
 
@@ -43,19 +45,18 @@ services:
     environment:
       - PLEX_URL  # the address you open Plex at from another device, such as http://192.0.2.10:32400
       - PLEX_TOKEN  # your Plex admin token, found with Plex's guide "Finding an authentication token"
-      - ALLOWED_HOSTS  # the name or address your scraper and prober reach this port at, such as 192.0.2.20
+      - ALLOWED_HOSTS=plex-exporter  # the name a scraper in the same Docker network uses. An address needs none
 
     ports:
       - "9594:9594"
 ```
 
 1. Sign in to Plex Web as the server's owner and find your token with Plex's guide, [Finding an authentication token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
-2. Next to `compose.yaml`, create a file named `.env` with these three lines. Put in your token, the address you open Plex at from another device on your network (not `localhost`), and your Docker host's address, which Prometheus scrapes in step 4.
+2. Next to `compose.yaml`, create a file named `.env` with these two lines. Put in your token, and the address you open Plex at from another device on your network (not `localhost`).
 
    ```text
    PLEX_URL=http://192.0.2.10:32400
    PLEX_TOKEN=your-plex-token
-   ALLOWED_HOSTS=192.0.2.20
    ```
 
    Use `http://plex:32400` only when your Plex container is named `plex` and shares a Docker network with this one.
@@ -91,23 +92,13 @@ Every setting is an environment variable, read once at start. Run `docker compos
 | `PLEX_TOKEN` | The admin token of your Plex server. Leave it out when `PLEX_TOKEN_FILE` is set | required |
 | `PLEX_TOKEN_FILE` | Path to a file holding the token, such as a Docker secret. It takes precedence over `PLEX_TOKEN` and keeps the token out of `docker inspect` | _(unset)_ |
 | `LISTEN_ADDR` | Address and port the metrics server listens on | `:9594` |
-| `ALLOWED_HOSTS` | Comma-separated names or IP addresses that your scraper and health prober put in their URL, such as `plex-exporter,192.0.2.20`. A port after the name needs no entry of its own. Any other `Host` gets `403`, except a request made inside the container to `localhost`, `127.0.0.1` or the container's own address, which is what the Docker health check sends. So unset, only those are answered, and a request inside the container to the service name needs an entry too. An entry with a scheme, path or CIDR prefix is dropped: the start log names `ALLOWED_HOSTS` and the entry's position, and the other entries still apply | _(unset)_ |
+| `ALLOWED_HOSTS` | Comma-separated host names your scraper and health prober use in their URL, such as `plex-exporter`. An IP address and `localhost` need no entry | _(unset)_ |
 | `PLEX_CA_CERT_PATH` | Absolute path inside the container to the PEM file of the CA that signed your Plex certificate, at most 1 MiB. TLS verification stays on | _(unset)_ |
 | `HTTPS_PROXY` | Proxy for an `https://` `PLEX_URL`, written as an `http://` or `https://` address such as `http://proxy:3128` | _(unset)_ |
 | `HTTP_PROXY` | Proxy for an `http://` `PLEX_URL`, in the same form | _(unset)_ |
 | `NO_PROXY` | Comma-separated hosts, domains or IP ranges reached without the proxy, such as `plex.local,192.0.2.0/24` | _(unset)_ |
 
-The exporter strips one trailing line ending from the token file, and refuses to start when the file holds only whitespace.
-
-The lowercase `https_proxy`, `http_proxy` and `no_proxy` win over the uppercase names when both are set. A `localhost` or loopback `PLEX_URL` never goes through the proxy. A proxy that is not an `http://` or `https://` address with a host and no path, such as a bare `proxy:3128` or a `socks5://` address, stops the exporter at start. The log names the variable whose value is refused, or every proxy variable that is set when no single one is at fault, but never a value. `NO_PROXY` is not checked: an entry the exporter cannot read is skipped, so requests to that host still go through the proxy.
-
-Which TLS setting you need depends on your `PLEX_URL`:
-
-| Your `PLEX_URL` looks like | What to do |
-| --- | --- |
-| `http://plex:32400` or another `http://` address | Nothing, because TLS is not in use |
-| `https://<hash>.plex.direct:32400`, with Plex's own certificate | Nothing, because a public CA signed it |
-| `https://192.0.2.10:32400` or `https://plex.local`, with a self-signed or private CA | Mount the CA's PEM file and set `PLEX_CA_CERT_PATH` to its path |
+[Configuration](docs/configuration.md) says who may read the metrics, which TLS setting your `PLEX_URL` needs and what a proxy address looks like.
 
 | Port | Description |
 | --- | --- |
@@ -127,27 +118,25 @@ The exporter only connects out, to the Plex server you configure, through the pr
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-The container exits at startup when `PLEX_URL` is unset, is not an http or https address with a host, or holds a user name, an `@`, a `?` or a `#`. Write an `@` in its path as `%40`. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, the token holds a space, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
-
-Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout or a 5xx, leaves it running and healthy, with the `plex_http_reachable` metric at `0`. It retries every 5 seconds.
+A missing or unusable `PLEX_URL`, token, CA file, proxy or listen address stops the container at start. Docker starts it again, and the last log line names the setting. [What stops the start](docs/configuration.md#what-stops-the-start) lists every case. An error from Plex leaves the exporter running and healthy. It reads the server again every 5 seconds, and `plex_http_reachable` is `0` while that read fails.
 
 - The log shows `cannot connect to plex server` with `401 Unauthorized`. The token is wrong or revoked, so find it again with step 1 of the quick start.
 - The log shows `initial plex connection failed; starting in degraded state`. The exporter cannot reach `PLEX_URL` yet, so try that address from another device.
 - Host CPU, memory and `plex_transmit_bytes_total` are missing. They need Plex Pass, and appear once Plex has answered for them.
-- A scrape or a health probe gets `403` with `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent. Add that name or address to `ALLOWED_HOSTS`.
-- The log shows `ALLOWED_HOSTS entries dropped` with `positions`. Those entries, counted from 1, have a scheme, path or CIDR prefix, so no `Host` can match them. Write each as a bare name or address, such as `plex-exporter` for `http://plex-exporter:9594`.
+- A scrape or a health probe gets `403` with `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent. Add that name to `ALLOWED_HOSTS`.
 - A library's item count lags after a large scan, because counts are read every 15 minutes.
 
 ## Monitoring
 
-plex-exporter serves 51 metrics on `/metrics`, for the exporter itself, the server, its libraries, their contents and each stream. Each stream adds at most five series, and it tracks 256 streams at most. The page also carries the Go runtime and process metrics that stock Go dashboards read. Thirteen Prometheus alert rules ship in [`alerts/promql.yaml`](alerts/promql.yaml), and the bundled dashboard needs Grafana 13.2 or newer. [Metrics reference](docs/metrics.md) lists every metric, and [Monitoring and alerts](docs/monitoring.md) every rule and how to load it.
+plex-exporter serves 51 metrics on `/metrics`, for the exporter itself, the server, its libraries, their contents and each stream. Each stream adds at most five series, and it tracks 256 streams at most. The page also carries the Go runtime and process metrics that stock Go dashboards read. Thirteen Prometheus alert rules ship in [`alerts/promql.yaml`](alerts/promql.yaml), and the bundled dashboard needs Grafana 13.2 or newer. [Metrics reference](docs/metrics.md) lists every metric, and [Monitoring and alerts](docs/monitoring.md) every rule.
 
 ## Documentation
 
-- [How plex-exporter works](docs/how-it-works.md) explains how often it reads Plex and when each metric appears.
+- [How it works](docs/how-it-works.md) explains how often it reads Plex and when each metric appears.
+- [Configuration](docs/configuration.md) lists every setting, and explains https, a proxy and who may read the metrics.
 - [Metrics reference](docs/metrics.md) lists every metric and label, for building your own panels.
 - [Monitoring and alerts](docs/monitoring.md) lists the alert rules, the log lines, the dashboard downloads and the health checks.
-- [Security](docs/hardening.md) covers the read-only compose settings, the exporter's limits and what the image contains.
+- [Security](docs/hardening.md) covers the read-only compose settings and the exporter's limits.
 - [Running on Kubernetes](docs/kubernetes.md) covers probes, a sidecar setup, Prometheus Operator labels and dashboard delivery.
 
 ## Credits
