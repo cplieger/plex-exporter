@@ -54,10 +54,6 @@ func episodeRow(season, episode, size int) plexapi.Item {
 	}
 }
 
-func moviePage(start int) string {
-	return fmt.Sprintf("GET /library/sections/1/all?X-Plex-Container-Size=%d&X-Plex-Container-Start=%d&includeGuids=1&type=%d", walkPageSize, start, walkTypeMovie)
-}
-
 // pageStart is the start a listing request asks for, 0 when it sends none.
 func pageStart(r *http.Request) int {
 	n, _ := strconv.Atoi(r.URL.Query().Get("X-Plex-Container-Start"))
