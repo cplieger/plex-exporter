@@ -12,7 +12,7 @@ Every setting is an environment variable, read once at start. Run `docker compos
 | `PLEX_TOKEN` | The admin token of your Plex server. Leave it out when `PLEX_TOKEN_FILE` is set | required |
 | `PLEX_TOKEN_FILE` | Path to a file holding the token, such as a Docker secret. It takes precedence over `PLEX_TOKEN` and keeps the token out of `docker inspect` | _(unset)_ |
 | `LISTEN_ADDR` | Address and port the metrics server listens on | `:9594` |
-| `ALLOWED_HOSTS` | Comma-separated names or IP addresses your scraper and health prober use in their URL, such as `plex-exporter,192.0.2.20`. Unset, only requests from inside the container are answered | _(unset)_ |
+| `ALLOWED_HOSTS` | Comma-separated host names your scraper and health prober use in their URL, such as `plex-exporter`. An IP address and `localhost` need no entry | _(unset)_ |
 | `PLEX_CA_CERT_PATH` | Absolute path inside the container to the PEM file of the CA that signed your Plex certificate, at most 1 MiB. TLS verification stays on | _(unset)_ |
 | `HTTPS_PROXY` | Proxy for an `https://` `PLEX_URL`, written as an `http://` or `https://` address such as `http://proxy:3128` | _(unset)_ |
 | `HTTP_PROXY` | Proxy for an `http://` `PLEX_URL`, in the same form | _(unset)_ |
@@ -22,11 +22,11 @@ The exporter strips one trailing line ending from the token file, and refuses to
 
 ## Who may read the metrics
 
-The port answers a request only when the name or address in its URL is listed in `ALLOWED_HOSTS`. Any other `Host` gets `403`. A port after the name needs no entry of its own.
+The port answers a request that calls it by an IP address or `localhost`, such as `http://192.0.2.20:9594/metrics`. A name in the URL, such as `plex-exporter` in `http://plex-exporter:9594/metrics`, has to be listed in `ALLOWED_HOSTS`. Any other name gets `403`. This keeps a web page in your browser from reading the metrics through a name of its own.
 
-A request made inside the container to `localhost`, `127.0.0.1` or the container's own address is always answered. The Docker health check sends such a request, so it needs no entry. A request inside the container to the service name needs one.
+It is no login. Whoever reaches the port can call it by its address, so keep it on your own network.
 
-An entry with a scheme, path or CIDR prefix is dropped, and the other entries still apply. The start log then shows `ALLOWED_HOSTS entries dropped` with the entry's position, counted from 1. Write each as a bare name or address, such as `plex-exporter` for `http://plex-exporter:9594`.
+A port after a name needs no entry of its own. An entry with a scheme, path or CIDR prefix is dropped, and the other entries still apply. The start log then shows `httpserver: dropped the ops host entries no Host can match` with the setting's name and the `positions` of the dropped entries, counted from 1, but never their text. Write each as a bare name, such as `plex-exporter` for `http://plex-exporter:9594`.
 
 ## Connecting to Plex over https
 
@@ -58,4 +58,4 @@ The container exits in each of these cases, and Docker starts it again. The last
 - `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value.
 - The listen address cannot be bound.
 
-An error from Plex never stops it. After a rejected token, a 404, a TLS failure, a timeout or a 5xx it keeps running and stays healthy, with the `plex_http_reachable` metric at `0`, and tries again every 5 seconds.
+An error from Plex never stops it. After a rejected token, a 404, a TLS failure, a timeout or a 5xx it keeps running and stays healthy. It reads the server again every 5 seconds, and `plex_http_reachable` is `0` while that read fails.
