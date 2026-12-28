@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -118,6 +119,8 @@ func TestAllowedHosts(t *testing.T) {
 	} {
 		if status, _, body := request(t, http.MethodGet, addr, "/metrics", host); status != want {
 			t.Errorf("Host %q = %d %q, want %d", host, status, body, want)
+		} else if want == http.StatusForbidden && !strings.Contains(body, "ALLOWED_HOSTS") {
+			t.Errorf("Host %q: %q, want the setting to change", host, body)
 		}
 	}
 }

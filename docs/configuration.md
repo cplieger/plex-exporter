@@ -58,4 +58,4 @@ The container exits in each of these cases, and Docker starts it again. The last
 - `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value.
 - The listen address cannot be bound.
 
-An error from Plex never stops it. After a rejected token, a 404, a TLS failure, a timeout or a 5xx it keeps running and stays healthy. It reads the server again every 5 seconds, and `plex_http_reachable` is `0` while that read fails.
+A bad entry in `ALLOWED_HOSTS` or `NO_PROXY` never stops it, and neither does an error from Plex. After a rejected token, a 404, a TLS failure, a timeout or a 5xx it keeps running and stays healthy. It reads the server again every 5 seconds, and `plex_http_reachable` is `0` while that read fails.
