@@ -4,8 +4,8 @@ github.com/VictoriaMetrics/metricsql v0.87.6 h1:ntNG1DIPuodX4K/PA/fHHOW3ZyfIQBi/
 github.com/VictoriaMetrics/metricsql v0.87.6/go.mod h1:d4EisFO6ONP/HIGDYTAtwrejJBBeKGQYiRl095bS4QQ=
 github.com/cplieger/go/apptest v1.0.0-dev.29 h1:M01P4P6/S6n9TMJuWVstoMHUAfj3/NLExR6SOo7/+WU=
 github.com/cplieger/go/apptest v1.0.0-dev.29/go.mod h1:q13iTrwNLtq+OHHGoDnskI/55oclrs1YdRPLxY6umoo=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.24 h1:NJQsluV1ngrQX8AXWvOioPoKsqVvOuqEK08dkzXqutk=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.24/go.mod h1:5thj4ZKyp3VXLvv4nbdmGtDevZvtoOYxVslQhfpSw1c=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.25 h1:/bEFV71CfdaB9yxM+2mBYi/WQbgY6dkclUD/iQKTodY=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.25/go.mod h1:6gIdkBwuH8R+FNX+2K6pKEN/ekE0e4j965vtP1mydF0=
 github.com/cplieger/go/errcode v1.0.0-dev.10 h1:Qr4AGfpl627oJaBJ2aL2BxBx7f/DgCl6wYrMTxtSNY8=
 github.com/cplieger/go/errcode v1.0.0-dev.10/go.mod h1:FR4DYjsMPRLPXe801GHymDhaIx7hTxIcGmoGAN7d/vA=
 github.com/cplieger/go/filesafe v1.3.0-dev.24 h1:qiLaMtOEIRH8B8nMfAdP8a728VY8QZj2c7dqQQExezU=
