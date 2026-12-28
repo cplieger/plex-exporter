@@ -127,7 +127,7 @@ The exporter only connects out, to the Plex server you configure, through the pr
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-The container exits at startup when `PLEX_URL` is unset or is not an http or https address with a host. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
+The container exits at startup when `PLEX_URL` is unset, is not an http or https address with a host, or holds a user name, an `@`, a `?` or a `#`. Write an `@` in its path as `%40`. It also exits when neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, the token holds a space, or the token file cannot be read. It exits when the `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate, when `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value, or when the listen address cannot be bound. Docker then restarts it.
 
 Any error from Plex, such as a rejected token, a 404, a TLS failure, a timeout or a 5xx, leaves it running and healthy, with the `plex_http_reachable` metric at `0`. It retries every 5 seconds.
 
