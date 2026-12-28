@@ -205,10 +205,11 @@ func (s *Server) refreshSections(ctx context.Context) {
 	s.background.lastSections = time.Now()
 	s.mu.Unlock()
 	if err != nil {
-		slog.Debug("library sections unavailable", "error", err)
+		s.sectionsOutage.failed("library sections read", time.Now(), err)
 		s.recordError(metrics.ErrorSectionsFetch)
 		return
 	}
+	s.sectionsOutage.recovered("library sections read", time.Now())
 	out := make([]section, 0, min(len(secs), library.MaxLibraries))
 	for _, sec := range secs {
 		if len(out) == library.MaxLibraries || !library.IsType(sec.Type) {
@@ -248,10 +249,11 @@ func (s *Server) refreshActivities(ctx context.Context) {
 	secs := s.background.sections
 	s.mu.Unlock()
 	if err != nil {
-		slog.Debug("activities unavailable", "error", err)
+		s.activitiesOutage.failed("activities read", time.Now(), err)
 		s.recordError(metrics.ErrorActivitiesFetch)
 		return
 	}
+	s.activitiesOutage.recovered("activities read", time.Now())
 	merged := mergeActivities(acts, secs)
 	s.mu.Lock()
 	s.background.activities = merged

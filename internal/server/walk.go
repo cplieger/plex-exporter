@@ -218,6 +218,8 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library) {
 // walk, or else from the show's metadata. A failed read leaves it unknown.
 func (s *Server) fillShowYears(ctx context.Context, libID string, st *libstats.Stats) {
 	years := s.knownShowYears(libID)
+	var failed error
+	defer func() { s.logShowYears(ctx, libID, failed) }()
 	for _, list := range [][]libstats.Item{st.Largest, st.Recent} {
 		for i := range list {
 			key := list[i].ShowKey
@@ -226,7 +228,10 @@ func (s *Server) fillShowYears(ctx context.Context, libID string, st *libstats.S
 			}
 			y, ok := years[key]
 			if !ok {
-				y = s.showYear(ctx, key)
+				var err error
+				if y, err = s.showYear(ctx, key); err != nil && failed == nil {
+					failed = err
+				}
 				years[key] = y
 			}
 			list[i].Year = y
@@ -250,15 +255,36 @@ func (s *Server) knownShowYears(libID string) map[uint64]int {
 	return years
 }
 
-func (s *Server) showYear(ctx context.Context, key uint64) int {
+// logShowYears logs the first failed read of a walk, once while it lasts.
+func (s *Server) logShowYears(ctx context.Context, libID string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	o := s.yearsOutages[libID]
+	if o == nil {
+		o = &outage{}
+		if s.yearsOutages == nil {
+			s.yearsOutages = make(map[string]*outage)
+		}
+		s.yearsOutages[libID] = o
+	}
+	read := "show years read of library " + libID
+	if err != nil {
+		o.failed(read, time.Now(), err)
+		return
+	}
+	o.recovered(read, time.Now())
+}
+
+func (s *Server) showYear(ctx context.Context, key uint64) (int, error) {
 	it, err := s.Client.Metadata(ctx, plexapi.RatingKey(strconv.FormatUint(key, 10)))
 	if err != nil {
 		if ctx.Err() == nil {
 			s.recordError(metrics.ErrorMetadataFetch)
 		}
-		return 0
+		return 0, err
 	}
-	return it.Year
+	return it.Year, nil
 }
 
 func walkType(libType string) int {

@@ -34,16 +34,21 @@ type Server struct {
 	Client               *plex.Client
 	Sessions             *sessions.Tracker
 	// History and Pace may be nil, which turns off watch figures and pacing.
-	History           *history.Store
-	Pace              *pacer.Pacer
-	walkSignal        chan struct{}
-	PlatformVersion   string
-	ID                string
-	Name              string
-	Version           string
-	Platform          string
-	walks             walkState
-	outage            refreshOutage
+	History          *history.Store
+	Pace             *pacer.Pacer
+	walkSignal       chan struct{}
+	PlatformVersion  string
+	ID               string
+	Name             string
+	Version          string
+	Platform         string
+	walks            walkState
+	outage           outage
+	sectionsOutage   outage
+	activitiesOutage outage
+	// yearsOutages is each library's failed read of its shows' years. Only the
+	// walk loop touches it.
+	yearsOutages      map[string]*outage
 	Libraries         []library.Library
 	background        backgroundState
 	HostMem           float64
@@ -185,30 +190,30 @@ func (s *Server) Refresh(outerCtx context.Context) error {
 	return nil
 }
 
-// refreshOutage is a standing refresh failure, so the log says when it
-// starts, when its error changes and when it ends, not on every tick.
-// Only the refresh loop touches it once the loop has started.
-type refreshOutage struct {
+// outage is a standing failure of one read, so the log says when it starts,
+// when its error changes and when it ends, not on every tick. Only the loop
+// that runs the read touches it once the loop has started.
+type outage struct {
 	since   time.Time
 	lastErr string
 }
 
-func (o *refreshOutage) failed(now time.Time, err error) {
+func (o *outage) failed(read string, now time.Time, err error) {
 	if o.since.IsZero() {
 		o.since = now
 	} else if err.Error() == o.lastErr {
 		return
 	}
 	o.lastErr = err.Error()
-	slog.Warn("refresh failed", "error", err)
+	slog.Warn(read+" failed", "error", err)
 }
 
-func (o *refreshOutage) recovered(now time.Time) {
+func (o *outage) recovered(read string, now time.Time) {
 	if o.since.IsZero() {
 		return
 	}
-	slog.Info("refresh recovered", "failed_for", now.Sub(o.since))
-	*o = refreshOutage{}
+	slog.Info(read+" recovered", "failed_for", now.Sub(o.since))
+	*o = outage{}
 }
 
 // StartDegraded records a failed first Refresh, which the caller has
@@ -217,7 +222,7 @@ func (o *refreshOutage) recovered(now time.Time) {
 func (s *Server) StartDegraded(err error) {
 	s.recordError(metrics.ErrorRefresh)
 	s.SetHTTPReachable(false)
-	s.outage = refreshOutage{since: time.Now(), lastErr: err.Error()}
+	s.outage = outage{since: time.Now(), lastErr: err.Error()}
 }
 
 // RunRefreshLoop invokes Refresh on a 5-second ticker until ctx is
@@ -236,16 +241,16 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 }
 
 // refreshTick runs one Refresh and records its outcome. Every failure
-// counts in plex_exporter_errors_total; the log follows refreshOutage.
+// counts in plex_exporter_errors_total; the log follows outage.
 func (s *Server) refreshTick(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil {
 		s.SetHTTPReachable(false)
 		s.recordError(metrics.ErrorRefresh)
-		s.outage.failed(time.Now(), err)
+		s.outage.failed("refresh", time.Now(), err)
 		return
 	}
 	s.SetHTTPReachable(true)
-	s.outage.recovered(time.Now())
+	s.outage.recovered("refresh", time.Now())
 }
 
 // SetHTTPReachable sets the HTTPReachable flag under lock.

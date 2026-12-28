@@ -1390,3 +1390,41 @@ func TestRefresh_optional_route_404s_leave_the_refresh_healthy(t *testing.T) {
 		}
 	}
 }
+
+// A read that keeps failing says why once, not every time, and says when it is over.
+func TestBackgroundReads_log_a_standing_failure_once(t *testing.T) {
+	fp := newFakePlex(t)
+	srv := newWalkServer(t, fp, shows)
+	fp.SetSections(twoSections...)
+	fp.SetItems("2", episodeRow(1, 1, 7))
+	reads := map[string]struct {
+		route string
+		read  func()
+	}{
+		"library sections read":        {"GET /library/sections", func() { srv.refreshSections(t.Context()) }},
+		"activities read":              {"GET /activities", func() { srv.refreshActivities(t.Context()) }},
+		"show years read of library 2": {"GET /library/metadata/40", func() { srv.walkPass(t.Context(), false) }},
+	}
+	for name, r := range reads {
+		t.Run(name, func(t *testing.T) {
+			logs := capture.Default(t)
+			fp.Answer(r.route, plextest.Answer{Status: http.StatusInternalServerError})
+			for range 3 {
+				r.read()
+			}
+			if n := logs.CountLevel(slog.LevelWarn, name+" failed"); n != 1 {
+				t.Errorf("lines on the failure = %d, want 1; %v", n, logs.Messages())
+			}
+			body := `{"MediaContainer":{}}`
+			if name == "show years read of library 2" {
+				body = `{"MediaContainer":{"Metadata":[{"ratingKey":"40","type":"show","title":"Show","year":2008}]}}`
+			}
+			fp.Answer(r.route, plextest.Answer{Body: body})
+			r.read()
+			r.read()
+			if n := logs.CountLevel(slog.LevelInfo, name+" recovered"); n != 1 {
+				t.Errorf("lines on its end = %d, want 1; %v", n, logs.Messages())
+			}
+		})
+	}
+}
