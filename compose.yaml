@@ -1,7 +1,7 @@
 # Example compose for plex-exporter. See the README for all configuration options and hardening.
 services:
   plex-exporter:
-    image: ghcr.io/cplieger/plex-exporter:latest
+    image: ghcr.io/cplieger/plex-exporter:v5
     container_name: plex-exporter
     restart: unless-stopped
 
