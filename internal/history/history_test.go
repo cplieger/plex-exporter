@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
@@ -12,18 +13,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
 
 // fakeSource serves rows viewed at or after since, from the page's Start
 // offset, in pages of the asked size, each page refused once ctx ends, and
-// ends as plexapi's WalkHistory does: StopEndUnconfirmed after rows, or
+// ends as plexapi's WalkHistory does: without an error, or with
 // StopWindowUnconfirmed on a resumed read when unnamedWindow says the first
 // answer did not name the offset asked for. A set end ends every walk.
 // failPage >= 0 makes that page an error; calls counts walks.
@@ -84,8 +87,6 @@ func (f *fakeSource) WalkHistory(ctx context.Context, since int64, page plexapi.
 		case end != nil:
 		case page.Start > 0 && unnamed:
 			end = &plexapi.IncompleteReadError{Stop: plexapi.StopWindowUnconfirmed, Read: int64(len(sel))}
-		case len(sel) > 0:
-			end = &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed, Read: int64(len(sel))}
 		default:
 			return
 		}
@@ -114,30 +115,155 @@ func row(key string, viewedAt int64) plexapi.HistoryEntry {
 	return plexapi.HistoryEntry{RatingKey: key, ViewedAt: viewedAt}
 }
 
-// Every history read that hands rows over ends on an answer listing none
-// (plexapi StopEndUnconfirmed), so that end is a full read.
 func TestBootstrap_of_a_history_with_plays_is_complete(t *testing.T) {
 	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("7", 100), row("7", 300), row("8", 200), row("7", 300)}}
 	s := newStore(src)
 	if st := s.Bootstrap(t.Context()); st != StatusComplete {
 		t.Fatalf("Bootstrap() = %q, want complete", st)
 	}
-	if got := s.Visit(7, 0); got != 300 {
-		t.Errorf("Visit(7, 0) = %d, want 300", got)
+	if got := s.LastPlay(7); got != 300 {
+		t.Errorf("LastPlay(7) = %d, want 300", got)
 	}
-	if v := s.View(); !v.Current || v.LastSuccess.IsZero() || v.Unmatched != 0 {
-		t.Errorf("View() = %+v, want current, a last success and no unmatched rows", v)
+	if v := s.View(); !v.Ready || v.LastSuccess.IsZero() || v.Unmatched != 0 {
+		t.Errorf("View() = %+v, want ready, a last success and no unmatched rows", v)
 	}
 }
 
-// A server nobody has played anything on answers no row at all.
-func TestBootstrap_of_an_empty_history_is_complete(t *testing.T) {
-	s := newStore(&fakeSource{failPage: -1})
-	if st := s.Bootstrap(t.Context()); st != StatusComplete {
-		t.Fatalf("Bootstrap() = %q, want complete", st)
+// An answer that does not say how many plays there are proves nothing, whatever
+// rows came before it.
+func TestBootstrap_without_a_proven_end_is_a_failure(t *testing.T) {
+	s := newStore(&fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("7", 100)}, end: &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed, Read: 1}})
+	if st := s.Bootstrap(t.Context()); st != StatusFailed {
+		t.Errorf("Bootstrap() = %q, want failed", st)
 	}
-	if v := s.View(); !v.Current || v.LastSuccess.IsZero() {
-		t.Errorf("View() = %+v, want current with a last success", v)
+}
+
+// Plex has just started and answers a history without a play: every item would
+// read as never played.
+func TestBootstrap_of_an_empty_history_builds_nothing(t *testing.T) {
+	s := newStore(&fakeSource{failPage: -1})
+	if st := s.Bootstrap(t.Context()); st != statusEmpty {
+		t.Fatalf("Bootstrap() = %q, want empty", st)
+	}
+	if v := s.View(); v.Ready || !v.LastSuccess.IsZero() {
+		t.Errorf("View() = %+v, want not ready and no last success", v)
+	}
+}
+
+// Plex answers its history, then none of it, then all of it again.
+func TestIncremental_an_emptied_history_keeps_the_map(t *testing.T) {
+	plays := []plexapi.HistoryEntry{row("1", 1000), row("2", 1200)}
+	src := &fakeSource{failPage: -1, rows: plays}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	confirmed := s.View().LastSuccess
+	s.now = func() time.Time { return confirmed.Add(48 * time.Hour) }
+
+	src.rows = nil
+	if err := s.Incremental(t.Context()); !errors.Is(err, errNoPlays) {
+		t.Fatalf("Incremental() of an emptied history error = %v, want errNoPlays", err)
+	}
+	if v := s.View(); !v.Ready || !v.LastSuccess.Equal(confirmed) || s.LastPlay(1) != 1000 {
+		t.Errorf("View() = %+v, LastPlay(1) = %d, want the map of the last full answer and its time", v, s.LastPlay(1))
+	}
+
+	src.rows = plays
+	if err := s.Incremental(t.Context()); err != nil {
+		t.Fatalf("Incremental() error = %v", err)
+	}
+	if v := s.View(); !v.LastSuccess.Equal(confirmed.Add(48 * time.Hour)) {
+		t.Errorf("LastSuccess = %v after the plays are back, want now", v.LastSuccess)
+	}
+}
+
+// A read that stops at its cap has rows left, so it confirms nothing yet.
+func TestIncremental_a_capped_read_confirms_only_when_drained(t *testing.T) {
+	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	confirmed := s.View().LastSuccess
+	s.now = func() time.Time { return confirmed.Add(time.Hour) }
+	for i := range maxIncrementalPages*pageSize + 5 {
+		src.rows = append(src.rows, row("2", int64(2000+i)))
+	}
+	for i, want := range []time.Time{confirmed, confirmed.Add(time.Hour)} {
+		if err := s.Incremental(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.View().LastSuccess; !got.Equal(want) {
+			t.Errorf("LastSuccess after read %d = %v, want %v", i+1, got, want)
+		}
+	}
+}
+
+// A player with a wrong clock reports a play next year. The plays after it are
+// still read within 5 minutes.
+func TestIncremental_a_play_from_the_future_hides_none(t *testing.T) {
+	now := time.Now().Unix()
+	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", now-1000), row("2", now+365*24*3600)}}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	src.rows = append(src.rows, row("3", now))
+	if err := s.Incremental(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.LastPlay(3); got != now {
+		t.Errorf("LastPlay(3) = %d, want %d", got, now)
+	}
+}
+
+// Somebody deletes their newest play in Plex. The older ones are still there.
+func TestIncremental_a_deleted_newest_play_is_no_emptied_history(t *testing.T) {
+	src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000), row("2", 5000)}}
+	s := newStore(src)
+	mustBootstrap(t.Context(), t, s)
+	confirmed := s.View().LastSuccess
+	s.now = func() time.Time { return confirmed.Add(time.Hour) }
+	src.rows = src.rows[:1]
+	if err := s.Incremental(t.Context()); err != nil {
+		t.Fatalf("Incremental() error = %v", err)
+	}
+	if got := s.View().LastSuccess; !got.Equal(confirmed.Add(time.Hour)) {
+		t.Errorf("LastSuccess = %v, want now: Plex still lists a play", got)
+	}
+}
+
+// A state is logged when it begins and when it ends, and only a failed read
+// counts as an error.
+func TestRun_logs_an_unconfirmed_history_once(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breakIt func(*fakeSource)
+		errs    int
+	}{
+		"no plays": {func(f *fakeSource) { f.rows = nil }, 0},
+		"failing":  {func(f *fakeSource) { f.failPage = 0 }, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := capture.Default(t)
+			synctest.Test(t, func(t *testing.T) {
+				plays := []plexapi.HistoryEntry{row("1", 1000)}
+				src := &fakeSource{failPage: -1, rows: plays}
+				var errs atomic.Int32
+				ctx, cancel := context.WithCancel(t.Context())
+				go newStore(src).Run(ctx, func() {}, func() { errs.Add(1) })
+				synctest.Wait()
+				src.set(tc.breakIt)
+				time.Sleep(4*incrementalInterval + time.Second)
+				src.set(func(f *fakeSource) { f.rows, f.failPage = plays, -1 })
+				time.Sleep(2 * incrementalInterval)
+				cancel()
+				synctest.Wait()
+				if n := rec.CountLevel(slog.LevelWarn, "history not confirmed, the watch figures stay as they were"); n != 1 {
+					t.Errorf("warnings = %d, want 1; %v", n, rec.Messages())
+				}
+				if n := rec.CountLevel(slog.LevelInfo, "history confirmed again"); n != 1 {
+					t.Errorf("lines on its end = %d, want 1; %v", n, rec.Messages())
+				}
+				if n := int(errs.Load()); n != tc.errs {
+					t.Errorf("errors counted = %d, want %d", n, tc.errs)
+				}
+			})
+		})
 	}
 }
 
@@ -148,20 +274,18 @@ func TestIncremental_and_catchup_with_plays_keep_the_map_current(t *testing.T) {
 		"catchup":     (*Store).catchup,
 	} {
 		t.Run(name, func(t *testing.T) {
-			src := &fakeSource{failPage: -1}
+			src := &fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 1000)}}
 			s := newStore(src)
-			if st := s.Bootstrap(t.Context()); st != StatusComplete {
-				t.Fatalf("Setup: Bootstrap() = %q, want complete", st)
-			}
-			src.rows = []plexapi.HistoryEntry{row("4", time.Now().Unix())}
+			mustBootstrap(t.Context(), t, s)
+			src.rows = append(src.rows, row("4", time.Now().Unix()))
 			if err := read(s, t.Context()); err != nil {
 				t.Fatalf("%s() error = %v", name, err)
 			}
-			if v := s.View(); v.Status != StatusComplete || !v.Current {
-				t.Errorf("View() Status, Current = %q, %v, want complete, true", v.Status, v.Current)
+			if v := s.View(); v.Status != StatusComplete || !v.Ready {
+				t.Errorf("View() Status, Ready = %q, %v, want complete, true", v.Status, v.Ready)
 			}
-			if got := s.Visit(4, 0); got != src.rows[0].ViewedAt {
-				t.Errorf("Visit(4, 0) = %d, want %d: the rows are kept", got, src.rows[0].ViewedAt)
+			if got := s.LastPlay(4); got != src.rows[1].ViewedAt {
+				t.Errorf("LastPlay(4) = %d, want %d: the rows are kept", got, src.rows[1].ViewedAt)
 			}
 		})
 	}
@@ -180,8 +304,8 @@ func TestBootstrap_counts_unusable_rows_and_never_writes_them(t *testing.T) {
 		t.Errorf("View() Unmatched, Deleted = %d, %d, want 2, 1", v.Unmatched, v.Deleted)
 	}
 	for _, k := range []uint64{6, 12, 0} {
-		if got := s.Visit(k, 0); got != 0 {
-			t.Errorf("Visit(%d, 0) = %d, want 0: an unusable row is never written", k, got)
+		if got := s.LastPlay(k); got != 0 {
+			t.Errorf("LastPlay(%d) = %d, want 0: an unusable row is never written", k, got)
 		}
 	}
 	src.rows = append(src.rows, row("9", 500))
@@ -216,8 +340,8 @@ func TestBootstrap_counts_deleted_item_rows_apart_from_unmatched(t *testing.T) {
 	if v := s.View(); v.Deleted != 4 || v.Unmatched != 0 {
 		t.Errorf("View() Deleted, Unmatched = %d, %d, want 4, 0; reads started at %v", v.Deleted, v.Unmatched, src.since)
 	}
-	if got := s.Visit(6, 0); got != 1200 {
-		t.Errorf("Visit(6, 0) = %d, want 1200", got)
+	if got := s.LastPlay(6); got != 1200 {
+		t.Errorf("LastPlay(6) = %d, want 1200", got)
 	}
 }
 
@@ -247,8 +371,7 @@ func TestBootstrap_counts_every_unmatched_row_of_a_full_read(t *testing.T) {
 }
 
 // bigKeySource yields n distinct unmatched rows, each with a fresh 1 MiB
-// item key and no history key, and keeps none of them, ending as
-// WalkHistory does after rows.
+// item key and no history key, and keeps none of them.
 type bigKeySource struct{ n int }
 
 func (b bigKeySource) WalkHistory(context.Context, int64, plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
@@ -258,7 +381,6 @@ func (b bigKeySource) WalkHistory(context.Context, int64, plexapi.Page) iter.Seq
 				return
 			}
 		}
-		yield(plexapi.HistoryEntry{}, &plexapi.IncompleteReadError{Stop: plexapi.StopEndUnconfirmed, Read: int64(b.n)})
 	}
 }
 
@@ -290,8 +412,8 @@ func TestBootstrap_failure_discards_the_map(t *testing.T) {
 		t.Fatalf("Bootstrap() = %q, want failed", st)
 	}
 	v := s.View()
-	if v.Current || s.Visit(1, 0) != 0 {
-		t.Errorf("after a failed bootstrap Current=%v Visit(1, 0)=%d, want false and 0", v.Current, s.Visit(1, 0))
+	if v.Ready || s.LastPlay(1) != 0 {
+		t.Errorf("after a failed bootstrap Ready=%v LastPlay(1)=%d, want false and 0", v.Ready, s.LastPlay(1))
 	}
 	if v.Gen <= before {
 		t.Errorf("Gen = %d after a failed bootstrap, want past %d", v.Gen, before)
@@ -307,8 +429,8 @@ func TestBootstrap_row_cap_stop_is_over_limit(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != statusOverLimit {
 		t.Fatalf("Bootstrap() = %q after StopRowLimit, want %q", st, statusOverLimit)
 	}
-	if s.Visit(1, 0) != 0 {
-		t.Errorf("Visit(1, 0) = %d, want 0: a read over the limit is discarded", s.Visit(1, 0))
+	if s.LastPlay(1) != 0 {
+		t.Errorf("LastPlay(1) = %d, want 0: a read over the limit is discarded", s.LastPlay(1))
 	}
 }
 
@@ -351,8 +473,8 @@ func TestBootstrap_incomplete_read_fails(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != StatusFailed {
 		t.Fatalf("Bootstrap() = %q after StopUnidentified, want failed", st)
 	}
-	if s.Visit(1, 0) != 0 {
-		t.Errorf("Visit(1, 0) = %d, want 0: a failed read is discarded", s.Visit(1, 0))
+	if s.LastPlay(1) != 0 {
+		t.Errorf("LastPlay(1) = %d, want 0: a failed read is discarded", s.LastPlay(1))
 	}
 }
 
@@ -365,8 +487,8 @@ func TestBootstrap_over_the_page_limit(t *testing.T) {
 	if st := s.Bootstrap(t.Context()); st != statusOverLimit {
 		t.Fatalf("Bootstrap() = %q, want over_limit", st)
 	}
-	if s.Visit(1, 0) != 0 {
-		t.Errorf("Visit(1, 0) = %d, want 0: an over-limit read is discarded", s.Visit(1, 0))
+	if s.LastPlay(1) != 0 {
+		t.Errorf("LastPlay(1) = %d, want 0: an over-limit read is discarded", s.LastPlay(1))
 	}
 }
 
@@ -378,8 +500,8 @@ func TestIncremental_failure_keeps_state_and_cursor(t *testing.T) {
 	if err := s.Incremental(t.Context()); err == nil {
 		t.Fatal("Incremental() error = nil, want the page error")
 	}
-	if s.Visit(1, 0) != 1000 || !s.View().Current {
-		t.Errorf("after a failed increment Visit(1, 0)=%d Current=%v, want 1000 and true", s.Visit(1, 0), s.View().Current)
+	if s.LastPlay(1) != 1000 || !s.View().Ready {
+		t.Errorf("after a failed increment LastPlay(1)=%d Ready=%v, want 1000 and true", s.LastPlay(1), s.View().Ready)
 	}
 	src.failPage = -1
 	src.rows = append(src.rows, row("2", 1200))
@@ -389,8 +511,8 @@ func TestIncremental_failure_keeps_state_and_cursor(t *testing.T) {
 	if got := src.since[len(src.since)-1]; got != 1000-incrementalOverlap {
 		t.Errorf("increment read from %d, want %d (cursor minus the overlap)", got, 1000-incrementalOverlap)
 	}
-	if s.Visit(2, 0) != 1200 {
-		t.Errorf("Visit(2, 0) = %d, want 1200", s.Visit(2, 0))
+	if s.LastPlay(2) != 1200 {
+		t.Errorf("LastPlay(2) = %d, want 1200", s.LastPlay(2))
 	}
 }
 
@@ -410,8 +532,8 @@ func TestIncremental_cap_moves_past_unmatched_rows(t *testing.T) {
 			t.Fatalf("Incremental() #%d error = %v", i+1, err)
 		}
 	}
-	if got := s.Visit(9, 0); got != 2000+maxIncrementalPages*pageSize {
-		t.Errorf("Visit(9, 0) after two capped increments = %d, want %d; reads started at %v",
+	if got := s.LastPlay(9); got != 2000+maxIncrementalPages*pageSize {
+		t.Errorf("LastPlay(9) after two capped increments = %d, want %d; reads started at %v",
 			got, 2000+maxIncrementalPages*pageSize, src.since)
 	}
 }
@@ -432,8 +554,8 @@ func TestIncremental_capped_read_inside_one_second_reaches_the_rows_after_it(t *
 			t.Fatalf("Incremental() #%d error = %v", i+1, err)
 		}
 	}
-	if got8, got9 := s.Visit(8, 0), s.Visit(9, 0); got8 != 2000 || got9 != 2001 {
-		t.Errorf("Visit(8, 0), Visit(9, 0) after two capped increments = %d, %d, want 2000, 2001; reads started at since %v, offset %v",
+	if got8, got9 := s.LastPlay(8), s.LastPlay(9); got8 != 2000 || got9 != 2001 {
+		t.Errorf("LastPlay(8), LastPlay(9) after two capped increments = %d, %d, want 2000, 2001; reads started at since %v, offset %v",
 			got8, got9, src.since, src.starts)
 	}
 }
@@ -453,8 +575,8 @@ func TestIncremental_drain_spans_several_capped_reads(t *testing.T) {
 			t.Fatalf("Incremental() #%d error = %v", i+1, err)
 		}
 	}
-	if got := s.Visit(9, 0); got != 2000 {
-		t.Errorf("Visit(9, 0) after three increments = %d, want 2000; reads started at offset %v", got, src.starts)
+	if got := s.LastPlay(9); got != 2000 {
+		t.Errorf("LastPlay(9) after three increments = %d, want 2000; reads started at offset %v", got, src.starts)
 	}
 }
 
@@ -501,8 +623,8 @@ func TestIncremental_failure_while_draining_keeps_the_offset(t *testing.T) {
 	if err := s.Incremental(t.Context()); err != nil {
 		t.Fatalf("Incremental() #3 error = %v", err)
 	}
-	if got := s.Visit(9, 0); got != 2000 {
-		t.Errorf("Visit(9, 0) = %d, want 2000; reads started at since %v, offset %v", got, src.since, src.starts)
+	if got := s.LastPlay(9); got != 2000 {
+		t.Errorf("LastPlay(9) = %d, want 2000; reads started at since %v, offset %v", got, src.since, src.starts)
 	}
 	if got := src.starts[len(src.starts)-1]; got != maxIncrementalPages*pageSize {
 		t.Errorf("retry read from offset %d, want %d", got, maxIncrementalPages*pageSize)
@@ -579,8 +701,8 @@ func TestBootstrap_cursor_covers_trailing_unmatched_rows(t *testing.T) {
 	if err := s.Incremental(t.Context()); err != nil {
 		t.Fatalf("Incremental() error = %v", err)
 	}
-	if got := s.Visit(9, 0); got != 2000+maxIncrementalPages*pageSize {
-		t.Errorf("Visit(9, 0) after one increment = %d, want %d; reads started at %v",
+	if got := s.LastPlay(9); got != 2000+maxIncrementalPages*pageSize {
+		t.Errorf("LastPlay(9) after one increment = %d, want %d; reads started at %v",
 			got, 2000+maxIncrementalPages*pageSize, src.since)
 	}
 }
@@ -608,16 +730,16 @@ func TestCatchup_merges_a_late_play(t *testing.T) {
 	if err := s.Incremental(t.Context()); err != nil {
 		t.Fatalf("Incremental() error = %v", err)
 	}
-	if s.Visit(2, 0) != 0 {
-		t.Fatalf("Visit(2, 0) = %d after the increment, want 0: the play is behind the cursor", s.Visit(2, 0))
+	if s.LastPlay(2) != 0 {
+		t.Fatalf("LastPlay(2) = %d after the increment, want 0: the play is behind the cursor", s.LastPlay(2))
 	}
 	for range 2 {
 		if err := s.catchup(t.Context()); err != nil {
 			t.Fatalf("catchup() error = %v", err)
 		}
 	}
-	if s.Visit(2, 0) != late {
-		t.Errorf("Visit(2, 0) = %d, want %d", s.Visit(2, 0), late)
+	if s.LastPlay(2) != late {
+		t.Errorf("LastPlay(2) = %d, want %d", s.LastPlay(2), late)
 	}
 }
 
@@ -646,34 +768,8 @@ func TestCatchup_moves_neither_the_last_success_nor_the_cursor(t *testing.T) {
 	}
 }
 
-func TestPrune_removes_only_unvisited_keys_older_than_the_cutoff(t *testing.T) {
-	s := newStore(&fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10), row("2", 10), row("3", 99)}})
-	mustBootstrap(t.Context(), t, s)
-	gen := s.View().Gen
-	if got := s.Visit(2, 7); got != 10 {
-		t.Fatalf("Visit(2) = %d, want 10", got)
-	}
-	n := s.Prune(7, 50, gen)
-	if n != 1 || s.Visit(1, 0) != 0 || s.Visit(2, 0) != 10 || s.Visit(3, 0) != 99 {
-		t.Errorf("Prune removed %d; Visit = %d, %d, %d, want 1 removed and 0, 10, 99",
-			n, s.Visit(1, 0), s.Visit(2, 0), s.Visit(3, 0))
-	}
-}
-
-// Visits recorded before a rebuild belong to the discarded map, so a prune
-// after it would delete every play the pass could not have visited.
-func TestPrune_skipped_after_a_rebuild(t *testing.T) {
-	s := newStore(&fakeSource{failPage: -1, rows: []plexapi.HistoryEntry{row("1", 10)}})
-	mustBootstrap(t.Context(), t, s)
-	gen := s.View().Gen
-	mustBootstrap(t.Context(), t, s)
-	if n := s.Prune(7, 50, gen); n != 0 || s.Visit(1, 0) != 10 {
-		t.Errorf("Prune after a rebuild removed %d, Visit(1, 0) = %d, want 0 removed and 10", n, s.Visit(1, 0))
-	}
-}
-
 // The store reads under plexapi.Paced, so the client waits on the pacer
-// before each request it sends, the rowless page that ends the walk too.
+// before each request it sends.
 func TestRead_paces_every_request(t *testing.T) {
 	rows := make([]plexapi.HistoryEntry, 3*pageSize)
 	for i := range rows {
@@ -687,7 +783,7 @@ func TestRead_paces_every_request(t *testing.T) {
 	}
 	p := &countingPacer{}
 	mustBootstrap(t.Context(), t, New(client, p))
-	if n := len(fp.Requests()); n != 4 || p.waits != n {
-		t.Errorf("pacer waited %d times for %d requests, want 4 of each: three pages and the rowless answer", p.waits, n)
+	if n := len(fp.Requests()); n != 3 || p.waits != n {
+		t.Errorf("pacer waited %d times for %d requests, want 3 of each, one for each page", p.waits, n)
 	}
 }

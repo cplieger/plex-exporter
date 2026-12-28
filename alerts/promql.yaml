@@ -204,6 +204,23 @@ groups:
             {{ $labels.library_id }} for over 4h plus twice its last pass time.
             The largest-items, storage and watch figures for it are out of
             date. Check the exporter log for "library walk failed".
+      # The figures of the watch history stay when Plex cannot be read or lists
+      # no plays, so nothing else shows how old they are. A day is far above the
+      # 5 minutes between two reads and above a night without the server.
+      - alert: PlexExporterWatchHistoryStale
+        expr: >
+          time() - min without (library_type, library_id)
+          (plex_library_watch_history_confirmed_timestamp_seconds) > 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Never-played and last-played figures are over a day old"
+          description: >
+            Plex has not confirmed its watch history, or a library was not
+            counted since. Check the exporter log for "history not confirmed"
+            and "library walk failed". If you cleared the history in Plex
+            yourself, restart plex-exporter.
       # Plex counts its scan schedule from when the server started
       # (https://support.plex.tv/articles/200289526-library/), so a restart
       # just before a scan can push the next one almost two intervals out.

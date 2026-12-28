@@ -433,7 +433,7 @@ func boundWalkDeadline(t *testing.T, d time.Duration) {
 	fp.Hang(walkLine + "?*")
 	lib := movies
 	start := time.Now()
-	if srv.walkLibrary(t.Context(), &lib, 0) {
+	if walkedNow(t, srv, &lib) {
 		t.Fatal("walkLibrary() = true on a held listing")
 	}
 	if took := time.Since(start); took != d {
@@ -454,7 +454,7 @@ func boundWalkYearDeadline(t *testing.T, d time.Duration) {
 	fp.Hang("GET /library/metadata/40")
 	lib := shows
 	start := time.Now()
-	if !srv.walkLibrary(t.Context(), &lib, 0) {
+	if !walkedNow(t, srv, &lib) {
 		t.Fatal("walkLibrary() = false, want the listing read")
 	}
 	if !slices.Contains(fp.Requests(), "GET /library/metadata/40") {

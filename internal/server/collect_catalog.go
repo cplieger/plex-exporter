@@ -35,8 +35,9 @@ func bool01(b bool) float64 {
 // collectCatalog emits the walk, history, activity, update and scan schedule
 // families.
 // Watch-age figures and last-played times publish only for a library walked
-// while history was current at the generation still current now, and only
-// while no history row is unmatched.
+// over the complete history still held now, and only while no history row is
+// unmatched. They stay when Plex stops confirming that history, and each
+// library tells from when its history is.
 func collectCatalog(em *emitter, snap *snapshot) {
 	srv, id := snap.Name, snap.ID
 	walkable, skipped := walkableLibraries(snap.Libraries)
@@ -51,7 +52,7 @@ func collectCatalog(em *emitter, snap *snapshot) {
 	em.emit(metrics.DescWalkComplete, bool01(allWalked), srv, id)
 	if snap.historyEnabled {
 		emitHistory(em, srv, id, hv)
-		complete := hv.Current && hv.Unmatched == 0 && allWalked && stamped
+		complete := hv.Ready && hv.Unmatched == 0 && allWalked && stamped
 		em.emit(metrics.DescWatchAgeComplete, bool01(complete), srv, id)
 	}
 	for _, sec := range snap.sections {
@@ -91,7 +92,7 @@ func emitLibraries(em *emitter, snap *snapshot, walkable []library.Library) (wal
 			walked, stamped = false, false
 			continue
 		}
-		watch := snap.historyEnabled && hv.Current && hv.Unmatched == 0 && w.stamp != 0 && w.stamp == hv.Gen
+		watch := snap.historyEnabled && hv.Ready && hv.Unmatched == 0 && w.stamp != 0 && w.stamp == hv.Gen
 		walked = walked && !w.failed
 		stamped = stamped && watch
 		emitLibraryWalk(em, labels, &w, watch)
@@ -132,6 +133,7 @@ func emitLibraryWalk(em *emitter, labels []string, w *libWalk, watch bool) {
 	if !watch {
 		return
 	}
+	em.emit(metrics.DescWatchHistoryConfirmed, float64(w.confirmed.Unix()), labels...)
 	for _, b := range libstats.WatchBuckets {
 		em.emit(metrics.DescWatchAgeBytes, float64(st.WatchAgeBytes[b]), with(labels, b)...)
 		em.emit(metrics.DescWatchAgeItems, float64(st.WatchAgeItems[b]), with(labels, b)...)

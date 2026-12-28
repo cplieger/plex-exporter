@@ -88,7 +88,7 @@ func goldenServer(t *testing.T) *Server {
 	srv.walks = walkState{
 		libs: map[string]*libWalk{
 			"1": {
-				lastSuccess: now.Add(-10 * time.Minute), duration: 1500 * time.Millisecond, stamp: stamp, walked: true,
+				lastSuccess: now.Add(-10 * time.Minute), duration: 1500 * time.Millisecond, stamp: stamp, confirmed: now, walked: true,
 				stats: libstats.Stats{
 					ResolutionBytes:   map[string]int64{"1080": 3000, "2160": 2000},
 					CodecBytes:        map[string]int64{"h264": 3000, "hevc": 2000},
@@ -106,7 +106,7 @@ func goldenServer(t *testing.T) *Server {
 				},
 			},
 			"2": {
-				lastSuccess: now.Add(-20 * time.Minute), duration: 90 * time.Second, stamp: stamp, walked: true,
+				lastSuccess: now.Add(-20 * time.Minute), duration: 90 * time.Second, stamp: stamp, confirmed: now, walked: true,
 				stats: libstats.Stats{
 					Recent: []libstats.Item{
 						{LibraryID: "2", LibraryType: library.TypeShow, RatingKey: 20, Title: "Show", Year: 2019, Episode: "S02E03", AddedAt: now.Add(-2 * time.Hour).Unix()},

@@ -172,3 +172,11 @@ func movieRow(key, size int) plexapi.Item {
 }
 
 func sized(n int64) *plexapi.FlexInt64 { return new(plexapi.FlexInt64(n)) }
+
+// walkedNow walks lib and reports whether the walk completed.
+func walkedNow(t *testing.T, srv *Server, lib *library.Library) bool {
+	t.Helper()
+	srv.walkLibrary(t.Context(), lib)
+	w := srv.walks.libs[lib.ID]
+	return w.walked && !w.failed
+}

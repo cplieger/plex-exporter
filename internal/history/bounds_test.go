@@ -2,7 +2,6 @@ package history
 
 import (
 	"context"
-	"errors"
 	"iter"
 	"sync/atomic"
 	"testing"
@@ -21,12 +20,12 @@ func TestTimingBounds(t *testing.T) {
 		d     time.Duration
 	}{
 		{name: "bootstrap deadline", d: 20 * time.Minute, check: boundBootstrapDeadline},
-		{name: "current for an hour after a read", d: time.Hour, check: boundCurrent},
 		{name: "increment cadence", d: 5 * time.Minute, check: boundIncrements},
 		{name: "increment overlap", d: 300 * time.Second, check: boundIncrementOverlap},
 		{name: "catch-up cadence", d: 24 * time.Hour, check: boundCatchups},
 		{name: "catch-up lookback", d: 30 * 24 * time.Hour, check: boundCatchupWindow},
 		{name: "over-limit retry", d: 24 * time.Hour, check: boundOverLimitRetry},
+		{name: "empty history retry", d: 5 * time.Minute, check: boundEmptyRetry},
 		{name: "failed bootstrap retry, doubling to 6 h", d: 5 * time.Minute, check: boundFailedRetry},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,24 +43,6 @@ func (heldSource) WalkHistory(ctx context.Context, _ int64, _ plexapi.Page) iter
 	}
 }
 
-// slowSource answers each read d after it starts, so a row can tell a stamp
-// taken at a read's start from one taken at its end.
-type slowSource struct {
-	Source
-	d time.Duration
-}
-
-func (s slowSource) WalkHistory(ctx context.Context, since int64, page plexapi.Page) iter.Seq2[plexapi.HistoryEntry, error] {
-	return func(yield func(plexapi.HistoryEntry, error) bool) {
-		time.Sleep(s.d)
-		for e, err := range s.Source.WalkHistory(ctx, since, page) {
-			if !yield(e, err) {
-				return
-			}
-		}
-	}
-}
-
 func boundBootstrapDeadline(t *testing.T, d time.Duration) {
 	s := newStore(heldSource{})
 	start := time.Now()
@@ -70,30 +51,6 @@ func boundBootstrapDeadline(t *testing.T, d time.Duration) {
 	}
 	if took := time.Since(start); took != d {
 		t.Errorf("the held bootstrap ended after %v, want %v", took, d)
-	}
-}
-
-// boundCurrent: the full read takes 2 s, and a failed increment inside the
-// window does not renew it.
-func boundCurrent(t *testing.T, d time.Duration) {
-	src := &fakeSource{failPage: -1}
-	s := newStore(slowSource{src, 2 * time.Second})
-	if st := s.Bootstrap(t.Context()); st != StatusComplete {
-		t.Fatalf("Setup: Bootstrap() = %q, want complete", st)
-	}
-	start := time.Now()
-	src.set(func(f *fakeSource) { f.end = errors.New("plex restarted") })
-	time.Sleep(d / 2)
-	if err := s.Incremental(t.Context()); err == nil {
-		t.Fatal("Setup: Incremental() = nil on a failing read")
-	}
-	time.Sleep(time.Until(start.Add(d - time.Nanosecond)))
-	if !s.View().Current {
-		t.Errorf("View().Current = false %v after the full read ended, want true", d-time.Nanosecond)
-	}
-	time.Sleep(time.Nanosecond)
-	if s.View().Current {
-		t.Errorf("View().Current = true %v after the full read ended, want false", d)
 	}
 }
 
@@ -177,10 +134,10 @@ func boundCatchupWindow(t *testing.T, d time.Duration) {
 		if err := s.catchup(t.Context()); err != nil {
 			t.Fatalf("catchup() error = %v", err)
 		}
-		if got := s.Visit(2, 0); got != cutoff {
+		if got := s.LastPlay(2); got != cutoff {
 			t.Errorf("at %v: Visit(2) = %d after a catch-up, want the play at the cutoff, %d", time.Now(), got, cutoff)
 		}
-		if got := s.Visit(3, 0); got != 0 {
+		if got := s.LastPlay(3); got != 0 {
 			t.Errorf("at %v: Visit(3) = %d after a catch-up, want 0 for a play a second before the cutoff", time.Now(), got)
 		}
 	}
@@ -191,6 +148,24 @@ func boundOverLimitRetry(t *testing.T, d time.Duration) {
 	stop := runStore(t, src)
 	ticks(t, "history reads", src.walks, []time.Duration{d - time.Nanosecond, time.Nanosecond, d}, []int{1, 1, 2, 3})
 	stop()
+}
+
+// boundEmptyRetry: the first play in an empty history ends the full reads.
+func boundEmptyRetry(t *testing.T, d time.Duration) {
+	src := &fakeSource{failPage: -1}
+	var errs, rebuilt atomic.Int32
+	ctx, cancel := context.WithCancel(t.Context())
+	go newStore(src).Run(ctx, func() { rebuilt.Add(1) }, func() { errs.Add(1) })
+	synctest.Wait()
+	ticks(t, "history reads", src.walks, []time.Duration{d - time.Nanosecond, time.Nanosecond}, []int{1, 1, 2})
+	src.set(func(f *fakeSource) { f.rows = []plexapi.HistoryEntry{row("1", 1000)} })
+	time.Sleep(d)
+	synctest.Wait()
+	if n, m := errs.Load(), rebuilt.Load(); n != 0 || m != 1 {
+		t.Errorf("error callbacks = %d and rebuilds = %d, want 0 and 1", n, m)
+	}
+	cancel()
+	synctest.Wait()
 }
 
 // boundFailedRetry: each failed bootstrap waits twice the last wait, from d up

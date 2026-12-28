@@ -30,21 +30,22 @@ const (
 var errWalkLimit = errors.New("library has more items than the walk limit")
 
 // libWalk is one library's last successful walk. stamp is the history
-// generation the watch figures were built from, 0 when history was not
-// current for the whole walk.
+// generation the watch figures were built from, 0 when no complete history
+// was held for the whole walk.
 type libWalk struct {
 	lastSuccess time.Time
-	stats       libstats.Stats
-	duration    time.Duration
-	stamp       uint64
-	walked      bool
-	failed      bool
+	// confirmed is when Plex had last confirmed that history as the walk began.
+	confirmed time.Time
+	stats     libstats.Stats
+	duration  time.Duration
+	stamp     uint64
+	walked    bool
+	failed    bool
 }
 
 type walkState struct {
 	libs         map[string]*libWalk
 	passDuration time.Duration
-	pass         uint32
 	passDone     bool
 }
 
@@ -130,26 +131,15 @@ func (s *Server) waitNextPass(ctx context.Context, at time.Time) bool {
 
 // walkPass walks the walkable libraries in order; staleOnly limits it to
 // those whose watch figures are not from the current history generation.
-// A full pass in which every library walked prunes the watched map of
-// items no longer in any library, played before the pass started.
 func (s *Server) walkPass(ctx context.Context, staleOnly bool) {
-	libs, skipped := walkableLibraries(s.snapshotLibraries())
+	libs, _ := walkableLibraries(s.snapshotLibraries())
 	start := time.Now()
 	gen := s.historyView().Gen
-	pass := uint32(0)
-	if !staleOnly {
-		s.mu.Lock()
-		s.walks.pass++
-		pass = s.walks.pass
-		s.mu.Unlock()
-	}
-	allOK := true
 	for _, lib := range libs {
 		if staleOnly && s.stampOf(lib.ID) == gen {
 			continue
 		}
-		ok := s.walkLibrary(ctx, &lib, pass)
-		allOK = allOK && ok
+		s.walkLibrary(ctx, &lib)
 		if ctx.Err() != nil {
 			return
 		}
@@ -170,16 +160,12 @@ func (s *Server) walkPass(ctx context.Context, staleOnly bool) {
 		}
 	}
 	s.mu.Unlock()
-	if allOK && skipped == 0 && s.History != nil {
-		s.History.Prune(pass, start.Unix(), gen)
-	}
 }
 
 // walkLibrary walks one library under the shared pace, its catalog pages and
-// show-year reads alike, marking each key it reads as seen by pass (0 marks
-// nothing), and stores the figures when the walk completes.
-func (s *Server) walkLibrary(ctx context.Context, lib *library.Library, pass uint32) bool {
-	gen0 := s.stampableGen()
+// show-year reads alike, and stores the figures when the walk completes.
+func (s *Server) walkLibrary(ctx context.Context, lib *library.Library) {
+	gen0, confirmed := s.stampableGen(), s.historyView().LastSuccess
 	start := time.Now()
 	wctx, cancel := context.WithTimeout(s.pace(ctx), walkDeadline)
 	defer cancel()
@@ -187,7 +173,7 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library, pass uin
 		if s.History == nil {
 			return 0
 		}
-		return s.History.Visit(key, pass)
+		return s.History.LastPlay(key)
 	}
 	stats, err := libstats.Aggregate(s.pagedItems(wctx, lib), lib.Type == library.TypeShow, played, start)
 	if err == nil {
@@ -213,7 +199,7 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library, pass uin
 			s.recordErrorLocked(metrics.ErrorLibraryWalk)
 			w.failed = true
 		}
-		return false
+		return
 	}
 	for i := range stats.Recent {
 		stats.Recent[i].LibraryID, stats.Recent[i].LibraryType = lib.ID, lib.Type
@@ -225,8 +211,7 @@ func (s *Server) walkLibrary(ctx context.Context, lib *library.Library, pass uin
 	if gen0 != 0 && gen0 == gen1 {
 		stamp = gen0
 	}
-	*w = libWalk{stats: stats, lastSuccess: time.Now(), duration: time.Since(start), stamp: stamp, walked: true}
-	return true
+	*w = libWalk{stats: stats, lastSuccess: time.Now(), confirmed: confirmed, duration: time.Since(start), stamp: stamp, walked: true}
 }
 
 // fillShowYears sets the year of each listed show from the library's last
@@ -315,9 +300,9 @@ func (s *Server) historyView() history.View {
 }
 
 // stampableGen is the history generation a walk may be stamped with now,
-// or 0 when history is not current.
+// or 0 when no complete history is held.
 func (s *Server) stampableGen() uint64 {
-	if v := s.historyView(); v.Current {
+	if v := s.historyView(); v.Ready {
 		return v.Gen
 	}
 	return 0

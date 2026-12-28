@@ -220,6 +220,8 @@ var (
 		"Bytes of sized items by when any account last played them", measure.UnitBytes, "last_watched")
 	DescWatchAgeItems = libDesc("plex_library_watch_age_items",
 		"Items by when any account last played them", measure.UnitNone, "last_watched")
+	DescWatchHistoryConfirmed = libDesc("plex_library_watch_history_confirmed_timestamp_seconds",
+		"When Plex last confirmed the watch history that the library's watch figures are built from, as a Unix time", measure.UnitSeconds)
 	DescResolutionBytes = libDesc("plex_library_resolution_bytes",
 		"Bytes of sized items by video resolution", measure.UnitBytes, "video_resolution")
 	DescCodecBytes = libDesc("plex_library_codec_bytes",
@@ -249,7 +251,7 @@ var (
 	DescWalkComplete = srvDesc("plex_library_walk_complete",
 		"1 when the last pass read every library it covers and none was skipped", measure.UnitNone)
 	DescWatchAgeComplete = srvDesc("plex_library_watch_age_complete",
-		"1 when every read library's watch-age figures come from current watch history with no unmatched rows", measure.UnitNone)
+		"1 when every read library's watch-age figures come from a complete watch history with no unmatched rows", measure.UnitNone)
 )
 
 // Watch-history, server-activity, update and transcode descriptors.
@@ -291,7 +293,7 @@ var AllDescs = []*Desc{
 	DescHTTPReachable, DescSessionPollReachable, DescHTTPRetries, DescErrors, DescBuildInfo,
 	DescSessionsTracked, DescSessionsDropped, DescRefreshDeadlineExceeded,
 	DescTopItemBytes, DescTopItemLastPlayed, DescRecentItemAdded,
-	DescWatchAgeBytes, DescWatchAgeItems, DescResolutionBytes, DescCodecBytes,
+	DescWatchAgeBytes, DescWatchAgeItems, DescWatchHistoryConfirmed, DescResolutionBytes, DescCodecBytes,
 	DescMultiVersionItems, DescExtraVersionBytes, DescNewestItemAdded, DescAddedItems,
 	DescWalkable, DescLastScan, DescWalkLastSuccess, DescWalkDuration, DescUnsizedItems,
 	DescWalkPassDuration, DescWalkSkipped, DescWalkComplete, DescWatchAgeComplete,

@@ -1,6 +1,6 @@
 // Package history keeps the newest play of every item by any account, read
-// from Plex's watch history, and says whether that record is current enough
-// to publish figures built from it.
+// from Plex's watch history, and says whether that record is complete and when
+// Plex last confirmed it.
 package history
 
 import (
@@ -24,7 +24,6 @@ const (
 	maxIncrementalPages = 20
 	maxCatchupPages     = 200
 	bootstrapDeadline   = 20 * time.Minute
-	staleAfter          = time.Hour
 	incrementalInterval = 5 * time.Minute
 	catchupInterval     = 24 * time.Hour
 	catchupWindow       = 30 * 24 * time.Hour
@@ -44,12 +43,13 @@ type Status string
 // Status values published on plex_history_read_status.
 const (
 	StatusComplete  Status = "complete"
+	statusEmpty     Status = "empty"
 	statusOverLimit Status = "over_limit"
 	StatusFailed    Status = "failed"
 )
 
 // Statuses lists every Status in display order.
-var Statuses = []Status{StatusComplete, statusOverLimit, StatusFailed}
+var Statuses = []Status{StatusComplete, statusEmpty, statusOverLimit, StatusFailed}
 
 // Source pages through watch history; *plexapi.Client satisfies it.
 type Source interface {
@@ -62,21 +62,17 @@ type Pacer interface {
 	Wait(ctx context.Context)
 }
 
-// entry is one item's newest play, as Unix seconds, and the last walk pass
-// that saw the item. Both fit 32 bits until 2106 and keep the map small.
-type entry struct{ at, pass uint32 }
-
-func merge(m map[uint64]entry, key uint64, viewedAt int64) {
-	e := m[key]
-	e.at = max(e.at, uint32(min(max(viewedAt, 0), math.MaxUint32)))
-	m[key] = e
+// merge keeps the newest play of key, as Unix seconds. 32 bits last until 2106
+// and keep the map small.
+func merge(m map[uint64]uint32, key uint64, viewedAt int64) {
+	m[key] = max(m[key], uint32(min(max(viewedAt, 0), math.MaxUint32)))
 }
 
 // Store is the watched map and its read state. The zero value is not
 // usable; call New.
 type Store struct {
 	lastSuccess time.Time
-	watched     map[uint64]entry
+	watched     map[uint64]uint32
 	unmatched   map[uint64]struct{}
 	deleted     map[uint64]struct{}
 	src         Source
@@ -108,17 +104,19 @@ func New(src Source, pace Pacer) *Store {
 // plays of a current item; Deleted rows are plays of items Plex no longer
 // has, so they never stand for a current item.
 type View struct {
+	// LastSuccess is when Plex last confirmed the watched map.
 	LastSuccess time.Time
 	Status      Status
 	Gen         uint64
 	Unmatched   int
 	Deleted     int
-	Current     bool
+	Ready       bool
 }
 
-// View reports the state at now. Current means the last full read completed
-// and some read succeeded within the last hour. Gen changes each time a full
-// read ends, so equal Gen values bracket a span in which the watched map was
+// View reports the state. Ready means that a full read completed. The map it
+// left stays however old it gets: an old play time beside LastSuccess misleads
+// nobody, while a missing one reads as never played. Gen changes each time a
+// full read ends, so equal Gen values bracket a span in which the map was
 // neither rebuilt nor discarded.
 func (s *Store) View() View {
 	s.mu.Lock()
@@ -129,64 +127,35 @@ func (s *Store) View() View {
 		LastSuccess: s.lastSuccess,
 		Unmatched:   len(s.unmatched),
 		Deleted:     len(s.deleted),
-		Current:     s.status == StatusComplete && s.now().Sub(s.lastSuccess) < staleAfter,
+		Ready:       s.status == StatusComplete,
 	}
 }
 
-// Visit returns the newest recorded play of key, or 0, and records that walk
-// pass saw key in the catalog; pass 0 records nothing.
-func (s *Store) Visit(key uint64, pass uint32) int64 {
+// LastPlay returns the newest recorded play of key, or 0.
+func (s *Store) LastPlay(key uint64) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, ok := s.watched[key]
-	if ok && pass != 0 {
-		e.pass = pass
-		s.watched[key] = e
-	}
-	return int64(e.at)
+	return int64(s.watched[key])
 }
 
-// Prune deletes every key that walk pass did not visit and whose newest
-// play is before cutoff, the pass start. It does nothing when the map was
-// rebuilt or discarded since gen, because the visits were recorded in a
-// map that no longer exists.
-func (s *Store) Prune(pass uint32, cutoff int64, gen uint64) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.gen != gen || pass == 0 {
-		return 0
-	}
-	n := 0
-	for k, e := range s.watched {
-		if e.pass != pass && int64(e.at) < cutoff {
-			delete(s.watched, k)
-			n++
-		}
-	}
-	return n
-}
-
-var errOverLimit = errors.New("history over the read limit")
+var (
+	errOverLimit = errors.New("history over the read limit")
+	errNoPlays   = errors.New("no plays listed, although there were some before")
+)
 
 // read pages from since, starting at row offset start, pacing every request
 // attempt, handing at most pages*pageSize rows to visit. It returns the rows
 // read and reports errOverLimit when a row past that budget arrives or the
-// client's row cap stops the read. An answer listing no row ends the read
-// (plexapi StopEndUnconfirmed). Rows come oldest first, so if Plex answered
-// that before the end, the next increment reads on from the last row.
+// client's row cap stops the read. Any other read plexapi cannot call complete
+// is an error.
 func (s *Store) read(ctx context.Context, since int64, start, pages int, visit func(plexapi.HistoryEntry)) (int, error) {
 	rows := 0
 	for e, err := range s.src.WalkHistory(plexapi.Paced(ctx, s.pace.Wait), since, plexapi.Page{Start: start, Size: pageSize}) {
 		if err != nil {
-			ire, ok := errors.AsType[*plexapi.IncompleteReadError](err)
-			switch {
-			case ok && ire.Stop == plexapi.StopEndUnconfirmed:
-				return rows, nil
-			case ok && ire.Stop == plexapi.StopRowLimit:
+			if ire, ok := errors.AsType[*plexapi.IncompleteReadError](err); ok && ire.Stop == plexapi.StopRowLimit {
 				return rows, errOverLimit
-			default:
-				return rows, err
 			}
+			return rows, err
 		}
 		if rows == pages*pageSize {
 			return rows, errOverLimit
@@ -222,7 +191,7 @@ func classify(e *plexapi.HistoryEntry) (uint64, rowKind) {
 }
 
 // fold writes a play to watched and counts any other row in its set.
-func (s *Store) fold(watched map[uint64]entry, unmatched, deleted map[uint64]struct{}, e *plexapi.HistoryEntry) {
+func (s *Store) fold(watched map[uint64]uint32, unmatched, deleted map[uint64]struct{}, e *plexapi.HistoryEntry) {
 	switch key, kind := classify(e); kind {
 	case rowPlay:
 		merge(watched, key, e.ViewedAt)
@@ -253,14 +222,15 @@ func (s *Store) count(set map[uint64]struct{}, e *plexapi.HistoryEntry) {
 
 // Bootstrap rebuilds the watched map from the whole history. A failure or
 // a read past the limits discards the map, so nothing is built from part
-// of the history.
+// of the history. So does a history without a play: a Plex that has just
+// started can answer one, and every item would read as never played.
 func (s *Store) Bootstrap(ctx context.Context) Status {
 	ctx, cancel := context.WithTimeout(ctx, bootstrapDeadline)
 	defer cancel()
-	watched := make(map[uint64]entry)
+	watched := make(map[uint64]uint32)
 	unmatched, deleted := make(map[uint64]struct{}), make(map[uint64]struct{})
 	var cursor int64
-	_, err := s.read(ctx, 0, 0, maxPages, func(e plexapi.HistoryEntry) {
+	rows, err := s.read(ctx, 0, 0, maxPages, func(e plexapi.HistoryEntry) {
 		cursor = max(cursor, e.ViewedAt)
 		s.fold(watched, unmatched, deleted, &e)
 	})
@@ -272,6 +242,8 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 		status = statusOverLimit
 	case err != nil:
 		status = StatusFailed
+	case rows == 0:
+		status = statusEmpty
 	}
 
 	s.mu.Lock()
@@ -283,15 +255,19 @@ func (s *Store) Bootstrap(ctx context.Context) Status {
 		s.watched, s.unmatched, s.deleted, s.cursor = nil, nil, nil, 0
 		return status
 	}
-	s.watched, s.unmatched, s.deleted, s.cursor = watched, unmatched, deleted, cursor
-	s.lastSuccess = s.now()
+	now := s.now()
+	s.watched, s.unmatched, s.deleted, s.lastSuccess = watched, unmatched, deleted, now
+	s.cursor = min(cursor, now.Unix())
 	return status
 }
 
 // Incremental reads plays since the cursor, with an overlap that re-reads
 // the last few minutes. A failure keeps the map, the cursor and any open
 // drain; reaching the page cap opens or extends a drain, so the next call
-// reads on from the row after the last one read.
+// reads on from the row after the last one read, and the map counts as
+// confirmed only then. The overlap holds the newest
+// play, so an answer without a row confirms the map only when Plex still lists
+// some play.
 func (s *Store) Incremental(ctx context.Context) error {
 	s.mu.Lock()
 	if s.watched == nil {
@@ -305,18 +281,31 @@ func (s *Store) Incremental(ctx context.Context) error {
 	s.mu.Unlock()
 	cursor, rows, err := s.merge(ctx, since, start, maxIncrementalPages)
 	capped := errors.Is(err, errOverLimit)
+	if err == nil && rows == 0 {
+		err = s.anyPlay(ctx)
+	}
 	if err != nil && !capped {
 		return err
 	}
 	s.mu.Lock()
-	s.cursor = max(s.cursor, cursor)
-	s.drain = drain{}
+	defer s.mu.Unlock()
+	now := s.now()
+	// A play dated in the future must not carry the cursor past the next ones.
+	s.cursor = max(s.cursor, min(cursor, now.Unix()))
 	if capped {
 		s.drain = drain{since: since, offset: start + rows}
+		return nil
 	}
-	s.lastSuccess = s.now()
-	s.mu.Unlock()
+	s.drain, s.lastSuccess = drain{}, now
 	return nil
+}
+
+// anyPlay returns nil when Plex lists a play, errNoPlays when it lists none.
+func (s *Store) anyPlay(ctx context.Context) error {
+	for _, err := range s.src.WalkHistory(plexapi.Paced(ctx, s.pace.Wait), 0, plexapi.Page{Size: 1}) {
+		return err
+	}
+	return errNoPlays
 }
 
 // catchup re-reads the last 30 days for plays a client reported late. It
@@ -352,7 +341,7 @@ func (s *Store) merge(ctx context.Context, since int64, start, pages int) (curso
 // Run bootstraps, then reads new plays every 5 minutes and the last 30 days
 // once a day, until ctx ends. After each completed bootstrap it calls
 // onRebuilt. A failed bootstrap retries after 5 minutes, doubling to 6 hours;
-// one over the limits retries a day later.
+// one over the limits retries a day later, one without a play 5 minutes later.
 func (s *Store) Run(ctx context.Context, onRebuilt, onError func()) {
 	backoff := failedRetryFloor
 	for {
@@ -385,6 +374,9 @@ func (s *Store) bootstrapOnce(ctx context.Context, backoff *time.Duration, onReb
 	case st == statusOverLimit:
 		slog.Warn("history over limit", "rows", maxPages*pageSize)
 		return retryInterval
+	case st == statusEmpty:
+		slog.Debug("history lists no plays", "retry_in", incrementalInterval.String())
+		return incrementalInterval
 	default:
 		onError()
 		wait := *backoff
@@ -402,13 +394,13 @@ func (s *Store) follow(ctx context.Context, onError func()) {
 	defer inc.Stop()
 	daily := time.NewTicker(catchupInterval)
 	defer daily.Stop()
-	unmatched := s.View().Unmatched
+	last := tickState{unmatched: s.View().Unmatched}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-inc.C:
-			unmatched = s.incrementalTick(ctx, unmatched, onError)
+			last = s.incrementalTick(ctx, last, onError)
 		case <-daily.C:
 			if err := s.catchup(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("history catch-up incomplete", "error", err)
@@ -417,16 +409,32 @@ func (s *Store) follow(ctx context.Context, onError func()) {
 	}
 }
 
-// incrementalTick runs one increment and warns once when unmatched rows
-// first appear; it returns the unmatched count for the next tick.
-func (s *Store) incrementalTick(ctx context.Context, unmatched int, onError func()) int {
-	if err := s.Incremental(ctx); err != nil && ctx.Err() == nil {
+// tickState is what the increment before found, so that a state is logged when
+// it begins and when it ends, not every 5 minutes.
+type tickState struct {
+	unmatched int
+	failing   bool
+}
+
+// incrementalTick runs one increment and returns the state for the next one. An
+// answer without plays is no failed read, so onError does not hear of it.
+func (s *Store) incrementalTick(ctx context.Context, last tickState, onError func()) tickState {
+	err := s.Incremental(ctx)
+	if ctx.Err() != nil {
+		return last
+	}
+	if err != nil && !errors.Is(err, errNoPlays) {
 		onError()
-		slog.Debug("history read failed", "error", err)
 	}
-	n := s.View().Unmatched
-	if n > 0 && unmatched == 0 {
-		slog.Warn("history rows unmatched", "rows", n)
+	now := tickState{unmatched: s.View().Unmatched, failing: err != nil}
+	switch {
+	case now.failing && !last.failing:
+		slog.Warn("history not confirmed, the watch figures stay as they were", "last_success", s.View().LastSuccess.UTC(), "error", err)
+	case last.failing && !now.failing:
+		slog.Info("history confirmed again")
 	}
-	return n
+	if now.unmatched > 0 && last.unmatched == 0 {
+		slog.Warn("history rows unmatched", "rows", now.unmatched)
+	}
+	return now
 }
