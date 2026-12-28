@@ -7,6 +7,7 @@ package plex
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -53,9 +54,6 @@ type Options struct {
 
 // NewClient returns a Client configured by opts.
 func NewClient(opts Options) (*Client, error) {
-	if opts.Token.IsZero() {
-		return nil, errors.New("plex: Options.Token must not be empty")
-	}
 	retries := new(atomic.Int64)
 	apiOpts := []plexapi.Option{
 		plexapi.WithMaxAttempts(defaultMaxAttempts),
@@ -78,9 +76,27 @@ func NewClient(opts Options) (*Client, error) {
 	}
 	api, err := plexapi.New(opts.ServerURL, opts.Token, apiOpts...)
 	if err != nil {
-		return nil, err
+		return nil, settingError(err)
 	}
 	return &Client{Client: api, retries: retries}, nil
+}
+
+// errInvalidServerURL names the setting of an address plexapi.New refused.
+var errInvalidServerURL = errors.New("invalid PLEX_URL")
+
+// settingError names the setting behind a refusal of plexapi.New, and why.
+// Neither value stands in it.
+func settingError(err error) error {
+	bad, ok := errors.AsType[*httpclient.BaseURLError](err)
+	switch {
+	case !ok:
+		return fmt.Errorf("invalid PLEX_TOKEN: %w", err)
+	case bad.Reason == httpclient.BaseURLUserInfo:
+		// The library's sentence sends the login to a setting, and this app has none for it.
+		return fmt.Errorf("%w: take the user name and password out of the address, since the exporter signs in with PLEX_TOKEN alone, and write any other @ in it as %%40", errInvalidServerURL)
+	default:
+		return fmt.Errorf("%w: %w", errInvalidServerURL, bad)
+	}
 }
 
 // Retries returns the cumulative number of HTTP retries this client scheduled

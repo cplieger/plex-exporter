@@ -26,17 +26,30 @@ import (
 // github.com/cplieger/plexapi/v4 and is tested there; these tests
 // pin only the exporter's adapter layer on top of it.
 
-func TestNewClient_invalid_url_returns_error(t *testing.T) {
-	for _, u := range []string{"ftp://plex:32400", "http://", "://bad"} {
-		if _, err := NewClient(Options{ServerURL: u, Token: masked.NewSecret("tok")}); err == nil {
-			t.Errorf("NewClient(%q) succeeded, want error", u)
-		}
-	}
-}
-
-func TestNewClient_empty_token_errors(t *testing.T) {
-	if _, err := NewClient(Options{ServerURL: "https://plex:32400"}); err == nil {
-		t.Error("NewClient with an empty Token succeeded, want error (the struct must not soften the old compile-time requirement into a silent zero value)")
+func TestNewClient_refused_setting_is_named_and_never_quoted(t *testing.T) {
+	const secret = "sentinel"
+	for _, tc := range []struct{ name, url, token, setting, says string }{
+		{"no scheme", secret, "tok", "PLEX_URL", "in full"},
+		{"other scheme", "ftp://plex:32400/" + secret, "tok", "PLEX_URL", "http://"},
+		{"no host", "http://:32400/" + secret, "tok", "PLEX_URL", "host"},
+		{"login in the address", "http://bob:" + secret + "@plex:32400", "tok", "PLEX_URL", "PLEX_TOKEN alone"},
+		{"address copied from a browser", "http://plex:32400/?X-Plex-Token=" + secret, "tok", "PLEX_URL", "a ? or a #"},
+		{"no token", "http://plex:32400", "", "PLEX_TOKEN", "empty"},
+		{"token with a space", "http://plex:32400", secret + " x", "PLEX_TOKEN", "a space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewClient(Options{ServerURL: tc.url, Token: masked.NewSecret(tc.token)})
+			if err == nil {
+				t.Fatal("NewClient succeeded, want an error")
+			}
+			msg := err.Error()
+			if !strings.HasPrefix(msg, "invalid "+tc.setting+": ") || !strings.Contains(msg, tc.says) {
+				t.Errorf("NewClient error = %q, want it to begin with %s and to say %q", msg, tc.setting, tc.says)
+			}
+			if strings.Contains(msg, secret) {
+				t.Errorf("NewClient error = %q quotes the value", msg)
+			}
+		})
 	}
 }
 
