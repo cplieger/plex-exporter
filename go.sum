@@ -4,8 +4,8 @@ github.com/VictoriaMetrics/metricsql v0.87.6 h1:ntNG1DIPuodX4K/PA/fHHOW3ZyfIQBi/
 github.com/VictoriaMetrics/metricsql v0.87.6/go.mod h1:d4EisFO6ONP/HIGDYTAtwrejJBBeKGQYiRl095bS4QQ=
 github.com/cplieger/go/apptest v1.0.0-dev.30 h1:NORp0cibJm1s8DdjDIcRFuuXDa7DoowB4UJWiSZeYyQ=
 github.com/cplieger/go/apptest v1.0.0-dev.30/go.mod h1:DFRkp7iDDnIcKwEsI4lU0OwgeiPNEbMXv4iYuCxidww=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.25 h1:/bEFV71CfdaB9yxM+2mBYi/WQbgY6dkclUD/iQKTodY=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.25/go.mod h1:6gIdkBwuH8R+FNX+2K6pKEN/ekE0e4j965vtP1mydF0=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.26 h1:HfKppVlze9GhmOccoCJ6jIIiFkVhBmEIeMehKVqDBXk=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.26/go.mod h1:cNX5993bm1fSbYpts7xlujEjIwysbbUfVj9tOPHaUns=
 github.com/cplieger/go/errcode v1.0.0-dev.10 h1:Qr4AGfpl627oJaBJ2aL2BxBx7f/DgCl6wYrMTxtSNY8=
 github.com/cplieger/go/errcode v1.0.0-dev.10/go.mod h1:FR4DYjsMPRLPXe801GHymDhaIx7hTxIcGmoGAN7d/vA=
 github.com/cplieger/go/filesafe v1.3.0-dev.24 h1:qiLaMtOEIRH8B8nMfAdP8a728VY8QZj2c7dqQQExezU=
@@ -18,8 +18,8 @@ github.com/cplieger/go/httpserver/v3 v3.0.0-dev.82 h1:wpWbIpHHp60UcYOPmZJdRg1DkU
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.82/go.mod h1:oTh+GD2QQ0GU9QG8xSLfGN0VX1Bupmktb02AQvFiWUk=
 github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3 h1:W71ozSWSZijcjswAU49dWrY55FPBIOJNtiYnBPaBdn4=
 github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3/go.mod h1:n1s8YSEI8PI4imucD6C67iizXrGt7F0cVOffUtVTG/Q=
-github.com/cplieger/go/masked v1.1.0-dev.4 h1:WZAvOA2HD0WyY7D3tLzJNr1ZFFHhjMLuUDzCHqiQ/4I=
-github.com/cplieger/go/masked v1.1.0-dev.4/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
+github.com/cplieger/go/masked v1.1.0-dev.5 h1:v5DBF9lEOf1UNCc40Avx9rNsSqIIn3dGPBFg9QlRIxM=
+github.com/cplieger/go/masked v1.1.0-dev.5/go.mod h1:N0eIef0pWyTxOuLGCA1z0aWB1XDMk7SFRePPF39R/eQ=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.7 h1:RfMixd4yWEJDNUijVtHdhZvq2yB7PexVWJ21cq3mDiA=
 github.com/cplieger/go/measure/v3 v3.0.0-dev.7/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/pathinside v1.2.0-dev.4 h1:2PNIZMkGcaJ7hr/98SaxsNTb5ZoRU6CBNvjzj0onuzE=
