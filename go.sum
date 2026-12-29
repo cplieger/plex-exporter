@@ -32,6 +32,8 @@ github.com/cplieger/go/ssrf/v2 v2.0.0-dev.26 h1:aUt6B+j4zBReuW3l4BkqF6Mg+f7u7h5E
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.26/go.mod h1:Vk3xoIjXcNn7EkKOocemVwljt89kuMw1nmxhhC5KMPk=
 github.com/cplieger/go/textsafe v1.2.0-dev.4 h1:1Xwmtg/8Tls/VBLXJ3MmWyi2VBXwamdkFYgB93Y5/vg=
 github.com/cplieger/go/textsafe v1.2.0-dev.4/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
+github.com/cplieger/go/textsafe/v2 v2.0.0-dev.2 h1:JBPGm9/+3Xe257ashIBB/lC4NtJhbWm4JT+EekAJbMA=
+github.com/cplieger/go/textsafe/v2 v2.0.0-dev.2/go.mod h1:X+cMAOMpv3yVP0k7FcEwrYrdmvAZ1Ox/9p3Jx66u+cM=
 github.com/cplieger/go/urlform v1.3.0-dev.6 h1:adtA91kk0MWJ8cBBRablaTCqcFyeGcrdXhG6HMJ5kr8=
 github.com/cplieger/go/urlform v1.3.0-dev.6/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
 github.com/cplieger/go/xmlx v1.2.0-dev.1 h1:ddWy9w6O/HytTidbMhJ/48lm6bsq43E/G7lLIGZosBE=
