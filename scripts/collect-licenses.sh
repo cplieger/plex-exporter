@@ -355,7 +355,8 @@ if [ -n "$APK$MANIFEST" ]; then
       archives=$((archives + 1))
       [ ! -d "$d/src/$bdrel" ] || hasbd=1
       # A license-named file at any depth: a library's own license often sits below the
-      # root (lz4's lib/LICENSE), and REUSE projects keep theirs in LICENSES/.
+      # root (lz4's lib/LICENSE), and REUSE projects keep theirs in LICENSES/. Words may
+      # stand before the name when nothing else follows it (Postfix's TLS_LICENSE).
       find "$d/src" -type f | awk -v OFS="$tab" -v src="$d/src" -v top="$top" '
         {
           path = substr($0, length(src) + 2)
@@ -366,6 +367,7 @@ if [ -n "$APK$MANIFEST" ]; then
         }
         base ~ /^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE)/ \
           && base !~ /\.(C|H|GO|PL|PM|PY|SH|IN|AM|M4|TEX|TEXI)$/ { print path, rel; next }
+        base ~ /^[A-Z0-9._-]+[_-](LICENSE|LICENCE|COPYING)(\.(TXT|MD))?$/ { print path, rel; next }
         ("/" rel) ~ /\/LICENSES\// { print path, rel }' | LC_ALL=C sort >"$d/found"
       while IFS="$tab" read -r path rel; do
         place "$d/src/$path" "$stage/$origin/$rel"
@@ -515,7 +517,8 @@ missing=""
 # copy_files SRC_DIR DEST_DIR all|licenses: copy the regular files at SRC_DIR's root (all
 # of them, or the license and notice names only) into DEST_DIR; sets $copied, $same when an
 # earlier copy already holds one of them, and $own to the license texts among them: a
-# third-party notice covers copied code, not the folder's.
+# third-party notice covers copied code, not the folder's, and so does a text with a word
+# before its name (ZLIB_LICENSE).
 # Two modules can map one path (a parent's sub/LICENSE and module sub's own): the same
 # bytes are one text, and two different texts fail the build rather than one replacing
 # the other.
@@ -530,6 +533,9 @@ copy_files() {
         *.GO) continue ;;
         THIRD_PARTY_NOTICES* | THIRD-PARTY*) ;;
         LICENSE* | LICENCE* | COPYING* | NOTICE*) own=$((own + 1)) ;;
+        *[_-]LICENSE | *[_-]LICENSE.TXT | *[_-]LICENSE.MD) ;;
+        *[_-]LICENCE | *[_-]LICENCE.TXT | *[_-]LICENCE.MD) ;;
+        *[_-]COPYING | *[_-]COPYING.TXT | *[_-]COPYING.MD) ;;
         *) continue ;;
       esac
     fi
