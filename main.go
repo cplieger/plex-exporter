@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/plex-exporter/internal/plex"
 	"github.com/cplieger/plex-exporter/internal/server"
 	"github.com/cplieger/plexapi/v4"
@@ -113,11 +114,11 @@ func run() int {
 	listenAddr := listenAddr()
 
 	caCertPath := envx.String(envx.K("PLEX_CA_CERT_PATH"))
-	// Neither value is logged: a Plex URL copied from Plex Web can carry an
-	// X-Plex-Token query, and a miswired Compose entry can put the token in
-	// the CA path.
+	// Of the address only the server is logged, and the path not at all: a Plex
+	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
+	// Compose entry can put the token in either.
 	slog.Info("starting plex-exporter", "version", version,
-		"server", "configured", "listen", listenAddr,
+		"plex_url", urlform.LogOrigin(plexURL), "listen", listenAddr,
 		"ca_cert_pinned", caCertPath != "")
 
 	client, err := plex.NewClient(plex.Options{
