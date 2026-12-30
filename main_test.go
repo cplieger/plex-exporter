@@ -282,16 +282,20 @@ func plexUp(body string) bool {
 
 func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 	cases := []struct {
-		plex func(t *testing.T) (url string, up func())
-		name string
+		plex   func(t *testing.T) (url string, up func())
+		name   string
+		logged string // what the line of the failed start says
 	}{
-		{name: "rejected token", plex: func(t *testing.T) (string, func()) {
+		{name: "nothing listens", logged: `Nothing answers at the server's address and port." cause=refused`, plex: func(t *testing.T) (string, func()) {
+			return "http://" + freeAddr(t), nil
+		}},
+		{name: "rejected token", logged: `401 Unauthorized"`, plex: func(t *testing.T) (string, func()) {
 			return refusingPlex(t, plextest.Answer{Status: http.StatusUnauthorized})
 		}},
-		{name: "not found", plex: func(t *testing.T) (string, func()) {
+		{name: "not found", logged: `404 Not Found`, plex: func(t *testing.T) (string, func()) {
 			return refusingPlex(t, plextest.Answer{Status: http.StatusNotFound, Unmarked: true})
 		}},
-		{name: "untrusted certificate", plex: func(t *testing.T) (string, func()) {
+		{name: "untrusted certificate", logged: ` cause=tls`, plex: func(t *testing.T) (string, func()) {
 			ts := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				t.Error("the exporter sent a request to a server whose certificate it does not trust")
 			}))
@@ -318,6 +322,9 @@ func TestRun_starts_degraded_on_plex_refusal(t *testing.T) {
 			}
 			if code := p.stop(t); code != 0 {
 				t.Errorf("exit code after SIGTERM = %d, want 0", code)
+			}
+			if out := p.stderr.String(); !strings.Contains(out, tc.logged) {
+				t.Errorf("the log does not say %s:\n%s", tc.logged, out)
 			}
 		})
 	}
