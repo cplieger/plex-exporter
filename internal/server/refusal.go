@@ -13,7 +13,7 @@ const (
 
 // refusal holds back a token that Plex refuses: each 401 in a row doubles the wait
 // until it is sent again, and any other outcome ends it. The zero value holds
-// nothing back.
+// nothing back. Each loop has its own, which it alone touches.
 type refusal struct {
 	err   error // the 401 every read gets until the wait is over
 	until time.Time
@@ -37,17 +37,4 @@ func (r *refusal) note(now time.Time, err error) {
 	r.err = err
 	r.wait = min(max(2*r.wait, refusedWaitFirst), refusedWaitLongest)
 	r.until = now.Add(r.wait)
-}
-
-// refused is the 401 to give in place of a request, or nil to send it.
-func (s *Server) refused() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.refusal.answer(time.Now())
-}
-
-func (s *Server) noteRefusal(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.refusal.note(time.Now(), err)
 }

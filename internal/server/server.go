@@ -44,7 +44,8 @@ type Server struct {
 	Platform         string
 	walks            walkState
 	outage           outage
-	refusal          refusal
+	refusal          refusal // of the refresh loop
+	sessionsRefusal  refusal // of the session poll loop
 	sectionsOutage   outage
 	activitiesOutage outage
 	// yearsOutages is each library's failed read of its shows' years. Only the
@@ -225,7 +226,7 @@ func (o *outage) recovered(read string, now time.Time) {
 // logged, so RunRefreshLoop logs only its recovery or a different error.
 // Call it before RunRefreshLoop starts.
 func (s *Server) StartDegraded(err error) {
-	s.noteRefusal(err)
+	s.refusal.note(time.Now(), err)
 	s.recordError(metrics.ErrorRefresh)
 	s.SetHTTPReachable(false)
 	s.outage = outage{since: time.Now(), causes: map[string]bool{err.Error(): true}}
@@ -250,13 +251,13 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 // counts in plex_exporter_errors_total, a tick that holds a refused token back
 // included; the log follows outage.
 func (s *Server) refreshTick(ctx context.Context) {
-	err := s.refused()
+	err := s.refusal.answer(time.Now())
 	if err == nil {
 		err = s.Refresh(ctx)
 		if ctx.Err() != nil {
 			return // the exporter stops
 		}
-		s.noteRefusal(err)
+		s.refusal.note(time.Now(), err)
 	}
 	if err != nil {
 		s.SetHTTPReachable(false)
@@ -629,7 +630,7 @@ type sessionWork struct {
 }
 
 func (s *Server) refreshSessions(ctx context.Context) {
-	if s.refused() != nil {
+	if s.sessionsRefusal.answer(time.Now()) != nil {
 		s.recordError(metrics.ErrorSessionsFetch)
 		s.SetSessionsReachable(false)
 		return
@@ -638,6 +639,7 @@ func (s *Server) refreshSessions(ctx context.Context) {
 	defer cancel()
 
 	activeSessions, err := s.Client.Sessions(fetchCtx)
+	s.sessionsRefusal.note(time.Now(), err)
 	if err != nil {
 		if !callerEnded(ctx, err) {
 			slog.Warn("session poll: failed to fetch sessions", "error", err)
