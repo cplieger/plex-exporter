@@ -52,7 +52,7 @@ A proxy that is not an `http://` or `https://` address with a host and no path, 
 
 The container exits in each of these cases, and Docker starts it again. The last log line names the setting.
 
-- `PLEX_URL` is unset, is not an http or https address with a host, or holds a user name, an `@`, a `?` or a `#`. Write an `@` in its path as `%40`.
+- `PLEX_URL` is unset, is not an http or https address with a host, or holds a user name, an `@`, a `?` or a `#`. Write an `@` in its path as `%40`. The `?` and `#` in the address of Plex's own page, such as `http://192.0.2.10:32400/web/index.html#!/`, do not stop the start.
 - Neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, the token holds a space, or the token file cannot be read.
 - The `PLEX_CA_CERT_PATH` file cannot be read, is not an absolute path, is larger than 1 MiB or holds no certificate.
 - `HTTP_PROXY` or `HTTPS_PROXY` holds a malformed value.
