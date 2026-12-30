@@ -9,7 +9,7 @@ require (
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.45
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
-	github.com/cplieger/plexapi/v4 v4.0.0-dev.66
+	github.com/cplieger/plexapi/v4 v4.0.0-dev.67
 	golang.org/x/sync v0.25.0
 	pgregory.net/rapid v1.3.0
 )
