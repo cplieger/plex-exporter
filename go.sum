@@ -18,8 +18,8 @@ github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsv
 github.com/cplieger/go/proxyrule v1.0.0-dev.4/go.mod h1:6kvFtOfgxOIicJN5KVXHPhiNZkIGzOVCkYhJaFJkPAc=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 h1:qI0JAh6eKlng4jWzTy+D7Ruxnb9n5HemgpcchdTEDjA=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29/go.mod h1:T2Sf1vrn1ttglJlZRi2WBLJ2gEYXGFAg55kZeEmo2Rw=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.68 h1:VEa3OZuIhB0Au+f9sdE7UetsFXKz+gDi7JP8QrnYVVM=
-github.com/cplieger/plexapi/v4 v4.0.0-dev.68/go.mod h1:k4MlbawU0SMtDBZvthjGUzOUrQMfx4JNVoYGaBmMORc=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.69 h1:arumiyqkGBsOhnKgrcd6tup1nUxovCvHVXjDSsEcZWM=
+github.com/cplieger/plexapi/v4 v4.0.0-dev.69/go.mod h1:k4MlbawU0SMtDBZvthjGUzOUrQMfx4JNVoYGaBmMORc=
 github.com/valyala/fastrand v1.1.0 h1:f+5HkLW4rsgzdNoleUOB69hyT9IlD2ZQh9GyDMfb5G8=
 github.com/valyala/fastrand v1.1.0/go.mod h1:HWqCzkrkg6QXT8V2EXWvXCoow7vLwOFN002oeRzjapQ=
 github.com/valyala/histogram v1.2.0 h1:wyYGAZZt3CpwUiIb9AU/Zbllg1llXyrtApRS815OLoQ=
