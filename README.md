@@ -118,7 +118,7 @@ The exporter only connects out, to the Plex server you configure, through the pr
 
 The image's healthcheck runs `/plex-exporter health`, which asks `GET /healthz` on the exporter's own port. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what it proves and who is told.
 
-A missing or unusable `PLEX_URL`, token, CA file, proxy or listen address stops the container at start. Docker starts it again, and the last log line names the setting. [What stops the start](docs/configuration.md#what-stops-the-start) lists every case. An error from Plex leaves the exporter running and healthy. It reads the server again every 5 seconds, and `plex_http_reachable` is `0` while that read fails.
+A missing or unusable `PLEX_URL`, token, CA file, proxy or listen address stops the container at start. Docker starts it again, and the last log line names the setting. [What stops the start](docs/configuration.md#what-stops-the-start) lists every case. An error from Plex leaves the exporter running and healthy. It reads the server again every 5 seconds, after a rejected token with a wait that grows to 5 minutes. `plex_http_reachable` is `0` while that read fails.
 
 - The log shows `cannot connect to plex server` with `401 Unauthorized`. The token is wrong or revoked, so find it again with step 1 of the quick start.
 - The log shows `initial plex connection failed; starting in degraded state`. The exporter cannot reach `PLEX_URL` yet, so try that address from another device.
