@@ -88,7 +88,7 @@ func probeHandler(serving health.Signal) http.Handler {
 }
 
 func run() int {
-	slogx.Setup(slogx.Options{})
+	slogx.Setup(slogx.Options{Cause: httpclient.CauseWord})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
