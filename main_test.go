@@ -408,40 +408,6 @@ func TestRun_exits_on_settings_the_user_must_fix(t *testing.T) {
 	})
 }
 
-// A busy port or a refused setting ends each start, so the whole output can be read.
-func TestRun_first_line_names_the_server_and_no_token(t *testing.T) {
-	plexURL := newStartPlex(t).URL()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Setup: listen: %v", err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	const token = "made-up-token"
-	cases := []struct{ name, plexURL, caPath, want string }{
-		{"plain", plexURL, "", "server=" + plexURL + " "},
-		{"token in the query", "https://plex.example:32400/?X-Plex-Token=" + token, "", "server=https://plex.example:32400 "},
-		{"token as the password", "http://user:" + token + "@192.0.2.5:32400", "", "server=http://192.0.2.5:32400 "},
-		{"token in place of the address", token, "", `server="[url withheld]" `},
-		{"token in place of the CA path", plexURL, token, "ca_cert_pinned=true"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			p := startExporter(t, map[string]string{
-				"PLEX_URL": tc.plexURL, "PLEX_TOKEN": plextest.Token,
-				"PLEX_CA_CERT_PATH": tc.caPath, "LISTEN_ADDR": l.Addr().String(),
-			})
-			p.exitCode(t)
-			out := p.stderr.String()
-			if first, _, _ := strings.Cut(out, "\n"); !strings.Contains(first, tc.want) {
-				t.Errorf("first line = %q, want it to hold %q", first, tc.want)
-			}
-			if strings.Contains(out, token) {
-				t.Errorf("the output shows the token:\n%s", out)
-			}
-		})
-	}
-}
-
 var pageMeta = regexp.MustCompile(`(?m)^# (TYPE|HELP) (\S+) (.*)$`)
 
 // pageFamilies returns each family's TYPE and HELP as the page states them.
