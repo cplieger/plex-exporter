@@ -1620,6 +1620,10 @@ func TestDashboard_attention_tiles_render_under_the_rule_fixtures(t *testing.T) 
 			}
 		})
 	}
+	stale := panelByTitle(t, panels, "Watch history stale")
+	if e := exprs(&stale); len(e) != 1 || !slices.Contains(evaluated, strings.ReplaceAll(e[0], "$server", ".*")) {
+		t.Errorf("Watch history stale query %q is not evaluated in alerts/promql_test.yaml", e)
+	}
 	p := panelByTitle(t, panels, "Plex server")
 	for _, cause := range []string{"PLEX_TOKEN", "at startup"} {
 		if !strings.Contains(p.Spec.Description, cause) {

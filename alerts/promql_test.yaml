@@ -789,6 +789,12 @@ tests:
   - name: a watch history nobody confirmed for a day pages, one that is read does not
     interval: 5m
     input_series:
+      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a"}'
+        values: "0x293 88200+300x6"
+      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="second:9594", server="Home", server_id="a"}'
+        values: "0+300x300"
+      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="new:9594", server="Loft", server_id="b"}'
+        values: "0+300x300"
       - series: 'plex_library_watch_history_confirmed_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a", library_type="movie", library_id="1"}'
         values: "0x300"
       - series: 'plex_library_watch_history_confirmed_timestamp_seconds{job="plex-exporter", instance="new:9594", server="Loft", server_id="b", library_type="movie", library_id="1"}'
@@ -815,3 +821,19 @@ tests:
                 counted since. Check the exporter log for "history not
                 confirmed" and "library walk failed". If you cleared the history
                 in Plex yourself, restart plex-exporter.
+    # The Watch history stale tile on the bundled dashboard shows after an hour without the history. At 24h30m Plex has
+    # just given it again and the library is not counted yet, so the tile shows by the alert alone.
+    promql_expr_test:
+      - expr: 'max(time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) and on (server, server_id) ALERTS{alertname="PlexExporterWatchHistoryStale", alertstate="firing", server=~".*"}) or (max((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) > 86400) and (count_over_time((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) > 86400)[17m:1m]) >= 17)) unless on () count(max_over_time(ALERTS{alertname="PlexExporterWatchHistoryStale"}[17m]))) or max((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"})) and on (server, server_id) (time() - min by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~".*"}) > 3600)) or -1 * max(max by (server, server_id) (plex_history_read_status{server=~".*", status="failed"}) == 1 unless on (server, server_id) plex_history_last_success_timestamp_seconds{server=~".*"})'
+        eval_time: 55m
+        exp_samples: []
+      - expr: 'max(time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) and on (server, server_id) ALERTS{alertname="PlexExporterWatchHistoryStale", alertstate="firing", server=~".*"}) or (max((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) > 86400) and (count_over_time((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) > 86400)[17m:1m]) >= 17)) unless on () count(max_over_time(ALERTS{alertname="PlexExporterWatchHistoryStale"}[17m]))) or max((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"})) and on (server, server_id) (time() - min by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~".*"}) > 3600)) or -1 * max(max by (server, server_id) (plex_history_read_status{server=~".*", status="failed"}) == 1 unless on (server, server_id) plex_history_last_success_timestamp_seconds{server=~".*"})'
+        eval_time: 65m
+        exp_samples:
+          - labels: '{}'
+            value: 3900
+      - expr: 'max(time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) and on (server, server_id) ALERTS{alertname="PlexExporterWatchHistoryStale", alertstate="firing", server=~".*"}) or (max((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) > 86400) and (count_over_time((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"}) > 86400)[17m:1m]) >= 17)) unless on () count(max_over_time(ALERTS{alertname="PlexExporterWatchHistoryStale"}[17m]))) or max((time() - min by (server, server_id) (plex_library_watch_history_confirmed_timestamp_seconds{server=~".*"})) and on (server, server_id) (time() - min by (server, server_id) (plex_history_last_success_timestamp_seconds{server=~".*"}) > 3600)) or -1 * max(max by (server, server_id) (plex_history_read_status{server=~".*", status="failed"}) == 1 unless on (server, server_id) plex_history_last_success_timestamp_seconds{server=~".*"})'
+        eval_time: 24h30m
+        exp_samples:
+          - labels: '{}'
+            value: 88200
