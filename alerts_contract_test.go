@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/apptest/alertrules"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/measure/v3"
 	"github.com/cplieger/plex-exporter/internal/metrics"
 	"github.com/cplieger/plex-exporter/internal/plex"
