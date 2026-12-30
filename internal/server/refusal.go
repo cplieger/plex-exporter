@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	refusedWaitMin = 5 * time.Second
-	refusedWaitMax = 5 * time.Minute
+	refusedWaitFirst   = 5 * time.Second
+	refusedWaitLongest = 5 * time.Minute
 )
 
 // refusal holds back a token that Plex refuses: each 401 in a row doubles the wait
@@ -35,7 +35,7 @@ func (r *refusal) note(now time.Time, err error) {
 		return
 	}
 	r.err = err
-	r.wait = min(max(2*r.wait, refusedWaitMin), refusedWaitMax)
+	r.wait = min(max(2*r.wait, refusedWaitFirst), refusedWaitLongest)
 	r.until = now.Add(r.wait)
 }
 

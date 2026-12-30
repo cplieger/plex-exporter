@@ -46,7 +46,7 @@ func TestRefusedToken_is_sent_ever_less_and_comes_back(t *testing.T) {
 
 		fp.Answer(providersRoute, libraryProviders(""))
 		fp.Answer("GET /status/sessions", plextest.Answer{Body: `{"MediaContainer":{"size":0}}`})
-		time.Sleep(refusedWaitMax + 2*sessionPollInterval)
+		time.Sleep(refusedWaitLongest + 2*sessionPollInterval)
 		synctest.Wait()
 		if got, _ := valueOf(t, srv, metrics.DescHTTPReachable, nil); got != 1 {
 			t.Errorf("plex_http_reachable = %v once Plex takes the token again, want 1", got)
