@@ -44,6 +44,8 @@ type Server struct {
 	Platform         string
 	walks            walkState
 	outage           outage
+	refusal          refusal // of the refresh loop
+	sessionsRefusal  refusal // of the session poll loop
 	sectionsOutage   outage
 	activitiesOutage outage
 	// yearsOutages is each library's failed read of its shows' years. Only the
@@ -204,7 +206,11 @@ func (o *outage) failed(read string, now time.Time, err error) {
 	}
 	if !o.causes[err.Error()] {
 		o.causes[err.Error()] = true
-		slog.Warn(read+" failed", "error", err)
+		log := slog.Warn
+		if plexapi.KindOf(err) == plexapi.KindUnauthorized {
+			log = slog.Error
+		}
+		log(read+" failed", "error", err)
 	}
 }
 
@@ -220,6 +226,7 @@ func (o *outage) recovered(read string, now time.Time) {
 // logged, so RunRefreshLoop logs only its recovery or a different error.
 // Call it before RunRefreshLoop starts.
 func (s *Server) StartDegraded(err error) {
+	s.refusal.note(time.Now(), err)
 	s.recordError(metrics.ErrorRefresh)
 	s.SetHTTPReachable(false)
 	s.outage = outage{since: time.Now(), causes: map[string]bool{err.Error(): true}}
@@ -241,12 +248,18 @@ func (s *Server) RunRefreshLoop(ctx context.Context) {
 }
 
 // refreshTick runs one Refresh and records its outcome. Every failure
-// counts in plex_exporter_errors_total; the log follows outage.
+// counts in plex_exporter_errors_total, a tick that holds a refused token back
+// included; the log follows outage.
 func (s *Server) refreshTick(ctx context.Context) {
-	if err := s.Refresh(ctx); err != nil {
+	err := s.refusal.answer(time.Now())
+	if err == nil {
+		err = s.Refresh(ctx)
 		if ctx.Err() != nil {
 			return // the exporter stops
 		}
+		s.refusal.note(time.Now(), err)
+	}
+	if err != nil {
 		s.SetHTTPReachable(false)
 		s.recordError(metrics.ErrorRefresh)
 		s.outage.failed("refresh", time.Now(), err)
@@ -617,10 +630,16 @@ type sessionWork struct {
 }
 
 func (s *Server) refreshSessions(ctx context.Context) {
+	if s.sessionsRefusal.answer(time.Now()) != nil {
+		s.recordError(metrics.ErrorSessionsFetch)
+		s.SetSessionsReachable(false)
+		return
+	}
 	fetchCtx, cancel := context.WithTimeout(ctx, sessionFetchDeadline)
 	defer cancel()
 
 	activeSessions, err := s.Client.Sessions(fetchCtx)
+	s.sessionsRefusal.note(time.Now(), err)
 	if err != nil {
 		if !callerEnded(ctx, err) {
 			slog.Warn("session poll: failed to fetch sessions", "error", err)

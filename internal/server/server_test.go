@@ -761,7 +761,7 @@ func TestRefreshPlexPass_counts_deadline_misses(t *testing.T) {
 func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 	logs := capture.Default(t)
 	fp := newRefreshPlex(t, "")
-	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusUnauthorized})
+	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusForbidden})
 	srv := New(fp.client(t))
 	srv.Pace = nil
 
@@ -802,13 +802,13 @@ func TestRefreshTick_logs_a_standing_failure_once(t *testing.T) {
 func TestStartDegraded_seeds_the_outage(t *testing.T) {
 	logs := capture.Default(t)
 	fp := newRefreshPlex(t, "")
-	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusUnauthorized})
+	fp.Answer(providersRoute, plextest.Answer{Status: http.StatusForbidden})
 	srv := New(fp.client(t))
 	srv.Pace = nil
 
 	err := srv.Refresh(t.Context())
 	if err == nil {
-		t.Fatal("Setup: Refresh() error = nil against a server answering 401")
+		t.Fatal("Setup: Refresh() error = nil against a server answering 403")
 	}
 	srv.StartDegraded(err)
 	if got, ok := valueOf(t, srv, metrics.DescHTTPReachable, nil); !ok || got != 0 {
