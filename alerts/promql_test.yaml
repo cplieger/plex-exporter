@@ -791,6 +791,8 @@ tests:
     input_series:
       - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a"}'
         values: "0x293 88200+300x6"
+      - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="second:9594", server="Home", server_id="a"}'
+        values: "0+300x300"
       - series: 'plex_history_last_success_timestamp_seconds{job="plex-exporter", instance="new:9594", server="Loft", server_id="b"}'
         values: "0+300x300"
       - series: 'plex_library_watch_history_confirmed_timestamp_seconds{job="plex-exporter", instance="old:9594", server="Home", server_id="a", library_type="movie", library_id="1"}'
