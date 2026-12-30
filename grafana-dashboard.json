@@ -7066,7 +7066,7 @@
         "spec": {
           "id": 156,
           "title": "Watch history stale",
-          "description": "Shows once Plex has given no watch history for an hour, with how old the one behind the watch figures is. It turns red after a day, and shows while the alert rule PlexExporterWatchHistoryStale fires. The never-played and last-played figures on Storage cleanup stay as they were then, so a play since is missing. Never read means no full read has worked since the exporter started, so there are no such figures, and no alert rule covers that. The exporter log names the error.",
+          "description": "Shows once Plex has given no watch history for an hour, with how old the one behind the watch figures is, and while the alert rule PlexExporterWatchHistoryStale fires. The never-played and last-played figures on Storage cleanup stay as they were then, so a play since is missing. Never read means no full read has worked since the exporter started, so there are no such figures, and no alert rule covers that. The exporter log names the error.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
