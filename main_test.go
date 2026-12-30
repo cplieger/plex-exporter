@@ -429,7 +429,7 @@ func TestRun_first_line_names_the_server_and_no_token(t *testing.T) {
 		{"token behind a forgotten slash", "https://plex.example&X-Plex-Token=" + token, "", `server="[url withheld]" `},
 		{"token as the password", "http://user:" + token + "@192.0.2.5:32400", "", "server=http://192.0.2.5:32400 "},
 		{"token in place of the address", token, "", `server="[url withheld]" `},
-		{"token in place of the CA path", plexURL, token, "server=" + plexURL + " listen=" + l.Addr().String() + " ca_cert_pinned=true"},
+		{"the browser's address, and a token in place of the CA path", plexURL + "/web/index.html#!/server/0123/details?key=1", token, "server=" + plexURL + " listen=" + l.Addr().String() + " ca_cert_pinned=true"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

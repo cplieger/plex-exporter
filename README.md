@@ -59,6 +59,8 @@ services:
    PLEX_TOKEN=your-plex-token
    ```
 
+   The address your browser shows on Plex's own page works too, such as `http://192.0.2.10:32400/web/index.html#!/`. An address at `app.plex.tv` does not, because that is Plex's site and not your server.
+
    Use `http://plex:32400` only when your Plex container is named `plex` and shares a Docker network with this one.
 3. Run `docker compose up -d`.
 4. Add this scrape job to your Prometheus configuration, with your Docker host's address in place of `192.0.2.20`. The shipped alert rules expect the job name `plex-exporter`.
