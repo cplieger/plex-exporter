@@ -43,9 +43,9 @@ The image is one static Go binary on `gcr.io/distroless/static-debian13:nonroot`
 | github.com/cplieger/go/httpclient/v2 | [GitHub](https://github.com/cplieger/go/tree/main/httpclient) |
 | github.com/cplieger/go/health/v2 | [GitHub](https://github.com/cplieger/go/tree/main/health) |
 | github.com/cplieger/go/measure/v3 | [GitHub](https://github.com/cplieger/go/tree/main/measure) |
-| github.com/cplieger/go/envx/v3 | [GitHub](https://github.com/cplieger/go/tree/main/envx) |
-| github.com/cplieger/go/masked | [GitHub](https://github.com/cplieger/go/tree/main/masked) |
-| github.com/cplieger/go/slogx | [GitHub](https://github.com/cplieger/go/tree/main/slogx) |
-| github.com/cplieger/go/textsafe | [GitHub](https://github.com/cplieger/go/tree/main/textsafe) |
+| github.com/cplieger/go/core/envx | [GitHub](https://github.com/cplieger/go/tree/dev/core/envx) |
+| github.com/cplieger/go/core/masked | [GitHub](https://github.com/cplieger/go/tree/dev/core/masked) |
+| github.com/cplieger/go/core/slogx | [GitHub](https://github.com/cplieger/go/tree/dev/core/slogx) |
+| github.com/cplieger/go/core/textsafe | [GitHub](https://github.com/cplieger/go/tree/dev/core/textsafe) |
 | golang.org/x/sync | [golang.org/x](https://pkg.go.dev/golang.org/x/sync) |
 | pgregory.net/rapid | [pkg.go.dev](https://pkg.go.dev/pgregory.net/rapid) |
