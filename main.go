@@ -38,11 +38,10 @@ const notServingReason = "plex-exporter is starting or shutting down"
 // a hung listener fails the check with a written reason instead of a kill.
 const healthProbeTimeout = 4 * time.Second
 
-// version is the release this binary was built as, set with
-// -ldflags "-X main.version=<tag>"; a build without it reports "dev".
-var version = "dev"
-
 func main() {
+	if versionCommand(os.Args[1:], os.Stdout) {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		// net/http logs a peer's stray bytes through the default logger, which
 		// would put the answering server's text in the health log.
