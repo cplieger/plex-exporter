@@ -44,8 +44,6 @@ var errBackgroundBudget = errors.New("background read budget spent")
 // StartupBudget is the longest the startup Refresh and its background pass
 // may take before the listener binds. The image healthcheck's unhealthy point
 // is the other half of that invariant.
-//
-//deadset:ignore DS1102 -- read by image_contract_test.go, which prices it against the HEALTHCHECK line
 func StartupBudget() time.Duration { return refreshBudget + backgroundBudget }
 
 // BackgroundBudget is the bound one refreshBackground pass keeps, and the
