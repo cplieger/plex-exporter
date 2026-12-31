@@ -133,7 +133,7 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 | `/readyz` | `GET`, `HEAD` | the same port | none | `200 {"status":"ok"}` from the moment the metrics server listens, whether or not Plex answers, or `503 {"status":"unhealthy","reasons":[...]}` from the start of a shutdown |
 | `/metrics` | `GET`, `HEAD` | the same port | none, so keep the port on your network | Prometheus text format, gzipped when the scraper asks for it |
 
-**What healthy means.** `/healthz` is healthy from the moment the exporter's metrics server listens until it starts to shut down. The exporter keeps this verdict in memory, so a read-only root filesystem never makes it unhealthy. Plex being unreachable, a rejected token included, never makes it unhealthy. That shows on `/metrics` as `plex_http_reachable` at `0` and in the log.
+**What healthy means.** `/healthz` is healthy from the moment the exporter's metrics server listens until it starts to shut down, as long as each of its five loops turns. One that hangs makes it unhealthy, and `reasons` names it: the read of the sessions after 75 seconds, that of the server after 90, the forgetting of ended sessions after 3 minutes, the libraries after 13 and the watch history after 23. These times are longer than a slow answer of Plex may take, so a Plex that hangs makes nothing unhealthy. The log has `health.loop.stalled` with the `loop_id` then, and `health.loop.resumed` when the loop turns again, which makes the exporter healthy too. A loop that stays where it is needs a restart. Ask `/readyz` when you only want to know that the port answers. The exporter keeps this verdict in memory, so a read-only root filesystem never makes it unhealthy. Plex being unreachable, a rejected token included, never makes it unhealthy. That shows on `/metrics` as `plex_http_reachable` at `0` and in the log.
 
 **Hosts.** The port answers every request that calls it by an IP address or `localhost`. A name, such as `plex-exporter` for the target `plex-exporter:9594`, has to be listed in `ALLOWED_HOSTS`, as [Who may read the metrics](configuration.md#who-may-read-the-metrics) says. Any other name gets `403` with the code `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent.
 
@@ -143,7 +143,7 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 
 | You run | A dead app | A wedged app |
 | --- | --- | --- |
-| Prometheus with this app's rules | `PlexExporterTargetDown`, or `PlexExporterTargetAbsent` once the target is gone | `PlexExporterTargetDown` when the page stops answering, `PlexExporterLibraryWalkStale` when the library reads stop |
+| Prometheus with this app's rules | `PlexExporterTargetDown`, or `PlexExporterTargetAbsent` once the target is gone | `PlexExporterTargetDown` when the page stops answering, `PlexExporterLibraryWalkStale` when the library reads stop. When another loop hangs, the page goes on with old figures, and an uptime prober on `/healthz` or something that watches Docker health tells it |
 | Loki only | an uptime prober on `/healthz` | the same |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 

@@ -108,7 +108,7 @@ func TestRunPruneLoop_prunes_on_its_tick_until_cancelled(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan struct{})
-		go func() { tracker.RunPruneLoop(ctx); close(done) }()
+		go func() { tracker.RunPruneLoop(ctx, func() {}); close(done) }()
 		time.Sleep(time.Minute - time.Nanosecond)
 		synctest.Wait()
 		if !pending("s1") {

@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/plex-exporter/internal/library"
 	"github.com/cplieger/plex-exporter/internal/metrics"
+	"github.com/cplieger/plex-exporter/internal/pulse"
 	"github.com/cplieger/plexapi/v4"
 )
 
@@ -43,8 +44,6 @@ var errBackgroundBudget = errors.New("background read budget spent")
 // StartupBudget is the longest the startup Refresh and its background pass
 // may take before the listener binds. The image healthcheck's unhealthy point
 // is the other half of that invariant.
-//
-//deadset:ignore DS1102 -- read by image_contract_test.go, which prices it against the HEALTHCHECK line
 func StartupBudget() time.Duration { return refreshBudget + backgroundBudget }
 
 // BackgroundBudget is the bound one refreshBackground pass keeps, and the
@@ -180,16 +179,16 @@ func callerEnded(outer context.Context, err error) bool {
 // paced bounds one background read by backgroundDeadline, under pace.
 func (s *Server) paced(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, backgroundDeadline)
-	return s.pace(ctx), cancel
+	return s.pace(ctx, s.pulses.refresh), cancel
 }
 
-// pace returns ctx pacing each request attempt sent under it on s.Pace; a nil
-// Pace paces nothing.
-func (s *Server) pace(ctx context.Context) context.Context {
+// pace returns ctx pacing each request attempt sent under it on s.Pace, and beating
+// p for each; a nil Pace paces nothing.
+func (s *Server) pace(ctx context.Context, p pulse.Pulse) context.Context {
 	if s.Pace == nil {
 		return ctx
 	}
-	return plexapi.Paced(ctx, s.Pace.Wait)
+	return plexapi.Paced(ctx, p.Pacer(s.Pace).Wait)
 }
 
 func (s *Server) refreshSections(ctx context.Context) {

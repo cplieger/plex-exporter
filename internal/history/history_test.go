@@ -20,6 +20,7 @@ import (
 
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/plex-exporter/internal/pulse"
 	"github.com/cplieger/plexapi/v4"
 	"github.com/cplieger/plexapi/v4/plextest"
 )
@@ -245,7 +246,7 @@ func TestRun_logs_an_unconfirmed_history_once(t *testing.T) {
 				src := &fakeSource{failPage: -1, rows: plays}
 				var errs atomic.Int32
 				ctx, cancel := context.WithCancel(t.Context())
-				go newStore(src).Run(ctx, func() {}, func() { errs.Add(1) })
+				go newStore(src).Run(ctx, pulse.Pulse{}, func() {}, func() { errs.Add(1) })
 				synctest.Wait()
 				src.set(tc.breakIt)
 				time.Sleep(4*incrementalInterval + time.Second)

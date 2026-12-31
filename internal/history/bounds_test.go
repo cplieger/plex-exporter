@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/plex-exporter/internal/pulse"
 	"github.com/cplieger/plexapi/v4"
 )
 
@@ -57,7 +58,7 @@ func boundBootstrapDeadline(t *testing.T, d time.Duration) {
 func runStore(t *testing.T, src Source) context.CancelFunc {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	go newStore(src).Run(ctx, func() {}, func() {})
+	go newStore(src).Run(ctx, pulse.Pulse{}, func() {}, func() {})
 	synctest.Wait()
 	return func() {
 		cancel()
@@ -155,7 +156,7 @@ func boundEmptyRetry(t *testing.T, d time.Duration) {
 	src := &fakeSource{failPage: -1}
 	var errs, rebuilt atomic.Int32
 	ctx, cancel := context.WithCancel(t.Context())
-	go newStore(src).Run(ctx, func() { rebuilt.Add(1) }, func() { errs.Add(1) })
+	go newStore(src).Run(ctx, pulse.Pulse{}, func() { rebuilt.Add(1) }, func() { errs.Add(1) })
 	synctest.Wait()
 	ticks(t, "history reads", src.walks, []time.Duration{d - time.Nanosecond, time.Nanosecond}, []int{1, 1, 2})
 	src.set(func(f *fakeSource) { f.rows = []plexapi.HistoryEntry{row("1", 1000)} })
@@ -174,7 +175,7 @@ func boundFailedRetry(t *testing.T, d time.Duration) {
 	src := &fakeSource{failPage: 0, rows: []plexapi.HistoryEntry{row("1", 1000)}}
 	var errs, rebuilt atomic.Int32
 	ctx, cancel := context.WithCancel(t.Context())
-	go newStore(src).Run(ctx, func() { rebuilt.Add(1) }, func() { errs.Add(1) })
+	go newStore(src).Run(ctx, pulse.Pulse{}, func() { rebuilt.Add(1) }, func() { errs.Add(1) })
 	synctest.Wait()
 	const retries = 9
 	wait := d

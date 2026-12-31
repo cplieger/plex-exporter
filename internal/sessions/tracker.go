@@ -20,8 +20,8 @@ const sessionTimeout = time.Minute
 // prune it.
 const staleSessionTimeout = 5 * time.Minute
 
-// pruneInterval is how often RunPruneLoop sweeps the tracker.
-const pruneInterval = time.Minute
+// PruneInterval is how often RunPruneLoop sweeps the tracker.
+const PruneInterval = time.Minute
 
 // maxSessionKeyLen and maxTrackedSessions bound the session tracker
 // against a compromised or buggy Plex server that streams unbounded
@@ -249,10 +249,11 @@ func (t *Tracker) prune() {
 
 // RunPruneLoop drops, once a minute until ctx is cancelled, stopped sessions
 // idle over a minute and other sessions idle over five minutes.
-func (t *Tracker) RunPruneLoop(ctx context.Context) {
-	ticker := time.NewTicker(pruneInterval)
+func (t *Tracker) RunPruneLoop(ctx context.Context, beat func()) {
+	ticker := time.NewTicker(PruneInterval)
 	defer ticker.Stop()
 	for {
+		beat()
 		select {
 		case <-ticker.C:
 			t.prune()
