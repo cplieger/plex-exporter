@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/memlimit"
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/go/health/v2"
@@ -48,6 +49,7 @@ func main() {
 		log.SetOutput(io.Discard)
 		os.Exit(probeHealth(os.Stderr, listenAddr(), healthProbeTimeout))
 	}
+	memlimit.Set(memlimit.Config{})
 	os.Exit(run())
 }
 
