@@ -143,7 +143,7 @@ The Libraries not read tile also reads `process_start_time_seconds`, so that lik
 
 | You run | A dead app | A wedged app |
 | --- | --- | --- |
-| Prometheus with this app's rules | `PlexExporterTargetDown`, or `PlexExporterTargetAbsent` once the target is gone | `PlexExporterTargetDown` when the page stops answering, `PlexExporterLibraryWalkStale` when the library reads stop |
+| Prometheus with this app's rules | `PlexExporterTargetDown`, or `PlexExporterTargetAbsent` once the target is gone | `PlexExporterTargetDown` when the page stops answering, `PlexExporterLibraryWalkStale` when the library reads stop. When another loop hangs, the page goes on with old figures, and an uptime prober on `/healthz` or something that watches Docker health tells it |
 | Loki only | an uptime prober on `/healthz` | the same |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 
