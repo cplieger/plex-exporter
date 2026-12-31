@@ -96,25 +96,9 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	opts, unread := readSettings()
-	refused := opts.Faults()
 	listenAddr := listenAddr()
-
-	// Of the address only the server is logged, and the path not at all: a Plex
-	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
-	// Compose entry can put the token in either.
-	if len(unread) == 0 {
-		slog.Info("starting plex-exporter", "version", version,
-			"server", urlform.LogOrigin(opts.ServerURL), "listen", listenAddr,
-			"ca_cert_pinned", opts.CACertPath != "")
-	}
-	for _, err := range unread {
-		slog.Error("startup config error", "error", err)
-	}
-	for _, err := range refused {
-		slog.Error("cannot create plex client", "error", err)
-	}
-	if len(unread)+len(refused) > 0 {
+	opts, ok := startSettings(listenAddr)
+	if !ok {
 		return 1
 	}
 
@@ -193,6 +177,28 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// startSettings reads the settings and logs the first line of the start, or one
+// ERROR line for each setting that stops it, where ok is false.
+func startSettings(listenAddr string) (opts plex.Options, ok bool) {
+	opts, unread := readSettings()
+	refused := opts.Faults()
+	// Of the address only the server is logged, and the path not at all: a Plex
+	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
+	// Compose entry can put the token in either.
+	if len(unread) == 0 {
+		slog.Info("starting plex-exporter", "version", version,
+			"server", urlform.LogOrigin(opts.ServerURL), "listen", listenAddr,
+			"ca_cert_pinned", opts.CACertPath != "")
+	}
+	for _, err := range unread {
+		slog.Error("startup config error", "error", err)
+	}
+	for _, err := range refused {
+		slog.Error("cannot create plex client", "error", err)
+	}
+	return opts, len(unread)+len(refused) == 0
 }
 
 // readSettings reads what the Plex client needs. unread holds every setting that is
