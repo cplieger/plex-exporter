@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/plex-exporter/internal/library"
+	"github.com/cplieger/plexapi/v4"
 )
 
 // watched starts the exporter's loops but those named in without, each under its
@@ -68,17 +69,41 @@ func TestLoopsTurnWhilePlexHangs(t *testing.T) {
 	})
 }
 
+// A poll that spends both of its limits, on the list and on the details after it.
+func TestTheSessionLoopTurnsThroughASlowListAndHangingDetails(t *testing.T) {
+	capture.Default(t)
+	synctest.Test(t, func(t *testing.T) {
+		fp := newRefreshPlex(t, "")
+		fp.SetSessions(playingRow("s1", "700", plexapi.PlayerPlaying))
+		slowly(fp, 29*time.Second, "/status/sessions")
+		fp.Hang("GET /library/metadata/700")
+		stopped := watched(t, New(fp.client(t)))
+		for range 30 * 60 {
+			time.Sleep(time.Second)
+			if names := stopped(); len(names) != 0 {
+				t.Fatalf("during a slow poll of the sessions %v count as stopped", names)
+			}
+		}
+		if readsOf(fp, "GET /library/metadata/700") == 0 {
+			t.Error("Setup: no poll read the details")
+		}
+	})
+}
+
 // Loops that have nothing to do for hours turn too.
 func TestIdleLoopsTurn(t *testing.T) {
 	capture.Default(t)
 	synctest.Test(t, func(t *testing.T) {
 		fp := newRefreshPlex(t, "")
 		srv := New(fp.client(t))
-		stopped := watched(t, srv)
+		// The two that read every 5 seconds are never idle, and slow the test down.
+		busy := []string{"refresh", "sessions"}
+		stopped := watched(t, srv, busy...)
+		time.Sleep(5 * time.Minute)
 		for range 26 * 60 {
 			time.Sleep(time.Minute)
-			if names := stopped(); len(names) != 0 {
-				t.Fatalf("%v count as stopped beside an idle Plex", names)
+			if names := stopped(); !slices.Equal(names, busy) {
+				t.Fatalf("%v count as stopped beside an idle Plex, want only %v, which do not run", names, busy)
 			}
 		}
 	})
@@ -87,7 +112,7 @@ func TestIdleLoopsTurn(t *testing.T) {
 func TestALoopThatStopsIsNamed(t *testing.T) {
 	capture.Default(t)
 	for name, after := range map[string]time.Duration{
-		"refresh": 90 * time.Second, "sessions": 45 * time.Second, "prune": 3 * time.Minute,
+		"refresh": 90 * time.Second, "sessions": 75 * time.Second, "prune": 3 * time.Minute,
 		"history": 23 * time.Minute, "library_walk": 13 * time.Minute,
 	} {
 		synctest.Test(t, func(t *testing.T) {

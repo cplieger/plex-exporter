@@ -171,6 +171,8 @@ func run() int {
 		slog.Error("cannot build the health state", "error", err)
 		return 1
 	}
+	// Before the listener, so no probe finds a loop whose lease has not begun.
+	go func() { _ = loops.Run(ctx) }()
 	ops, err := httpserver.ListenOps(ctx, opsConfig(listenAddr, metricsHandler(newRegistry(ps)), st, checks))
 	if err != nil {
 		slog.Error("cannot start the metrics listener", "error", err)
@@ -179,7 +181,6 @@ func run() int {
 
 	st.Set(true)
 
-	go func() { _ = loops.Run(ctx) }() // logs a loop that stalls or resumes
 	go ps.RunRefreshLoop(ctx)
 	go ps.RunPruneLoop(ctx)
 	go ps.RunSessionPollLoop(ctx)

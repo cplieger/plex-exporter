@@ -27,8 +27,8 @@ func (s *Server) WatchLoops(loops *health.Loops) ([]health.Check, error) {
 		return health.Lease{Interval: idleBeat, Cycles: 3, Timeout: read, Attempts: 1}
 	}
 	specs := []health.LoopSpec{
-		{ID: "refresh", Lease: health.Lease{Interval: refreshInterval, Cycles: 3, Timeout: refreshBudget + backgroundBudget, Attempts: 1}},
-		{ID: "sessions", Lease: health.Lease{Interval: sessionPollInterval, Cycles: 3, Timeout: sessionFetchDeadline, Attempts: 1}},
+		{ID: "refresh", Lease: health.Lease{Interval: refreshInterval, Cycles: 3, Timeout: StartupBudget(), Attempts: 1}},
+		{ID: "sessions", Lease: health.Lease{Interval: sessionPollInterval, Cycles: 3, Timeout: SessionPollBudget(), Attempts: 1}},
 		{ID: "prune", Lease: health.Lease{Interval: sessions.PruneInterval, Cycles: 3}},
 		{ID: "history", Lease: long(history.LongestRead)},
 		{ID: "library_walk", Lease: long(walkDeadline)},
