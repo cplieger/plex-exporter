@@ -14,8 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/plex-exporter/internal/pulse"
 	"github.com/cplieger/plexapi/v4"
 )
+
+// LongestRead is the longest that one read of the history may take.
+const LongestRead = bootstrapDeadline
 
 // Fixed bounds of the history reads.
 const (
@@ -342,20 +346,33 @@ func (s *Store) merge(ctx context.Context, since int64, start, pages int) (curso
 // once a day, until ctx ends. After each completed bootstrap it calls
 // onRebuilt. A failed bootstrap retries after 5 minutes, doubling to 6 hours;
 // one over the limits retries a day later, one without a play 5 minutes later.
-func (s *Store) Run(ctx context.Context, onRebuilt, onError func()) {
+func (s *Store) Run(ctx context.Context, p pulse.Pulse, onRebuilt, onError func()) {
+	s.pace = p.Pacer(s.pace)
 	backoff := failedRetryFloor
 	for {
 		wait := s.bootstrapOnce(ctx, &backoff, onRebuilt, onError)
 		if wait == 0 {
-			s.follow(ctx, onError)
+			s.follow(ctx, p, onError)
 			return
 		}
-		t := time.NewTimer(wait)
+		if !idle(ctx, p, wait) {
+			return
+		}
+	}
+}
+
+// idle waits for d, beating p, and reports false when ctx ends first.
+func idle(ctx context.Context, p pulse.Pulse, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	for {
+		p.Beat()
 		select {
 		case <-ctx.Done():
-			t.Stop()
-			return
+			return false
+		case <-p.C():
 		case <-t.C:
+			return true
 		}
 	}
 }
@@ -386,7 +403,7 @@ func (s *Store) bootstrapOnce(ctx context.Context, backoff *time.Duration, onReb
 	}
 }
 
-func (s *Store) follow(ctx context.Context, onError func()) {
+func (s *Store) follow(ctx context.Context, p pulse.Pulse, onError func()) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -396,9 +413,11 @@ func (s *Store) follow(ctx context.Context, onError func()) {
 	defer daily.Stop()
 	last := tickState{unmatched: s.View().Unmatched}
 	for {
+		p.Beat()
 		select {
 		case <-ctx.Done():
 			return
+		case <-p.C():
 		case <-inc.C:
 			last = s.incrementalTick(ctx, last, onError)
 		case <-daily.C:

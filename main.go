@@ -58,11 +58,11 @@ func listenAddr() string {
 
 // opsConfig is the listener at addr: the metrics, both probes on st, and the
 // host names ALLOWED_HOSTS lists.
-func opsConfig(addr string, metrics http.Handler, st health.Signal) httpserver.OpsConfig {
+func opsConfig(addr string, metrics http.Handler, serving health.Signal, loops []health.Check) httpserver.OpsConfig {
 	return httpserver.OpsConfig{
 		Metrics:      metrics,
-		Healthz:      probeHandler(st),
-		Readyz:       probeHandler(st),
+		Healthz:      probeHandler(serving, loops...),
+		Readyz:       probeHandler(serving),
 		Setting:      "LISTEN_ADDR",
 		Addr:         addr,
 		HostsSetting: "ALLOWED_HOSTS",
@@ -83,9 +83,11 @@ func metricsHandler(reg *measure.Registry) http.Handler {
 	return httpserver.Gzip(httpserver.WithGzipTypes("text/plain"))(reg.Handler())
 }
 
-// probeHandler answers GET /healthz or GET /readyz from the serving verdict.
-func probeHandler(serving health.Signal) http.Handler {
-	return health.CheckHandler(health.Check{Signal: serving, Reason: notServingReason})
+// probeHandler answers GET /healthz or GET /readyz: the serving verdict, and for
+// /healthz each loop's too. Only a restart ends a loop that hangs, while the port
+// goes on serving, so /readyz does not ask them.
+func probeHandler(serving health.Signal, loops ...health.Check) http.Handler {
+	return health.CheckHandler(append([]health.Check{{Signal: serving, Reason: notServingReason}}, loops...)...)
 }
 
 func run() int {
@@ -156,12 +158,20 @@ func run() int {
 			"libraries", len(ps.Libraries))
 	}
 
-	go ps.RunRefreshLoop(ctx)
-
 	// st holds from the bind to the drain and reads nothing from Plex, so an
 	// unreachable Plex never fails /healthz or /readyz.
 	st := health.NewStatus()
-	ops, err := httpserver.ListenOps(ctx, opsConfig(listenAddr, metricsHandler(newRegistry(ps)), st))
+	loops, err := health.NewLoops(health.NewStatus(), health.LoopsOptions{})
+	if err != nil {
+		slog.Error("cannot build the health state", "error", err)
+		return 1
+	}
+	checks, err := ps.WatchLoops(loops)
+	if err != nil {
+		slog.Error("cannot build the health state", "error", err)
+		return 1
+	}
+	ops, err := httpserver.ListenOps(ctx, opsConfig(listenAddr, metricsHandler(newRegistry(ps)), st, checks))
 	if err != nil {
 		slog.Error("cannot start the metrics listener", "error", err)
 		return 1
@@ -169,7 +179,9 @@ func run() int {
 
 	st.Set(true)
 
-	go ps.Sessions.RunPruneLoop(ctx)
+	go func() { _ = loops.Run(ctx) }() // logs a loop that stalls or resumes
+	go ps.RunRefreshLoop(ctx)
+	go ps.RunPruneLoop(ctx)
 	go ps.RunSessionPollLoop(ctx)
 	go ps.RunHistoryLoop(ctx)
 	go ps.RunLibraryWalkLoop(ctx)

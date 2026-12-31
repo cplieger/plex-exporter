@@ -4,7 +4,7 @@ This page covers health probes and the hosts the metrics port answers, a sidecar
 
 ## Probes
 
-These probes are a starting point. The startup and liveness probes ask `GET /healthz`, and the readiness probe asks `GET /readyz`. Both routes answer 200 from the moment the exporter listens until it starts to shut down, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. Plex being unreachable never changes that. `readOnlyRootFilesystem: true` needs no volume for the probes, because the exporter keeps both verdicts in memory.
+These probes are a starting point. The startup and liveness probes ask `GET /healthz`, and the readiness probe asks `GET /readyz`. Both routes answer 200 from the moment the exporter listens until it starts to shut down, but `/healthz` answers 503 when one of its loops hangs, so that the liveness probe restarts it, as [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) explains. Plex being unreachable never changes that. `readOnlyRootFilesystem: true` needs no volume for the probes, because the exporter keeps both verdicts in memory.
 
 A ServiceMonitor and the kubelet probes call each pod by its IP address, which needs no entry in `ALLOWED_HOSTS`. The `env` below lists `plex-exporter` for a scraper that dials the Service by name.
 

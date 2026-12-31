@@ -99,6 +99,7 @@ func (s *Server) waitForSections(ctx context.Context) bool {
 	t := time.NewTicker(sessionPollInterval)
 	defer t.Stop()
 	for {
+		s.pulses.walk.Beat()
 		s.mu.Lock()
 		read := s.background.sectionsRead
 		s.mu.Unlock()
@@ -115,8 +116,11 @@ func (s *Server) waitForSections(ctx context.Context) bool {
 
 func (s *Server) waitNextPass(ctx context.Context, at time.Time) bool {
 	for {
+		s.pulses.walk.Beat()
 		t := time.NewTimer(time.Until(at))
 		select {
+		case <-s.pulses.walk.C():
+			t.Stop()
 		case <-ctx.Done():
 			t.Stop()
 			return false
@@ -167,7 +171,7 @@ func (s *Server) walkPass(ctx context.Context, staleOnly bool) {
 func (s *Server) walkLibrary(ctx context.Context, lib *library.Library) {
 	gen0, confirmed := s.stampableGen(), s.historyView().LastSuccess
 	start := time.Now()
-	wctx, cancel := context.WithTimeout(s.pace(ctx), walkDeadline)
+	wctx, cancel := context.WithTimeout(s.pace(ctx, s.pulses.walk), walkDeadline)
 	defer cancel()
 	played := func(key uint64) int64 {
 		if s.History == nil {

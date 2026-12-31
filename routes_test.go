@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -18,11 +19,11 @@ func (s fixedSignal) Healthy() bool { return bool(s) }
 
 // serveOps starts the listener run() builds on a port of 127.0.0.1, and
 // returns its address.
-func serveOps(t *testing.T, serving fixedSignal) string {
+func serveOps(t *testing.T, serving fixedSignal, loops ...health.Check) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	metrics := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	ops, err := httpserver.ListenOps(ctx, opsConfig("127.0.0.1:0", metrics, serving))
+	ops, err := httpserver.ListenOps(ctx, opsConfig("127.0.0.1:0", metrics, serving, loops))
 	if err != nil {
 		cancel()
 		t.Fatalf("Setup: ListenOps: %v", err)
@@ -59,6 +60,21 @@ func request(t *testing.T, method, addr, path, host string) (status int, header 
 		t.Fatal(err)
 	}
 	return resp.StatusCode, resp.Header, string(raw)
+}
+
+// A loop that hangs needs a restart, so /healthz says so. The port still serves what
+// the other loops read, so /readyz does not.
+func TestAStoppedLoopFailsHealthzAlone(t *testing.T) {
+	addr := serveOps(t, true,
+		health.Check{Signal: fixedSignal(true), Name: "refresh", Reason: "the loop that reads the Plex server has stopped"},
+		health.Check{Signal: fixedSignal(false), Name: "history", Reason: "the loop that reads the watch history has stopped"})
+	status, _, body := request(t, http.MethodGet, addr, "/healthz", "")
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, "the loop that reads the watch history has stopped") || strings.Contains(body, "Plex server") {
+		t.Errorf("GET /healthz = %d %s, want 503 and the stopped loop alone", status, body)
+	}
+	if status, _, body := request(t, http.MethodGet, addr, "/readyz", ""); status != http.StatusOK {
+		t.Errorf("GET /readyz = %d %s, want 200", status, body)
+	}
 }
 
 func TestProbeHandler(t *testing.T) {

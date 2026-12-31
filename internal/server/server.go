@@ -37,6 +37,7 @@ type Server struct {
 	History          *history.Store
 	Pace             *pacer.Pacer
 	walkSignal       chan struct{}
+	pulses           pulses
 	PlatformVersion  string
 	ID               string
 	Name             string
@@ -88,7 +89,7 @@ func (s *Server) RunHistoryLoop(ctx context.Context) {
 	if s.History == nil {
 		return
 	}
-	s.History.Run(ctx, s.signalWalk, func() { s.recordError(metrics.ErrorHistoryFetch) })
+	s.History.Run(ctx, s.pulses.history, s.signalWalk, func() { s.recordError(metrics.ErrorHistoryFetch) })
 }
 
 func (s *Server) recordError(typ metrics.ErrorType) {
@@ -96,6 +97,9 @@ func (s *Server) recordError(typ metrics.ErrorType) {
 	s.recordErrorLocked(typ)
 	s.mu.Unlock()
 }
+
+// RunPruneLoop forgets ended sessions until ctx ends.
+func (s *Server) RunPruneLoop(ctx context.Context) { s.Sessions.RunPruneLoop(ctx, s.pulses.prune.Beat) }
 
 // recordErrorLocked is recordError for a caller already holding s.mu.
 func (s *Server) recordErrorLocked(typ metrics.ErrorType) {
@@ -109,6 +113,9 @@ func (s *Server) recordErrorLocked(typ metrics.ErrorType) {
 // metadata only changes on upgrade/library-edit timescales, so refetching
 // it on every 5s tick like identity/resources/bandwidth bought nothing.
 const providersRefreshInterval = time.Minute
+
+// refreshInterval is how often RunRefreshLoop reads the server.
+const refreshInterval = 5 * time.Second
 
 const refreshBudget = 45 * time.Second
 
@@ -235,9 +242,10 @@ func (s *Server) StartDegraded(err error) {
 // RunRefreshLoop invokes Refresh on a 5-second ticker until ctx is
 // cancelled; time.Ticker drops the ticks that fall while a Refresh runs.
 func (s *Server) RunRefreshLoop(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(refreshInterval)
 	defer ticker.Stop()
 	for {
+		s.pulses.refresh.Beat()
 		select {
 		case <-ticker.C:
 			s.refreshTick(ctx)
@@ -612,6 +620,7 @@ func (s *Server) RunSessionPollLoop(ctx context.Context) {
 	ticker := time.NewTicker(sessionPollInterval)
 	defer ticker.Stop()
 	for {
+		s.pulses.sessions.Beat()
 		select {
 		case <-ticker.C:
 			s.refreshSessions(ctx)
