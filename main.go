@@ -96,36 +96,13 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	plexURL, err := envx.Require(envx.K("PLEX_URL"))
-	if err != nil {
-		slog.Error("startup config error", "error", err)
-		return 1
-	}
-	// envx.Secret: the token may arrive via PLEX_TOKEN_FILE, keeping it out
-	// of the container environment and docker inspect.
-	plexToken, err := envx.Secret(envx.K("PLEX_TOKEN"))
-	if err != nil {
-		slog.Error("startup config error", "error", err)
-		return 1
-	}
-	proxy, err := envx.Proxy(httpclient.ProxyFunc)
-	if err != nil {
-		slog.Error("startup config error", "error", err)
-		return 1
-	}
 	listenAddr := listenAddr()
+	opts, ok := startSettings(listenAddr)
+	if !ok {
+		return 1
+	}
 
-	caCertPath := envx.String(envx.K("PLEX_CA_CERT_PATH"))
-	// Of the address only the server is logged, and the path not at all: a Plex
-	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
-	// Compose entry can put the token in either.
-	slog.Info("starting plex-exporter", "version", version,
-		"server", urlform.LogOrigin(plexURL), "listen", listenAddr,
-		"ca_cert_pinned", caCertPath != "")
-
-	client, err := plex.NewClient(plex.Options{
-		ServerURL: plexURL, Token: plexToken, CACertPath: caCertPath, Proxy: proxy,
-	})
+	client, err := plex.NewClient(opts)
 	if err != nil {
 		slog.Error("cannot create plex client", "error", err)
 		return 1
@@ -200,6 +177,49 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// startSettings reads the settings and logs the first line of the start, or one
+// ERROR line for each setting that stops it, where ok is false.
+func startSettings(listenAddr string) (opts plex.Options, ok bool) {
+	opts, unread := readSettings()
+	refused := opts.Faults()
+	// Of the address only the server is logged, and the path not at all: a Plex
+	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
+	// Compose entry can put the token in either.
+	if len(unread) == 0 {
+		slog.Info("starting plex-exporter", "version", version,
+			"server", urlform.LogOrigin(opts.ServerURL), "listen", listenAddr,
+			"ca_cert_pinned", opts.CACertPath != "")
+	}
+	for _, err := range unread {
+		slog.Error("startup config error", "error", err)
+	}
+	for _, err := range refused {
+		slog.Error("cannot create plex client", "error", err)
+	}
+	return opts, len(unread)+len(refused) == 0
+}
+
+// readSettings reads what the Plex client needs. unread holds every setting that is
+// missing or cannot be read, so one start is enough to find them all.
+func readSettings() (opts plex.Options, unread []error) {
+	note := func(err error) {
+		if err != nil {
+			unread = append(unread, err)
+		}
+	}
+	var err error
+	opts.ServerURL, err = envx.Require(envx.K("PLEX_URL"))
+	note(err)
+	// envx.Secret: the token may arrive via PLEX_TOKEN_FILE, keeping it out
+	// of the container environment and docker inspect.
+	opts.Token, err = envx.Secret(envx.K("PLEX_TOKEN"))
+	note(err)
+	opts.Proxy, err = envx.Proxy(httpclient.ProxyFunc)
+	note(err)
+	opts.CACertPath = envx.String(envx.K("PLEX_CA_CERT_PATH"))
+	return opts, unread
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not
