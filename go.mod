@@ -6,10 +6,10 @@ require (
 	github.com/cplieger/go/apptest v1.0.0-dev.32
 	github.com/cplieger/go/core v1.0.0-dev.23
 	github.com/cplieger/go/health/v2 v2.1.0-dev.24
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.55
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.56
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
-	github.com/cplieger/plexapi/v4 v4.0.0-dev.70
+	github.com/cplieger/plexapi/v4 v4.0.0-dev.72
 	golang.org/x/sync v0.25.0
 	pgregory.net/rapid v1.3.0
 )
