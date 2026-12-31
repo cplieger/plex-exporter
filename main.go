@@ -96,36 +96,22 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	plexURL, err := envx.Require(envx.K("PLEX_URL"))
-	if err != nil {
-		slog.Error("startup config error", "error", err)
-		return 1
-	}
-	// envx.Secret: the token may arrive via PLEX_TOKEN_FILE, keeping it out
-	// of the container environment and docker inspect.
-	plexToken, err := envx.Secret(envx.K("PLEX_TOKEN"))
-	if err != nil {
-		slog.Error("startup config error", "error", err)
-		return 1
-	}
-	proxy, err := envx.Proxy(httpclient.ProxyFunc)
-	if err != nil {
-		slog.Error("startup config error", "error", err)
-		return 1
-	}
+	opts, faults := readSettings()
 	listenAddr := listenAddr()
-
-	caCertPath := envx.String(envx.K("PLEX_CA_CERT_PATH"))
 	// Of the address only the server is logged, and the path not at all: a Plex
 	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
 	// Compose entry can put the token in either.
 	slog.Info("starting plex-exporter", "version", version,
-		"server", urlform.LogOrigin(plexURL), "listen", listenAddr,
-		"ca_cert_pinned", caCertPath != "")
+		"server", urlform.LogOrigin(opts.ServerURL), "listen", listenAddr,
+		"ca_cert_pinned", opts.CACertPath != "")
+	if len(faults) > 0 {
+		for _, f := range faults {
+			slog.Error(f.event, "error", f.err)
+		}
+		return 1
+	}
 
-	client, err := plex.NewClient(plex.Options{
-		ServerURL: plexURL, Token: plexToken, CACertPath: caCertPath, Proxy: proxy,
-	})
+	client, err := plex.NewClient(opts)
 	if err != nil {
 		slog.Error("cannot create plex client", "error", err)
 		return 1
@@ -200,6 +186,36 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// settingFault is one setting that stops the start, and the log line it gets.
+type settingFault struct {
+	err   error
+	event string
+}
+
+// readSettings reads what the Plex client needs and returns every fault in it, so
+// one start is enough to find them all.
+func readSettings() (opts plex.Options, faults []settingFault) {
+	note := func(event string, err error) {
+		if err != nil {
+			faults = append(faults, settingFault{event: event, err: err})
+		}
+	}
+	var err error
+	opts.ServerURL, err = envx.Require(envx.K("PLEX_URL"))
+	note("startup config error", err)
+	// envx.Secret: the token may arrive via PLEX_TOKEN_FILE, keeping it out
+	// of the container environment and docker inspect.
+	opts.Token, err = envx.Secret(envx.K("PLEX_TOKEN"))
+	note("startup config error", err)
+	opts.Proxy, err = envx.Proxy(httpclient.ProxyFunc)
+	note("startup config error", err)
+	opts.CACertPath = envx.String(envx.K("PLEX_CA_CERT_PATH"))
+	for _, fault := range opts.Faults() {
+		note("cannot create plex client", fault)
+	}
+	return opts, faults
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not

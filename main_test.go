@@ -399,6 +399,43 @@ func TestRun_exits_on_settings_the_user_must_fix(t *testing.T) {
 			}
 		}
 	})
+	t.Run("several at once", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			env  map[string]string
+			want []string
+		}{
+			"nothing set and a wrong proxy": {
+				env:  map[string]string{"HTTPS_PROXY": "proxy-secret-host:3128", "PLEX_CA_CERT_PATH": "/none.pem"},
+				want: []string{"PLEX_URL", "PLEX_TOKEN", "HTTPS_PROXY", "PLEX_CA_CERT_PATH"},
+			},
+			"values of the wrong form": {
+				env:  map[string]string{"PLEX_URL": "plex-secret-host", "PLEX_TOKEN": "made up token", "PLEX_CA_CERT_PATH": "/none.pem"},
+				want: []string{"invalid PLEX_URL", "invalid PLEX_TOKEN", "PLEX_CA_CERT_PATH"},
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				tc.env["LISTEN_ADDR"] = freeAddr(t)
+				p := startExporter(t, tc.env)
+				if code := p.exitCode(t); code == 0 {
+					t.Errorf("exit code = 0, want non-zero")
+				}
+				logs := p.stderr.String()
+				for _, want := range tc.want {
+					if !strings.Contains(logs, want) {
+						t.Errorf("log does not name %s:\n%s", want, logs)
+					}
+				}
+				if got := strings.Count(logs, "level=ERROR"); got != len(tc.want) {
+					t.Errorf("ERROR lines = %d, want one for each of the %d settings:\n%s", got, len(tc.want), logs)
+				}
+				for _, secret := range []string{"secret-host", "made up"} {
+					if strings.Contains(logs, secret) {
+						t.Errorf("log shows %q from a setting's value:\n%s", secret, logs)
+					}
+				}
+			})
+		}
+	})
 	t.Run("busy port", func(t *testing.T) {
 		fp := newStartPlex(t)
 		l, err := net.Listen("tcp", "127.0.0.1:0")

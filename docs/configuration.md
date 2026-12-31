@@ -50,7 +50,7 @@ A proxy that is not an `http://` or `https://` address with a host and no path, 
 
 ## What stops the start
 
-The container exits in each of these cases, and Docker starts it again. The last log line names the setting.
+The container exits in each of these cases, and Docker starts it again. The log of each start has one ERROR line for every setting to repair. A listen address that cannot be opened shows once the others are right.
 
 - `PLEX_URL` is unset, is not an http or https address with a host, or holds a user name, an `@`, a `?` or a `#`. Write an `@` in its path as `%40`. The `?` and `#` in the address of Plex's own page, such as `http://192.0.2.10:32400/web/index.html#!/`, do not stop the start.
 - Neither `PLEX_TOKEN` nor `PLEX_TOKEN_FILE` supplies a token, the token holds a space, or the token file cannot be read.

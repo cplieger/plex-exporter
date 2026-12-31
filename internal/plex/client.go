@@ -8,6 +8,7 @@ package plex
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -79,6 +80,30 @@ func NewClient(opts Options) (*Client, error) {
 		return nil, settingError(err)
 	}
 	return &Client{Client: api, retries: retries}, nil
+}
+
+// Faults names every value NewClient would refuse, where NewClient stops at the
+// first. An empty address or token is left out: whoever reads the settings says so.
+func (o *Options) Faults() (faults []error) {
+	quiet := plexapi.WithLogger(slog.New(slog.DiscardHandler))
+	if o.CACertPath != "" {
+		if _, err := httpclient.ReadCAFile("PLEX_CA_CERT_PATH", o.CACertPath); err != nil {
+			faults = append(faults, err)
+		}
+	}
+	// The library judges the address before the token, so each goes in beside one
+	// that is right.
+	if o.ServerURL != "" {
+		if _, err := plexapi.New(o.ServerURL, masked.NewSecret("placeholder"), quiet); err != nil {
+			faults = append(faults, settingError(err))
+		}
+	}
+	if !o.Token.IsZero() {
+		if _, err := plexapi.New("http://localhost", o.Token, quiet); err != nil {
+			faults = append(faults, settingError(err))
+		}
+	}
+	return faults
 }
 
 // errInvalidServerURL names the setting of an address plexapi.New refused.
