@@ -96,18 +96,25 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	opts, faults := readSettings()
+	opts, unread := readSettings()
+	refused := opts.Faults()
 	listenAddr := listenAddr()
+
 	// Of the address only the server is logged, and the path not at all: a Plex
 	// URL copied from Plex Web can carry an X-Plex-Token query, and a miswired
 	// Compose entry can put the token in either.
-	slog.Info("starting plex-exporter", "version", version,
-		"server", urlform.LogOrigin(opts.ServerURL), "listen", listenAddr,
-		"ca_cert_pinned", opts.CACertPath != "")
-	if len(faults) > 0 {
-		for _, f := range faults {
-			slog.Error(f.event, "error", f.err)
-		}
+	if len(unread) == 0 {
+		slog.Info("starting plex-exporter", "version", version,
+			"server", urlform.LogOrigin(opts.ServerURL), "listen", listenAddr,
+			"ca_cert_pinned", opts.CACertPath != "")
+	}
+	for _, err := range unread {
+		slog.Error("startup config error", "error", err)
+	}
+	for _, err := range refused {
+		slog.Error("cannot create plex client", "error", err)
+	}
+	if len(unread)+len(refused) > 0 {
 		return 1
 	}
 
@@ -188,34 +195,25 @@ func run() int {
 	return 0
 }
 
-// settingFault is one setting that stops the start, and the log line it gets.
-type settingFault struct {
-	err   error
-	event string
-}
-
-// readSettings reads what the Plex client needs and returns every fault in it, so
-// one start is enough to find them all.
-func readSettings() (opts plex.Options, faults []settingFault) {
-	note := func(event string, err error) {
+// readSettings reads what the Plex client needs. unread holds every setting that is
+// missing or cannot be read, so one start is enough to find them all.
+func readSettings() (opts plex.Options, unread []error) {
+	note := func(err error) {
 		if err != nil {
-			faults = append(faults, settingFault{event: event, err: err})
+			unread = append(unread, err)
 		}
 	}
 	var err error
 	opts.ServerURL, err = envx.Require(envx.K("PLEX_URL"))
-	note("startup config error", err)
+	note(err)
 	// envx.Secret: the token may arrive via PLEX_TOKEN_FILE, keeping it out
 	// of the container environment and docker inspect.
 	opts.Token, err = envx.Secret(envx.K("PLEX_TOKEN"))
-	note("startup config error", err)
+	note(err)
 	opts.Proxy, err = envx.Proxy(httpclient.ProxyFunc)
-	note("startup config error", err)
+	note(err)
 	opts.CACertPath = envx.String(envx.K("PLEX_CA_CERT_PATH"))
-	for _, fault := range opts.Faults() {
-		note("cannot create plex client", fault)
-	}
-	return opts, faults
+	return opts, unread
 }
 
 // operatorFixable reports whether an initial Plex Refresh error will not
