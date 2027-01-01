@@ -125,7 +125,7 @@ A missing or unusable `PLEX_URL`, token, CA file, proxy or listen address stops 
 - The log shows `cannot connect to plex server` with `401 Unauthorized`. The token is wrong or revoked, so find it again with step 1 of the quick start.
 - The log shows `initial plex connection failed; starting in degraded state`. The exporter cannot reach `PLEX_URL` yet, so try that address from another device.
 - Host CPU, memory and `plex_transmit_bytes_total` are missing. They need Plex Pass, and appear once Plex has answered for them.
-- A scrape or a health probe gets `403` with `host_not_allowed`, and the log shows `httpserver: host not allowed` with the `host` it sent. Add that name to `ALLOWED_HOSTS`.
+- A scrape or a health probe gets `403` with `host_not_allowed`, and the log shows `httpserver.host.refused` with the `host` it sent. Add that name to `ALLOWED_HOSTS`.
 - A library's item count lags after a large scan, because counts are read every 15 minutes.
 
 ## Monitoring
