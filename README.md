@@ -145,7 +145,7 @@ plex-exporter serves 51 metrics on `/metrics`, for the exporter itself, the serv
 
 - The metric and label names follow [prometheus-plex-exporter](https://github.com/jsclayton/prometheus-plex-exporter) by [@jsclayton](https://github.com/jsclayton), the Grafana Hackathon 2022 exporter this project builds on.
 - The `plex_library_items` metric with its `content_type` label, and the `transcode_type` and `subtitle_action` labels, follow the [@timothystewart6 fork](https://github.com/timothystewart6/prometheus-plex-exporter) of that exporter.
-- It reads the [Plex Media Server API](https://developer.plex.tv/pms/) and serves its metrics with [measure](https://github.com/cplieger/go/tree/main/measure), a Prometheus metrics library with no dependencies.
+- It reads the [Plex Media Server API](https://developer.plex.tv/pms/) and serves its metrics with [measure](https://github.com/cplieger/go/tree/dev/measure), a Prometheus metrics library with no dependencies.
 
 ## Contributing
 
