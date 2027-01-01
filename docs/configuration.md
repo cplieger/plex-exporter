@@ -26,7 +26,7 @@ The port answers a request that calls it by an IP address or `localhost`, such a
 
 It is no login. Whoever reaches the port can call it by its address, so keep it on your own network.
 
-A port after a name needs no entry of its own. An entry with a scheme, path or CIDR prefix is dropped, and the other entries still apply. The start log then shows `httpserver: dropped the ops host entries no Host can match` with the setting's name and the `positions` of the dropped entries, counted from 1, but never their text. Write each as a bare name, such as `plex-exporter` for `http://plex-exporter:9594`.
+A port after a name needs no entry of its own. An entry with a scheme, path or CIDR prefix is dropped, and the other entries still apply. The start log then shows `httpserver.ops_hosts.dropped` with the setting's name and the `positions` of the dropped entries, counted from 1, but never their text. Write each as a bare name, such as `plex-exporter` for `http://plex-exporter:9594`.
 
 ## Connecting to Plex over https
 
